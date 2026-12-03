@@ -15,6 +15,20 @@ public class PlatformPreferenceTest {
         assertTrue(new PlatformPreference(events).score(Source.ZHIHU)<0);assertTrue(new PlatformPreference(events).score(Source.ZHIHU)>-0.2);
         events.put(explicit(Source.ZHIHU,true));assertEquals(1,new PlatformPreference(events).score(Source.ZHIHU),0);
     }
+    @Test public void platformsStartEqualAndOnlyDistinctDisplayedOpensIncreaseTheirWeight()throws Exception{
+        PlatformPreference neutral=new PlatformPreference(new JSONArray());
+        for(Source source:Source.values())assertEquals(1,neutral.exposureWeight(source),0);
+        HotCandidate first=item(Source.ZHIHU,1);JSONArray events=new JSONArray();
+        for(int n=0;n<15;n++)events.put(event("OPEN",first).put("target","open:"+first.id));
+        assertTrue(new PlatformPreference(events).empty());
+        for(int n=2;n<=3;n++){HotCandidate candidate=item(Source.ZHIHU,n);events.put(event("OPEN",candidate).put("target","open:"+candidate.id));}
+        PlatformPreference learned=new PlatformPreference(events);
+        assertTrue(learned.exposureWeight(Source.ZHIHU)>1);
+        assertEquals(1,learned.exposureWeight(Source.V2EX),0);
+        assertTrue(new SemanticOrder.Profile(events).samples.isEmpty());
+        events.put(explicit(Source.ZHIHU,false));
+        assertEquals(0.5,new PlatformPreference(events).exposureWeight(Source.ZHIHU),0);
+    }
     private HotCandidate item(Source source,int n){return new HotCandidate(source,"https://"+(source==Source.V2EX?"www.v2ex.com/t/":"www.zhihu.com/question/")+n,"中文测试话题"+n,"","",false,n+1,null,1);}
     private JSONObject event(String action,HotCandidate c)throws Exception{return new JSONObject().put("action",action).put("scope","sample").put("target",action.equals("READ")?"read:"+c.id+":"+c.textHash:action.equals("SAVED")?"saved:"+c.id:CandidateOrder.versionTarget(c)).put("source",c.source.name()).put("sample",c.modelText());}
     private JSONObject explicit(Source source,boolean more)throws Exception{return new JSONObject().put("action",more?"MORE":"LESS").put("scope","source").put("target",source.name()).put("sample",source.label);}

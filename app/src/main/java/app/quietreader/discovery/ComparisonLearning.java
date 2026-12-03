@@ -18,6 +18,7 @@ public final class ComparisonLearning {
         if("source".equals(scope)||"entity".equals(scope))return result;
         for(String value:EventTargets.expand(target)){
             if(value.startsWith("saved:"))value=value.substring(6);
+            else if(value.startsWith("open:"))value=value.substring(5);
             else if(value.startsWith("read:"))value=value.substring(5).replace(':','@');
             if(value.matches("(?:group-)?[a-f0-9]{64}(?:@[a-f0-9]{64})?"))result.add(value.split("@",2)[0]);
         }

@@ -106,7 +106,7 @@ public final class HotSourceCollector implements AutoCloseable {
                 if(row==null||row.source!=job.source||!UrlPolicy.belongs(job.source,row.url)||!ContentLanguage.eligible(row.title,row.snippet,ContentLanguage.Body.UNKNOWN))continue;
                 try{
                     // Item.detail is often heat text, not a summary/publication time.
-                    candidates.add(new HotCandidate(job.source,row.url,row.title,row.snippet,row.detail,row.video,rank,row.publishedAt,observed,ContentLanguage.Body.UNKNOWN,row.sourceTag));
+                    candidates.add(new HotCandidate(job.source,row.url,row.title,row.snippet,row.detail,row.video,row.hotRank>0?row.hotRank:rank,row.publishedAt,observed,ContentLanguage.Body.UNKNOWN,row.sourceTag));
                 }catch(IllegalArgumentException ignored){}
                 if(candidates.size()==500)break;
             }

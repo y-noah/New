@@ -22,7 +22,7 @@ public final class FeedStore extends SQLiteOpenHelper {
     private final Context context;
     private final String databaseName;
     public FeedStore(Context context){this(context,DATABASE);}
-    public FeedStore(Context context,String databaseName){super(context,databaseName,null,14);this.context=context.getApplicationContext();this.databaseName=databaseName;readHistory=new ArticleReadHistory(context,databaseName);setWriteAheadLoggingEnabled(true);}
+    public FeedStore(Context context,String databaseName){super(context,databaseName,null,15);this.context=context.getApplicationContext();this.databaseName=databaseName;readHistory=new ArticleReadHistory(context,databaseName);setWriteAheadLoggingEnabled(true);}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)");
@@ -66,7 +66,14 @@ public final class FeedStore extends SQLiteOpenHelper {
             for(Source added:List.of(Source.QBITAI,Source.LEIPHONE_AI)){ContentValues source=new ContentValues();source.put("id",added.name());source.put("enabled",1);db.insertWithOnConflict("sources",null,source,SQLiteDatabase.CONFLICT_IGNORE);}
             db.delete("meta","key GLOB 'interest_source_*'",null);
         }
-        if(newVersion>14)throw new IllegalStateException("Explicit data migration required");
+        if(oldVersion<15){
+            for(Source added:List.of(Source.AASTOCKS,Source.HK01_FINANCE)){
+                ContentValues source=new ContentValues();source.put("id",added.name());source.put("enabled",1);
+                db.insertWithOnConflict("sources",null,source,SQLiteDatabase.CONFLICT_IGNORE);
+            }
+            db.delete("meta","key='interest_pool_revision'",null);
+        }
+        if(newVersion>15)throw new IllegalStateException("Explicit data migration required");
     }
     private static void createRecommendationWindow(SQLiteDatabase db){db.execSQL("CREATE TABLE IF NOT EXISTS recommendation_window (identity TEXT PRIMARY KEY, selected INTEGER NOT NULL, finalized INTEGER NOT NULL DEFAULT 0, offered_at INTEGER NOT NULL DEFAULT 0, assessed_at INTEGER NOT NULL)");}
     /** Durable membership separate from read history and exposure. Worker only. */
@@ -137,10 +144,18 @@ public final class FeedStore extends SQLiteOpenHelper {
     }
     /** Replay the selected unread pool only when the rebuilt pool has no unseen rows. */
     public RefreshFallback advanceOrRecycle(long id,String filter,long now){
+        return advanceOrRecycle(id,filter,now,Collections.emptySet());
+    }
+    /** Temporarily defer bodies which cannot be prepared for this presentation. */
+    public RefreshFallback advanceOrRecycle(long id,String filter,long now,Set<String> deferredBodies){
         SQLiteDatabase db=db();db.beginTransaction();try{
             JSONObject info=snapshotInfo(id);if(info==null||!SourceFilter.normalize(filter).equals(info.optString("filter"))||info.optLong("sourceVersion")!=version("sources")||info.optLong("profileVersion")!=profile(now).optLong("version"))return new RefreshFallback(-1,false);
             List<Row> original=new ArrayList<>();for(int start=0;start<info.optInt("count");start+=200)original.addAll(readSnapshot(id,200,start));
             List<Row> eligible=SourceFilter.apply(unread(original),filter);
+            if(!deferredBodies.isEmpty()){
+                eligible=new ArrayList<>(eligible);
+                eligible.removeIf(row->deferredBodies.contains(row.candidate.id));
+            }
             if(eligible.size()>RecommendationWindow.SIZE)eligible=new ArrayList<>(eligible.subList(0,RecommendationWindow.SIZE));
             Map<String,Long> previous=delivered(now);
             List<Row> unseen=RecommendationWindow.undelivered(eligible,previous.keySet());
@@ -196,7 +211,7 @@ public final class FeedStore extends SQLiteOpenHelper {
     public long version(String key){if(!key.equals("sources")&&!key.equals("profile"))throw new IllegalArgumentException("Unknown version");return scalar(db(),"SELECT value FROM meta WHERE key=?",key);}
     /** Rebuild pre-policy snapshots once; keep feedback and reusable vectors. */
     public void ensureCandidatePolicy(){SQLiteDatabase db=db();db.beginTransaction();try{
-        if(scalar(db,"SELECT value FROM meta WHERE key='candidate_policy'")!=7){db.execSQL("INSERT OR REPLACE INTO meta VALUES ('candidate_policy',7)");bump(db,"sources");}
+        if(scalar(db,"SELECT value FROM meta WHERE key='candidate_policy'")!=8){db.execSQL("INSERT OR REPLACE INTO meta VALUES ('candidate_policy',8)");bump(db,"sources");}
         db.setTransactionSuccessful();
     }finally{db.endTransaction();}}
     public long beginRefresh(Source source){return beginRefresh(source,System.currentTimeMillis());}
@@ -223,6 +238,7 @@ public final class FeedStore extends SQLiteOpenHelper {
                         boolean language=c.bodyLanguage==ContentLanguage.Body.UNKNOWN&&prior.bodyLanguage!=ContentLanguage.Body.UNKNOWN&&prior.bodyLanguageAt>0&&age>=0&&age<=BODY_LANGUAGE_TTL;
                         boolean video=!c.video&&prior.videoEvidenceAt>0&&videoAge>=0&&videoAge<=VIDEO_EVIDENCE_TTL;
                         if(language||video)incoming=new HotCandidate(c.source,c.originalUrl,c.title,c.snippet,c.rawHeat,video?prior.video:c.video,c.sourceRank,c.publishedAt,c.observedAt,language?prior.bodyLanguage:c.bodyLanguage,c.sourceTag,language?prior.bodyLanguageAt:c.bodyLanguageAt,video?prior.videoEvidenceAt:c.videoEvidenceAt);
+                        incoming=incoming.withKeywordHits(prior.keywordHits);
                     }
                 }
                 ContentValues v=new ContentValues();v.put("id",c.id);v.put("source",source.name());v.put("payload",incoming.json().toString());v.put("text_hash",c.textHash);v.put("first_seen",first==0?at:first);v.put("last_seen",at);v.put("rank",c.sourceRank);v.put("active",1);
@@ -284,7 +300,7 @@ public final class FeedStore extends SQLiteOpenHelper {
             if(existing.bodyLanguageAt>bodyAt||existing.bodyLanguage==language&&existing.bodyLanguageAt==bodyAt)return false;
             boolean changed=existing.bodyLanguage!=language;
             HotCandidate updated=new HotCandidate(existing.source,existing.originalUrl,existing.title,existing.snippet,existing.rawHeat,existing.video,existing.sourceRank,existing.publishedAt,existing.observedAt,language,existing.sourceTag,bodyAt,existing.videoEvidenceAt);
-            ContentValues value=new ContentValues();value.put("payload",updated.json().toString());
+            ContentValues value=new ContentValues();value.put("payload",updated.withKeywordHits(existing.keywordHits).json().toString());
             db.update("candidates",value,"id=? AND text_hash=?",new String[]{id,textHash});if(changed)bump(db,"sources");db.setTransactionSuccessful();return changed;
         }finally{db.endTransaction();}
     }
@@ -308,8 +324,28 @@ public final class FeedStore extends SQLiteOpenHelper {
             if((existing.video&&existing.videoEvidenceAt==0)||existing.videoEvidenceAt>=bodyAt)return false;
             boolean changed=existing.video!=video;
             HotCandidate updated=new HotCandidate(existing.source,existing.originalUrl,existing.title,existing.snippet,existing.rawHeat,video,existing.sourceRank,existing.publishedAt,existing.observedAt,existing.bodyLanguage,existing.sourceTag,existing.bodyLanguageAt,bodyAt);
-            ContentValues value=new ContentValues();value.put("payload",updated.json().toString());
+            ContentValues value=new ContentValues();value.put("payload",updated.withKeywordHits(existing.keywordHits).json().toString());
             db.update("candidates",value,"id=? AND text_hash=?",new String[]{id,textHash});if(changed)bump(db,"sources");db.setTransactionSuccessful();return changed;
+        }finally{db.endTransaction();}
+    }
+    /** Store only words which hit the exact verified candidate. No prose, cookies or account data. */
+    public boolean recordKeywordMatches(HotCandidate candidate,Set<String> words){
+        if(words.isEmpty())return false;
+        SQLiteDatabase db=db();db.beginTransaction();
+        try(Cursor cursor=db.rawQuery("SELECT payload FROM candidates WHERE id=? AND text_hash=? AND active=1",
+                new String[]{candidate.id,candidate.textHash})){
+            if(!cursor.moveToFirst())return false;
+            HotCandidate current=parse(cursor.getString(0));
+            Set<String> matches=new TreeSet<>(current.keywordHits);
+            boolean changed=matches.addAll(words);
+            if(changed){
+                ContentValues values=new ContentValues();
+                values.put("payload",current.withKeywordHits(matches).json().toString());
+                db.update("candidates",values,"id=? AND text_hash=?",new String[]{candidate.id,candidate.textHash});
+                bump(db,"sources");
+            }
+            db.setTransactionSuccessful();
+            return changed;
         }finally{db.endTransaction();}
     }
     public boolean feedback(String id,String action,String scope,String target,long at,Long expires,String sample){
@@ -317,7 +353,7 @@ public final class FeedStore extends SQLiteOpenHelper {
     }
     public boolean feedback(String id,String action,String scope,String target,long at,Long expires,String sample,Source source){
         boolean memberTarget="event".equals(scope)&&Arrays.asList("BLOCK","ENOUGH","SEPARATE").contains(action)&&EventTargets.structuredTarget(target);
-        if(!Arrays.asList("MORE","LESS","ENOUGH","BLOCK","FOLLOW","SEPARATE","SAVED","READ","QUICK_EXIT").contains(action)||!Arrays.asList("sample","event","source","entity").contains(scope)||id.isEmpty()||target.isEmpty()||target.length()>512&&!memberTarget||expires!=null&&expires<=at)throw new IllegalArgumentException("Invalid feedback");
+        if(!Arrays.asList("MORE","LESS","ENOUGH","BLOCK","FOLLOW","SEPARATE","SAVED","OPEN","READ","QUICK_EXIT").contains(action)||!(Arrays.asList("sample","event","source","entity").contains(scope)||"BLOCK".equals(action)&&(ContentCategory.validBlock(scope,target)||TopicKeywords.validTarget(scope,target)))||id.isEmpty()||target.isEmpty()||target.length()>512&&!memberTarget||expires!=null&&expires<=at)throw new IllegalArgumentException("Invalid feedback");
         SQLiteDatabase db=db();db.beginTransaction();try{
             ContentValues v=new ContentValues();v.put("id",id);v.put("action",action);v.put("scope",scope);v.put("target",target);v.put("at",at);if(expires!=null)v.put("expires",expires);v.put("sample",HotCandidate.clean(sample,1000));v.put("source",source==null?"":source.name());
             long inserted=db.insertWithOnConflict("feedback",null,v,SQLiteDatabase.CONFLICT_IGNORE);if(inserted!=-1)bump(db,"profile");db.setTransactionSuccessful();return inserted!=-1;
@@ -423,13 +459,13 @@ public final class FeedStore extends SQLiteOpenHelper {
         SQLiteDatabase db=db();db.beginTransaction();try{
             db.execSQL("INSERT OR REPLACE INTO meta VALUES ('read_learning_disabled',?)",new Object[]{enabled?0:1});
             db.execSQL("INSERT OR REPLACE INTO meta VALUES ('read_learning_after',?)",new Object[]{at});
-            if(!enabled){List<String> ids=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT f.id FROM feedback f WHERE f.action IN ('READ','QUICK_EXIT') AND NOT EXISTS(SELECT 1 FROM feedback u WHERE u.undo_of=f.id)",null)){while(c.moveToNext())ids.add(c.getString(0));}for(String id:ids)undo(id,at);}
+            if(!enabled){List<String> ids=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT f.id FROM feedback f WHERE f.action IN ('OPEN','READ','QUICK_EXIT') AND NOT EXISTS(SELECT 1 FROM feedback u WHERE u.undo_of=f.id)",null)){while(c.moveToNext())ids.add(c.getString(0));}for(String id:ids)undo(id,at);}
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
     public boolean recordRead(HotCandidate candidate,long at){
         recordConsumed(candidate,at);
-        return recordReading(candidate,at,false);
+        return recordReading(candidate,at,"READ","read:"+candidate.id+":"+candidate.textHash);
     }
     /** Display history is separate from interest learning and does not change its version. */
     public int recordExposed(long snapshot,Collection<String> events,long at){return FeedExposureHistory.exposed(db(),snapshot,events,at);}
@@ -450,11 +486,15 @@ public final class FeedStore extends SQLiteOpenHelper {
     public boolean currentCandidate(HotCandidate expected){try(Cursor c=db().rawQuery("SELECT c.payload FROM candidates c JOIN sources s ON s.id=c.source WHERE c.id=? AND c.text_hash=? AND c.active=1 AND s.enabled=1",new String[]{expected.id,expected.textHash})){
         if(!c.moveToFirst())return false;HotCandidate actual=parse(c.getString(0));return HotSourceCatalog.contentEligible(actual)&&ContentLanguage.eligible(actual.title,actual.snippet,actual.bodyLanguage);
     }}
-    public boolean recordQuickExit(HotCandidate candidate,long at){return recordReading(candidate,at,true);}
-    private boolean recordReading(HotCandidate candidate,long at,boolean quickExit){
+    public boolean recordQuickExit(HotCandidate candidate,long at){
+        return recordReading(candidate,at,"QUICK_EXIT","quick:"+candidate.id+":"+candidate.textHash);
+    }
+    public boolean recordOpened(HotCandidate candidate,long at){
+        return recordReading(candidate,at,"OPEN","open:"+candidate.id);
+    }
+    private boolean recordReading(HotCandidate candidate,long at,String action,String target){
         SQLiteDatabase db=db();db.beginTransaction();try{
             if(!readLearningEnabled()||at<=scalar(db,"SELECT value FROM meta WHERE key='read_learning_after'"))return false;
-            String action=quickExit?"QUICK_EXIT":"READ",target=(quickExit?"quick:":"read:")+candidate.id+":"+candidate.textHash;
             // An undone/expired read is not silently revived by reopening the same version.
             if(scalar(db,"SELECT COUNT(*) FROM feedback WHERE action=? AND target=?",action,target)>0)return false;
             boolean added=feedback(UUID.randomUUID().toString(),action,"sample",target,at,at+7L*86_400_000,candidate.modelText(),candidate.source);

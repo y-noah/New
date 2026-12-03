@@ -32,7 +32,7 @@ public final class InterestPoolTest {
     @Test public void scarcityDoesNotTurnASoftDislikeIntoEmptySpace()throws Exception{
         List<FeedStore.Row> pool=pool(45);assertEquals(new HashSet<>(pool),new HashSet<>(selected(pool,new JSONArray().put(less(Source.V2EX)))));
         List<FeedStore.Row> one=pool(300).stream().filter(r->r.candidate.source==Source.V2EX).toList();
-        assertEquals(RecommendationWindow.SIZE,selected(one,new JSONArray().put(less(Source.V2EX))).size());
+        assertEquals(Math.min(one.size(),RecommendationWindow.SIZE),selected(one,new JSONArray().put(less(Source.V2EX))).size());
     }
     @Test public void semanticNegativeContentIsExcludedEvenWhenFewerThanSeventyFiveRemain(){
         List<FeedStore.Row> pool=pool(80);for(int n=10;n<pool.size();n++)pool.set(n,pool.get(n).withInterestBand(2));

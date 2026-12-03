@@ -69,8 +69,7 @@ final class TopicPreparation implements AutoCloseable {
             android.util.Log.d("NewTopicCache","disk verified="+(hit!=null)+" initial="+(hit!=null&&TopicBundle.prepared(hit.document,limit))+" metadata="+(hit!=null&&ArticleVersion.matches(root,hit.document)));
             verifying.remove(item.url);if(closed||!foreground||request!=epoch)return;
             if(hit!=null&&TopicBundle.prepared(hit.document,limit)&&cachedVersion(root,hit.document)&&ArticleSession.contentCurrent(hit.document)){
-                Document whole=hit.document;for(Item choice:whole.topic.choices)if(!choice.video){whole=TopicBundle.focus(whole,choice.url);break;}
-                prepareMedia(root,whole,request);return;
+                prepareMedia(root,TopicBundle.firstPost(hit.document),request);return;
             }
         }));
     }

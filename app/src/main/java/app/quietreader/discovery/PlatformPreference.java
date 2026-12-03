@@ -8,7 +8,7 @@ import java.util.*;
  * Explicit source choices dominate; three distinct engaged articles are required
  * for a weak prior. Bounded rank shifts preserve content-negative categories. */
 public final class PlatformPreference {
-    public static final String VERSION="platform-prior-v3";
+    public static final String VERSION="platform-prior-v4";
     private final Map<Source,Double> values=new EnumMap<>(Source.class);
     public final String signature;
     public PlatformPreference(JSONArray feedback){
@@ -23,10 +23,10 @@ public final class PlatformPreference {
             }
             if(!scope.equals("sample"))continue;
             Source source=parse(event.optString("source"));if(source==null)continue;
-            double strength=action.equals("QUICK_EXIT")?-0.5:action.equals("READ")?1:action.equals("SAVED")?1.5:action.equals("MORE")?2:action.equals("LESS")?-2:0;
+            double strength=action.equals("QUICK_EXIT")?-0.5:action.equals("READ")?1:action.equals("OPEN")?0.35:action.equals("SAVED")?1.5:action.equals("MORE")?2:action.equals("LESS")?-2:0;
             if(strength==0)continue;
             // Distinct articles, not repeated reads, metadata revisions or action count.
-            String identity=target.replaceFirst("^(read:|saved:|quick:)","").split("[@:]",2)[0];
+            String identity=target.replaceFirst("^(read:|saved:|quick:|open:)","").split("[@:]",2)[0];
             if(!identity.matches("[a-f0-9]{64}"))continue;
             Map<String,Double> articles=observations.computeIfAbsent(source,ignored->new HashMap<>());
             Double prior=articles.get(identity);if(prior==null||Math.abs(strength)>=Math.abs(prior))articles.put(identity,strength);

@@ -18,6 +18,10 @@ public final class FeedReadiness {
     private boolean matches(Proof proof,String scope,long now,long ttl){return proof!=null&&proof.scope.equals(scope)&&now>=proof.at&&now-proof.at<=ttl;}
     public boolean ready(HotCandidate candidate,String scope,long now){return ready(candidate,scope,now,FRESH_MS);}
     public boolean ready(HotCandidate candidate,String scope,long now,long maxAge){Proof proof=proofs.get(key(candidate));return matches(proof,scope,now,maxAge)&&proof.ready;}
+    public boolean hasReady(HotCandidate candidate,long now,long maxAge){
+        Proof proof=proofs.get(key(candidate));
+        return proof!=null&&proof.ready&&now>=proof.at&&now-proof.at<=maxAge;
+    }
     public boolean hasFailure(HotCandidate candidate,long now){Proof proof=proofs.get(key(candidate));return proof!=null&&!proof.ready&&now>=proof.at&&now-proof.at<=RETRY_MS;}
     public boolean failed(HotCandidate candidate,String scope,long now){Proof proof=proofs.get(key(candidate));return matches(proof,scope,now,RETRY_MS)&&!proof.ready;}
     /** Preserve ranking. Only a verified acquisition failure may be skipped. */

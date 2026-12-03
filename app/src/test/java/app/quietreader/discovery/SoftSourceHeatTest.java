@@ -11,7 +11,7 @@ public class SoftSourceHeatTest {
     private PlatformPreference less()throws Exception{return new PlatformPreference(new JSONArray().put(new JSONObject().put("action","LESS").put("scope","source").put("target","V2EX")));}
     private FeedStore.Row row(HotCandidate item){return new FeedStore.Row(item.id,item,"",List.of(item),1);}
     @Test public void hotTopicCanEscapeTheTailOfADislikedPlatform()throws Exception{
-        List<FeedStore.Row> rows=new ArrayList<>();for(int n=0;n<100;n++)for(Source source:List.of(Source.V2EX,Source.ZHIHU,Source.BBC))rows.add(row(item(source,n,n+10)));
+        List<FeedStore.Row> rows=new ArrayList<>();for(int n=0;n<120;n++)for(Source source:List.of(Source.V2EX,Source.ZHIHU,Source.BBC))rows.add(row(item(source,n,n+10)));
         HotCandidate hot=item(Source.V2EX,999,1);rows.add(row(hot));
         List<FeedStore.Row> selected=RecommendationWindow.select(FeedSourceBalance.arrange(InterestPool.eligible(rows),less()),new HashMap<>(),Set.of());
         assertTrue(selected.stream().anyMatch(r->r.candidate.id.equals(hot.id)));
@@ -33,9 +33,9 @@ public class SoftSourceHeatTest {
         PlatformPreference preference=less();double hot=preference.selectionWeight(item(Source.V2EX,1,1),20),cold=preference.selectionWeight(item(Source.V2EX,2,100),20);
         assertTrue(hot>cold);assertTrue(hot<1);assertTrue(hot<=preference.exposureWeight(Source.V2EX)+0.05+1e-8);
     }
-    @Test public void fifteenPerPageSixtyPerWindowAndSixtyPrefetchTasks(){
-        assertEquals(15,FeedBatch.SIZE);assertEquals(60,RecommendationWindow.SIZE);assertEquals(60,FeedReserve.CAPACITY);
-        List<FeedStore.Row> rows=new ArrayList<>();for(int n=0;n<100;n++)rows.add(row(item(Source.BBC,n,n+1)));
-        assertEquals(15,FeedBatch.first(rows).size());FeedReserve reserve=new FeedReserve();reserve.accepted(FeedBatch.first(rows));reserve.stage(rows,"all");assertTrue(reserve.future().size()<=45);
+    @Test public void fifteenPerPage105PerWindowAnd105PrefetchTasks(){
+        assertEquals(15,FeedBatch.SIZE);assertEquals(105,RecommendationWindow.SIZE);assertEquals(105,FeedReserve.CAPACITY);
+        List<FeedStore.Row> rows=new ArrayList<>();for(int n=0;n<120;n++)rows.add(row(item(Source.BBC,n,n+1)));
+        assertEquals(15,FeedBatch.first(rows).size());FeedReserve reserve=new FeedReserve();reserve.accepted(FeedBatch.first(rows));reserve.stage(rows,"all");assertEquals(90,reserve.future().size());
     }
 }

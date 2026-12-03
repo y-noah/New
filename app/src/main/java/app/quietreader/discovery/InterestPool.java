@@ -19,6 +19,6 @@ public final class InterestPool {
             String action=event.optString("action");
             if(Arrays.asList("MORE","LESS","FOLLOW","BLOCK","ENOUGH").contains(action))values.add(action+"|"+event.optString("scope")+"|"+event.optString("target")+"|"+event.optString("sample"));
         }
-        return Long.parseLong(HotCandidate.hash("membership-v3-soft-source-heat\n"+String.join("\n",values)).substring(0,15),16);
+        return Long.parseLong(HotCandidate.hash("membership-v3-soft-source-heat\n"+RecommendationWindow.SIZE+"\n"+String.join("\n",values)).substring(0,15),16);
     }
 }

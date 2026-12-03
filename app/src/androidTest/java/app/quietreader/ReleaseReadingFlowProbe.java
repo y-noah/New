@@ -393,9 +393,9 @@ final class ReleaseReadingFlowProbe {
         check(!home.isFinishing()&&shown(title),"back from reader returns to the retained recommendation list");
         waitText(title,5000);check(active()==pending&&personalSnapshot(),"returning to discovery retains the accepted snapshot and correct mode");
         check(SystemClock.elapsedRealtime()-readingStarted<20000&&scalar("SELECT value FROM meta WHERE key='read_learning_disabled'")==0&&scalar("SELECT COUNT(*) FROM feedback WHERE action='READ'")==0,"enabled weak learning ignores prefetch and reading shorter than twenty seconds");
-        ui(()->{View target=find(home.getWindow().getDecorView(),title);while(target!=null&&!target.isLongClickable())target=(View)target.getParent();if(target==null)throw new IllegalStateException("Discovery card menu absent");target.performLongClick();});menu("少看这类");
+        ui(()->{View target=find(home.getWindow().getDecorView(),title);while(target!=null&&!target.isLongClickable())target=(View)target.getParent();if(target==null)throw new IllegalStateException("Discovery card menu absent");target.performLongClick();});menu("不感兴趣");menu("少推荐 V2EX");
         until=SystemClock.elapsedRealtime()+5000;while(SystemClock.elapsedRealtime()<until&&scalar("SELECT COUNT(*) FROM feedback WHERE action='LESS'")==0)Thread.sleep(50);
-        check(scalar("SELECT COUNT(*) FROM feedback WHERE action='LESS' AND source='V2EX'")==1,"actual card dislike records the content feedback and real platform");
+        check(scalar("SELECT COUNT(*) FROM feedback WHERE action='LESS' AND scope='source' AND source='V2EX'")==1,"actual card dislike can narrow the feedback to platform preference");
         requestRanking();long changed=waitPersonal(pending);waitText("查看更新",5000);
         check(active()==pending&&shown(title),"new feedback result remains pending while the accepted cards stay visible");
         long changedSource=scalar("SELECT source_version FROM snapshots WHERE id="+changed),changedProfile=scalar("SELECT profile_version FROM snapshots WHERE id="+changed);

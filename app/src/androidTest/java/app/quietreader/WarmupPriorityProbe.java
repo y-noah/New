@@ -22,12 +22,14 @@ final class WarmupPriorityProbe {
                     public void load(Item item,Repository.Result<Document> callback){started.add(item);if(item==browser){blocked.countDown();return;}Document doc=new Document();doc.url=item.url;doc.title=item.title;doc.blocks.add(new Block("text","真实预读队列的受控正文，浏览器来源保持等待时其它正文仍应先完成。"));ArticleVersion.capture(item,doc);callback.success(doc);}
                     public void cancel(){}
                 },4,()->{},true);
-                loader[0].observePrepared((item,doc)->prepared.add(item));loader[0].offer(ArticleWarmupOrder.arrange(visible,List.of(future),source->source==Source.ZHIHU),4,true);
+                loader[0].observePrepared((item,doc)->prepared.add(item));loader[0].offer(ArticleWarmupOrder.arrange(visible,2,List.of(future),List.of(),source->source==Source.ZHIHU),4,true);
             });
             if(!blocked.await(10,TimeUnit.SECONDS))throw new IllegalStateException("blocked source not reached");
-            boolean[] valid={false};test.runOnMainSync(()->valid[0]=started.equals(List.of(paper,solidot,browser))&&prepared.equals(List.of(paper,solidot))&&visible.get(0)==browser);
-            if(!valid[0])throw new IllegalStateException("native bodies did not finish before the blocked browser, or future screen overtook the current screen");
-            report.append("PASS both current native bodies prepared before the blocked browser\nPASS future screen did not overtake a current article\nPASS visible reading order remains unchanged\n");
+            boolean[] valid={false};test.runOnMainSync(()->valid[0]=started.equals(List.of(paper,browser))&&prepared.equals(List.of(paper))&&visible.get(0)==browser);
+            if(!valid[0])throw new IllegalStateException("displayed native body did not finish before the blocked displayed browser");
+            List<Item> ordered=ArticleWarmupOrder.arrange(visible,2,List.of(future),List.of(),source->source==Source.ZHIHU);
+            if(!ordered.equals(List.of(paper,browser,future,solidot)))throw new IllegalStateException("next batch did not precede the off-screen article");
+            report.append("PASS displayed native body prepared before the blocked browser\nPASS next screen precedes an off-screen current article\nPASS visible reading order remains unchanged\n");
         }catch(Throwable error){failures++;report.append(android.util.Log.getStackTraceString(error));}
         finally{Activity activity=owner;test.runOnMainSync(()->{if(loader[0]!=null)loader[0].close();if(activity!=null)activity.finish();});}
         Bundle result=new Bundle();result.putString("stream",report+"checks=3 failures="+failures+"\n");test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);

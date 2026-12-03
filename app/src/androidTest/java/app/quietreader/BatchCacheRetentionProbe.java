@@ -88,8 +88,47 @@ final class BatchCacheRetentionProbe {
             disk.pruneBatch(latest[0]);until=SystemClock.elapsedRealtime()+5000;while((queue.getActiveCount()>0||!queue.getQueue().isEmpty())&&SystemClock.elapsedRealtime()<until)Thread.sleep(20);
             saved=0;for(Document doc:replacement)if(disk.read(doc.url,namespace,ArticleDiskCache.session(doc.url),false,now+5)!=null)saved++;
             check(saved==20,"rapid replacement frees old queued work so the entire new batch can still persist");
+            restoreAcrossBatches(context,disk,repo[0]);
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error));}
         finally{test.runOnMainSync(()->{if(repo[0]!=null)repo[0].close();});File root=new File(parent,"article-bodies-v1");File[] files=root.listFiles();if(files!=null)for(File file:files)file.delete();root.delete();parent.delete();context.getSharedPreferences("source-session",0).edit().clear().apply();context.getSharedPreferences("article-cache",0).edit().clear().apply();context.getSharedPreferences("reading-history",0).edit().clear().apply();}
         report.append("scope=isolated controlled bodies and real queue/disk, not remote acquisition or phone energy\nchecks=").append(checks).append(" failures=").append(failures).append('\n');Bundle result=new Bundle();result.putString("stream",report.toString());test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
     }
+    private void restoreAcrossBatches(Context context,ArticleDiskCache disk,Repository repository)throws Exception{
+        int hitCount=0;
+        long runId=System.currentTimeMillis();
+        for(int start=0;start<100;start+=app.quietreader.discovery.FeedBatch.SIZE){
+            int end=Math.min(start+app.quietreader.discovery.FeedBatch.SIZE,100);
+            List<Item> items=new ArrayList<>();
+            for(int n=start;n<end;n++)items.add(new Item(Source.THEPAPER,"缓存轮转验证 "+n,
+                    "https://www.thepaper.cn/newsDetail_forward_"+(runId+n),""));
+            test.runOnMainSync(()->repository.retainItems(items));
+            for(int offset=0;offset<items.size();offset++){
+                Item item=items.get(offset);
+                Document doc=body(item.url,item.title);
+                Section primary=new Section("body","正文",false);
+                primary.blocks.addAll(doc.blocks);
+                doc.sections.add(primary);
+                ArticleVersion.capture(item,doc);
+                boolean[] stamped={false};
+                test.runOnMainSync(()->stamped[0]=new ArticleSession(context,item).stamp(doc));
+                if(!stamped[0])throw new IllegalStateException("Cannot tag fixture with its real session");
+                disk.write(doc,doc.cachedNamespace,doc.cachedSession,doc.cachedAt);
+                CountDownLatch done=new CountDownLatch(1);
+                Document[] restored={null};
+                test.runOnMainSync(()->{
+                    repository.releaseArticleMemory();
+                    repository.restoreArticle(item,hit->{restored[0]=hit;done.countDown();});
+                });
+                boolean hit=done.await(5,TimeUnit.SECONDS)&&restored[0]!=null
+                        &&restored[0].cachedAt==doc.cachedAt&&ArticleVersion.matches(item,restored[0])
+                        &&DocumentFingerprint.of(doc).equals(DocumentFingerprint.of(restored[0]));
+                if(hit)hitCount++;
+                else check(false,"cache-rotation round "+(start+offset+1)
+                        +" failed: "+(restored[0]==null?"disk restore missing":"wrong body identity or revision"));
+            }
+        }
+        check(hitCount==100,"100 independent disk-only cache restores across seven retained batches");
+        report.append("CACHE_ROTATION hits=").append(hitCount).append("/100\n");
+    }
+
 }

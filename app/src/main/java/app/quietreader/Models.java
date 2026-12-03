@@ -13,6 +13,8 @@ public final class Models {
         HUPU("虎扑", "热帖", "https://bbs.hupu.com/topic-daily-hot", "https://bbs.hupu.com/"),
         // Public web request checksum: MD5(SHA1("app=cailianpress&os=android&sv=835")); no account secret.
         CLS("财联社", "资讯热榜", "https://api3.cls.cn/v1/hot_list?app=cailianpress&os=android&sv=835&sign=e89e141e1391c13c7d2b99d8c142848c", "https://api3.cls.cn/quote/toplist?app=cailianpress&os=android&sv=835&tab=1"),
+        AASTOCKS("AASTOCKS 阿思达克", "大陆财经·热门新闻", "https://www.aastocks.com/tc/stocks/news/aafn/popular-news", "https://www.aastocks.com/tc/stocks/news/aafn/popular-news"),
+        HK01_FINANCE("香港01财经", "大陆财经·栏目互动", "https://web-data.api.hk01.com/v2/feed/category/396", "https://www.hk01.com/channel/396/%E8%B2%A1%E7%B6%93%E5%BF%AB%E8%A8%8A"),
         IFANR("爱范儿", "最新文章·非热榜", "https://www.ifanr.com/", "https://www.ifanr.com/"),
         V2EX("V2EX", "最热", "https://www.v2ex.com/?tab=hot", "https://www.v2ex.com/signin"),
         INFOQ("InfoQ 中文", "最新技术文章·非热榜", "https://www.infoq.cn/feed", "https://www.infoq.cn/"),
@@ -33,7 +35,7 @@ public final class Models {
         public boolean readable(){return true;}
         public boolean webReading(){return this==BAIDU||this==TIEBA||this==DOUYIN||this==BILIBILI||this==XHS;}
         public boolean unifiedReading(){return !webReading()||StructuredSources.supports(this);}
-        public String boardPage(){return this==INFOQ?"https://www.infoq.cn/":this==NYT?"https://cn.nytimes.com/":this==THEPAPER?"https://www.thepaper.cn/":this==TIEBA?"https://tieba.baidu.com/":this==V2EX?"https://www.v2ex.com/?tab=hot":this==BILIBILI?"https://www.bilibili.com/v/popular/rank/all":this==WEIBO?"https://s.weibo.com/top/summary":endpoint;}
+        public String boardPage(){return this==HK01_FINANCE?login:this==INFOQ?"https://www.infoq.cn/":this==NYT?"https://cn.nytimes.com/":this==THEPAPER?"https://www.thepaper.cn/":this==TIEBA?"https://tieba.baidu.com/":this==V2EX?"https://www.v2ex.com/?tab=hot":this==BILIBILI?"https://www.bilibili.com/v/popular/rank/all":this==WEIBO?"https://s.weibo.com/top/summary":endpoint;}
         public static Source[] displayOrder(){return new Source[]{ZHIHU,WEIBO,HUPU,CLS,V2EX};}
         public final String label, category, endpoint, login;
         Source(String label, String category, String endpoint, String login) {
@@ -48,6 +50,7 @@ public final class Models {
         final String selectedTopicPost;
         public final Long publishedAt;
         public final boolean video;
+        public final int hotRank;
         public Item(Source source, String title, String url, String detail) {
             this(source,title,url,detail,false);
         }
@@ -61,6 +64,10 @@ public final class Models {
             this(source,title,url,detail,video,snippet,publishedAt,sourceTag,"");
         }
         Item(Source source,String title,String url,String detail,boolean video,String snippet,Long publishedAt,String sourceTag,String selectedTopicPost){
+            this(source,title,url,detail,video,snippet,publishedAt,sourceTag,selectedTopicPost,0);
+        }
+        Item(Source source,String title,String url,String detail,boolean video,String snippet,Long publishedAt,String sourceTag,String selectedTopicPost,int hotRank){
+            this.hotRank=hotRank;
             this.source=source;this.title=title;this.url=url;this.detail=detail;this.video=video;this.snippet=snippet==null?"":snippet;this.publishedAt=publishedAt;
             this.sourceTag=sourceTag==null?"":sourceTag;
             if(!selectedTopicPost.isEmpty()&&(source!=Source.TIEBA||!TiebaTopic.isTopic(url)||!selectedTopicPost.equals(TiebaTopic.postUrl(url,selectedTopicPost))))throw new IllegalArgumentException("Invalid topic post request");
@@ -69,11 +76,11 @@ public final class Models {
         public JSONObject json() {
             JSONObject o=new JSONObject();
             try { o.put("source", source.name()); o.put("title", title); o.put("url", url); o.put("detail", detail);o.put("video",video);if(!sourceTag.isEmpty())o.put("sourceTag",sourceTag);if(!snippet.isEmpty())o.put("snippet",snippet);if(publishedAt!=null)o.put("publishedAt",publishedAt); } catch(Exception ignored) {}
-            if(!selectedTopicPost.isEmpty())try{o.put("selectedTopicPost",selectedTopicPost);}catch(Exception ignored){}
+            try{if(!selectedTopicPost.isEmpty())o.put("selectedTopicPost",selectedTopicPost);if(hotRank>0)o.put("hotRank",hotRank);}catch(Exception ignored){}
             return o;
         }
         public static Item from(JSONObject o) {
-            return new Item(Source.valueOf(o.optString("source")), o.optString("title"), o.optString("url"), o.optString("detail"),o.optBoolean("video"),o.optString("snippet"),o.has("publishedAt")&&!o.isNull("publishedAt")?o.optLong("publishedAt"):null,o.optString("sourceTag"),o.optString("selectedTopicPost"));
+            return new Item(Source.valueOf(o.optString("source")), o.optString("title"), o.optString("url"), o.optString("detail"),o.optBoolean("video"),o.optString("snippet"),o.has("publishedAt")&&!o.isNull("publishedAt")?o.optLong("publishedAt"):null,o.optString("sourceTag"),o.optString("selectedTopicPost"),o.optInt("hotRank"));
         }
     }
     public static final class Block {

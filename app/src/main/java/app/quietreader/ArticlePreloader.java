@@ -215,7 +215,7 @@ final class ArticlePreloader implements AutoCloseable {
         if(!valid(request))return;
         if(retainedForeground){bufferedFailure=failure;return;}
         boolean obsoleteScope=failure.kind==ArticleFailure.Kind.SESSION_CHANGED||activeSession!=null&&!activeSession.current();
-        trace("failed");Item failedItem=active;Repository.Result<Document> cb=foreground;foreground=null;active=null;activeSession=null;dynamic=null;
+        trace("failed kind="+failure.kind+" status="+failure.httpStatus);Item failedItem=active;Repository.Result<Document> cb=foreground;foreground=null;active=null;activeSession=null;dynamic=null;
         String key=attemptKey(failedItem);Attempt previous=attempted.get(key);long now=SystemClock.elapsedRealtime();
         boolean offline=failure.kind==ArticleFailure.Kind.OFFLINE;
         long serverDelay=Math.max(0,failure.retryAt-System.currentTimeMillis());
@@ -234,7 +234,9 @@ final class ArticlePreloader implements AutoCloseable {
     private void complete(Item item,Document doc,boolean acquired){
         if(!ArticleSession.contentCurrent(doc)){failed(revision,"登录或缓存状态已变化，请重新读取");return;}
         if(retainedForeground){bufferedResult=doc;bufferedAcquired=acquired;return;}
-        trace(doc.hasContent()&&!doc.filteredVideo&&!doc.loginRequired&&!doc.sourceUnavailable?"body-ready":"invalid-body");
+        String outcome=doc.loginRequired?"login-required":doc.sourceUnavailable?"source-unavailable"
+            :doc.filteredVideo?"video-only":doc.hasContent()?"body-ready":"empty-body";
+        trace(outcome);
         if(doc.title.trim().isEmpty())doc.title=item.title;
         // restoreArticle already validated session/namespace and populated memory.
         // A disk hit is not a new acquisition: keep its file and original freshness.

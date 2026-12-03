@@ -1,5 +1,6 @@
 package app.quietreader.discovery;
 
+import app.quietreader.Models.Source;
 import org.json.*;
 import java.util.*;
 
@@ -41,16 +42,48 @@ public final class CandidateOrder {
     }
     public static List<FeedStore.Row> forModels(List<HotCandidate> candidates,JSONArray feedback){return arrange(candidates,feedback,false,false);}
     private static List<FeedStore.Row> arrange(List<HotCandidate> candidates,JSONArray feedback,boolean newest,boolean platforms){
-        Set<String> sources=new HashSet<>();
+        Set<String> sources=new HashSet<>(), articles=new HashSet<>(), keywords=new HashSet<>();
+        Set<ContentCategory> categories=EnumSet.noneOf(ContentCategory.class);
+        Map<Source,Set<ContentCategory>> sourceCategories=new EnumMap<>(Source.class);
         for(int n=0;n<feedback.length();n++){
             JSONObject f=feedback.optJSONObject(n);if(f==null)continue;
-            if("BLOCK".equals(f.optString("action"))&&"source".equals(f.optString("scope")))sources.add(f.optString("target"));
+            if(!"BLOCK".equals(f.optString("action")))continue;
+            String target=f.optString("target");
+            switch(f.optString("scope")){
+                case "source":sources.add(target);break;
+                case "article":articles.add(target);break;
+                case "keyword":case "editorial_topic":
+                    if(TopicKeywords.validTarget(f.optString("scope"),target)){
+                        int at=target.indexOf('@');
+                        keywords.add(target.substring(0,at));articles.add(target.substring(at+1));
+                    }
+                    break;
+                case "category":case "source_category":
+                    String scope=f.optString("scope");
+                    if(!ContentCategory.validBlock(scope,target))break;
+                    String[] parts=target.split("@",2);
+                    if(parts.length==2)articles.add(parts[1]);
+                    if("category".equals(scope))categories.add(ContentCategory.parse(parts[0]));
+                    else{
+                        String[] sourceCategory=parts[0].split("/",2);
+                        Source source=Source.valueOf(sourceCategory[0]);
+                        sourceCategories.computeIfAbsent(source,key->EnumSet.noneOf(ContentCategory.class)).add(ContentCategory.parse(sourceCategory[1]));
+                    }
+                    break;
+            }
         }
         Map<String,HotCandidate> identities=new HashMap<>();
         for(HotCandidate c:candidates){
             if(!HotSourceCatalog.contentEligible(c))continue;
             if(!ContentLanguage.eligible(c.title,c.snippet,c.bodyLanguage))continue;
-            if(sources.contains(c.source.name()))continue;
+            if(sources.contains(c.source.name())||articles.contains(c.id))continue;
+            if(!keywords.isEmpty()&&!TopicKeywords.matches(c,"",keywords).isEmpty())continue;
+            Set<ContentCategory> scoped=sourceCategories.getOrDefault(c.source,Collections.emptySet());
+            if(!categories.isEmpty()||!scoped.isEmpty()){
+                ContentCategory category=ContentCategory.feedbackCategory(c);
+                if(categories.stream().anyMatch(blocked->blocked.includes(category))
+                        ||scoped.stream().anyMatch(blocked->blocked.includes(category)))continue;
+            }
             HotCandidate previous=identities.get(c.id);if(previous==null||c.observedAt>previous.observedAt)identities.put(c.id,c);
         }
         List<HotCandidate> sorted=new ArrayList<>(identities.values());

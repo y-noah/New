@@ -22,6 +22,7 @@ public final class HotCandidate {
     /** Time of observed whole-topic type, positive OR negative; zero means source metadata only. */
     public final long videoEvidenceAt;
     public final String sourceTag;
+    public final Set<String> keywordHits;
 
     public HotCandidate(Models.Source source,String originalUrl,String title,String snippet,String rawHeat,boolean video,int sourceRank,Long publishedAt,long observedAt){
         this(source,originalUrl,title,snippet,rawHeat,video,sourceRank,publishedAt,observedAt,ContentLanguage.Body.UNKNOWN);
@@ -36,6 +37,10 @@ public final class HotCandidate {
         this(source,originalUrl,title,snippet,rawHeat,video,sourceRank,publishedAt,observedAt,bodyLanguage,sourceTag,bodyLanguageAt,0);
     }
     public HotCandidate(Models.Source source,String originalUrl,String title,String snippet,String rawHeat,boolean video,int sourceRank,Long publishedAt,long observedAt,ContentLanguage.Body bodyLanguage,String sourceTag,long bodyLanguageAt,long videoEvidenceAt){
+        this(source,originalUrl,title,snippet,rawHeat,video,sourceRank,publishedAt,observedAt,bodyLanguage,sourceTag,bodyLanguageAt,videoEvidenceAt,Set.of());
+    }
+    private HotCandidate(Models.Source source,String originalUrl,String title,String snippet,String rawHeat,boolean video,int sourceRank,Long publishedAt,long observedAt,ContentLanguage.Body bodyLanguage,String sourceTag,long bodyLanguageAt,long videoEvidenceAt,Set<String> keywordHits){
+        this.keywordHits=Collections.unmodifiableSet(new TreeSet<>(keywordHits));
         this.videoEvidenceAt=Math.max(0,videoEvidenceAt);
         this.bodyLanguageAt=bodyLanguageAt;
         this.sourceTag=clean(sourceTag,80);
@@ -47,10 +52,24 @@ public final class HotCandidate {
         this.id=hash(source.name()+"\n"+canonicalUrl);this.textHash=metadataHash(this.title,this.snippet);
     }
     public static String metadataHash(String title,String snippet){return hash(NORMALIZATION+"\n"+clean(title,240)+"\n"+clean(snippet,600));}
+    HotCandidate withKeywordHits(Set<String> terms){
+        if(keywordHits.equals(terms))return this;
+        return new HotCandidate(source,originalUrl,title,snippet,rawHeat,video,sourceRank,publishedAt,observedAt,
+                bodyLanguage,sourceTag,bodyLanguageAt,videoEvidenceAt,terms);
+    }
     public String modelText(){return title+(snippet.isEmpty()||snippet.equals(title)?"":"\n"+snippet);}
     public Models.Item readerItem(){return new Models.Item(source,title,originalUrl,rawHeat,video,snippet,publishedAt,sourceTag);}
-    public JSONObject json(){try{return new JSONObject().put("source",source.name()).put("url",originalUrl).put("title",title).put("snippet",snippet).put("heat",rawHeat).put("video",video).put("rank",sourceRank).put("publishedAt",publishedAt==null?JSONObject.NULL:publishedAt).put("observedAt",observedAt).put("sourceTag",sourceTag).put("bodyLanguage",bodyLanguage.name()).put("bodyLanguageAt",bodyLanguageAt).put("videoEvidenceAt",videoEvidenceAt).put("metadataLanguage",ContentLanguage.text(title).name()).put("languagePolicy",ContentLanguage.VERSION);}catch(JSONException e){throw new IllegalArgumentException(e);}}
-    public static HotCandidate fromJson(JSONObject o)throws JSONException{return new HotCandidate(Models.Source.valueOf(o.getString("source")),o.getString("url"),o.getString("title"),o.optString("snippet"),o.optString("heat"),o.optBoolean("video"),o.getInt("rank"),o.isNull("publishedAt")?null:o.getLong("publishedAt"),o.getLong("observedAt"),bodyLanguage(o.optString("bodyLanguage")),o.optString("sourceTag"),o.optLong("bodyLanguageAt",0),o.optLong("videoEvidenceAt",0));}
+    public JSONObject json(){try{JSONObject payload=new JSONObject().put("source",source.name()).put("url",originalUrl).put("title",title).put("snippet",snippet).put("heat",rawHeat).put("video",video).put("rank",sourceRank).put("publishedAt",publishedAt==null?JSONObject.NULL:publishedAt).put("observedAt",observedAt).put("sourceTag",sourceTag).put("bodyLanguage",bodyLanguage.name()).put("bodyLanguageAt",bodyLanguageAt).put("videoEvidenceAt",videoEvidenceAt).put("metadataLanguage",ContentLanguage.text(title).name()).put("languagePolicy",ContentLanguage.VERSION);
+        if(!keywordHits.isEmpty())payload.put("keywordHits",new JSONArray(keywordHits));
+        return payload;}catch(JSONException e){throw new IllegalArgumentException(e);}}
+    public static HotCandidate fromJson(JSONObject o)throws JSONException{
+        Set<String> matches=new TreeSet<>();
+        JSONArray words=o.optJSONArray("keywordHits");
+        if(words!=null)for(int n=0;n<words.length();n++){
+            String word=TopicKeywords.storedKey(words.optString(n));
+            if(!word.isEmpty())matches.add(word);
+        }
+        return new HotCandidate(Models.Source.valueOf(o.getString("source")),o.getString("url"),o.getString("title"),o.optString("snippet"),o.optString("heat"),o.optBoolean("video"),o.getInt("rank"),o.isNull("publishedAt")?null:o.getLong("publishedAt"),o.getLong("observedAt"),bodyLanguage(o.optString("bodyLanguage")),o.optString("sourceTag"),o.optLong("bodyLanguageAt",0),o.optLong("videoEvidenceAt",0),matches);}
     private static ContentLanguage.Body bodyLanguage(String value){try{return ContentLanguage.Body.valueOf(value);}catch(IllegalArgumentException ex){return ContentLanguage.Body.UNKNOWN;}}
     public static String clean(String value,int limit){
         // Adapters supply plain source text. Parsing it as HTML would erase literal

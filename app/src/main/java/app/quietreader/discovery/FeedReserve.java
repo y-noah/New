@@ -1,10 +1,11 @@
 package app.quietreader.discovery;
 
 import java.util.*;
+import app.quietreader.Models.Source;
 
-/** Metadata for three future screens. Reserving never records a view or a preference. */
+/** Metadata for the future screens in the recommendation window. Reserving never records a view or a preference. */
 public final class FeedReserve {
-    public static final int ROUNDS=3, CAPACITY=FeedBatch.SIZE*(ROUNDS+1);
+    public static final int CAPACITY=RecommendationWindow.SIZE, ROUNDS=CAPACITY/FeedBatch.SIZE-1;
     public static final long UPDATE_MS=5*60_000L;
     private final LinkedHashSet<String> presented=new LinkedHashSet<>();
     private List<FeedStore.Row> future=Collections.emptyList();
@@ -43,6 +44,18 @@ public final class FeedReserve {
     }
     public List<FeedStore.Row> plan(String selected){
         return filter.equals(SourceFilter.normalize(selected))?new ArrayList<>(future):Collections.emptyList();
+    }
+    /** Prepared bodies can advance within a source's slots without taking another source's share. */
+    public static List<FeedStore.Row> preferReadyWithinSources(List<FeedStore.Row> plan,Set<String> ready){
+        if(ready.isEmpty())return plan;
+        Map<Source,ArrayDeque<FeedStore.Row>> queues=new EnumMap<>(Source.class);
+        for(FeedStore.Row row:plan)if(ready.contains(row.eventId))
+            queues.computeIfAbsent(row.candidate.source,key->new ArrayDeque<>()).add(row);
+        for(FeedStore.Row row:plan)if(!ready.contains(row.eventId))
+            queues.computeIfAbsent(row.candidate.source,key->new ArrayDeque<>()).add(row);
+        List<FeedStore.Row> ordered=new ArrayList<>(plan.size());
+        for(FeedStore.Row row:plan)ordered.add(queues.get(row.candidate.source).remove());
+        return ordered;
     }
     /** Revalidate the actual body identities against the fresh eligible ranking.
      * Learning a body's language changes the source version, not that body's identity. */

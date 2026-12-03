@@ -4,7 +4,7 @@ import java.util.*;
 
 /** A finite interest selection. Rebuilding a feed never fills it with rejected old rows. */
 public final class RecommendationWindow {
-    public static final int POOL_SIZE=300, SIZE=60;
+    public static final int POOL_SIZE=300, SIZE=105;
     private RecommendationWindow(){}
     public static String key(HotCandidate candidate){return candidate.id+"@"+candidate.textHash;}
     public static boolean startsNewWindow(List<FeedStore.Row> ranked,Map<String,Boolean> decisions,Set<String> delivered){
@@ -19,7 +19,7 @@ public final class RecommendationWindow {
         return select(ranked,decisions,delivered,Collections.emptySet(),false);
     }
     /** A first completed model pass may refine provisional, unshown choices.
-     * Already delivered provisional choices consume this window's 60 slots. */
+     * Already delivered provisional choices consume this window's slots. */
     public static List<FeedStore.Row> select(List<FeedStore.Row> ranked,Map<String,Boolean> decisions,Set<String> delivered,Set<String> provisional,boolean refine){
         return select(ranked,decisions,delivered,provisional,refine,delivered);
     }

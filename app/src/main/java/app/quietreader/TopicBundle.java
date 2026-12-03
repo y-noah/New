@@ -39,5 +39,13 @@ final class TopicBundle {
         into.topicBodies.put(body.sourceUrl(),leaf(body));return true;
     }
     static Document focus(Document bundle,String post){Document body=find(bundle,post);if(body==null)return null;if(body==bundle)return bundle;Document focused=leaf(body);merge(focused,bundle);return focused;}
+    static Document firstPost(Document bundle){
+        if(bundle.topic==null)return bundle;
+        for(Item choice:bundle.topic.choices)if(!choice.video){
+            Document first=focus(bundle,choice.url);
+            return first==null?bundle:first;
+        }
+        return bundle;
+    }
     static String imageReferer(Document bundle,String url){for(Document body:bundle.topicBodies.values())if(body.containsImage(url)&&ArticleSession.contentCurrent(body))return body.sourceUrl();return bundle.sourceUrl();}
 }

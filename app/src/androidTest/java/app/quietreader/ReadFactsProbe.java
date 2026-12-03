@@ -52,7 +52,8 @@ final class ReadFactsProbe {
             long promoted=store.promoteReserve(rebuilt,"all",rows.subList(0,15),now+5);check(all(store,promoted).size()==44,"reserve promotion cannot append read leftovers");
             HotCandidate other=new HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/90000000",read.title,"","",false,1,null,now);
             List<FeedStore.Row> group=history.unread(List.of(new FeedStore.Row("same-event",read,"",List.of(read,other))));
-            check(group.size()==1&&group.get(0).candidate.id.equals(other.id)&&group.get(0).entries.size()==1&&!history.seen(other),"another platform original remains unread and becomes the group entry");
+            check(group.isEmpty()&&!history.seen(other)&&history.unread(List.of(new FeedStore.Row(other.id,other,""))).size()==1,
+                "a read grouped card stays hidden while a separate platform original remains unread");
             check(new ArticleReadHistory(test.getTargetContext(),database).seen(read),"read fact survives history owner recreation");
             check(store.unread(all(store,original)).size()==44,"saved active snapshot is filtered on restore");
             HotCandidate legacy=candidates.get(1);store.getWritableDatabase().execSQL("INSERT OR REPLACE INTO feed_exposure VALUES (?,?,?,?)",new Object[]{"member:"+legacy.id,0,now,now});history.migrated(false);store.unread(rows);
@@ -70,7 +71,14 @@ final class ReadFactsProbe {
             reader=(MainActivity)test.waitForMonitorWithTimeout(monitor,8000);test.removeMonitor(monitor);check(reader!=null,"actual card opens the reader");if(reader==null)throw new IllegalStateException("Reader did not open");
             deadline=SystemClock.elapsedRealtime()+10000;while(!history.seen(opened)&&SystemClock.elapsedRealtime()<deadline)Thread.sleep(40);
             check(history.seen(opened),"visible successful body marks read before twenty-second interest threshold");
-            check(store.activeFeedback(System.currentTimeMillis()).length()==0,"short successful reading does not count as liking");
+            long openDeadline=SystemClock.elapsedRealtime()+4000;
+            org.json.JSONArray feedback=store.activeFeedback(System.currentTimeMillis());
+            while(feedback.length()==0&&SystemClock.elapsedRealtime()<openDeadline){
+                Thread.sleep(40);
+                feedback=store.activeFeedback(System.currentTimeMillis());
+            }
+            check(feedback.length()==1&&"OPEN".equals(feedback.getJSONObject(0).optString("action")),"successful displayed open creates one platform-only observation");
+            check(new SemanticOrder.Profile(feedback).samples.isEmpty()&&new PlatformPreference(feedback).empty(),"one open stays neutral and does not create a content example");
             MainActivity shownReader=reader;test.runOnMainSync(shownReader::onBackPressed);test.waitForIdleSync();
             String[] labels={""};test.runOnMainSync(()->labels[0]=texts(((ListView)field(shownHome,"list")).getChildAt(0)));
             check(labels[0].contains("已读"),"Back immediately rebinds the visible card with read marker");
