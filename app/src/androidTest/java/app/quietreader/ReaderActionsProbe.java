@@ -27,7 +27,13 @@ final class ReaderActionsProbe {
         return (View)more.getParent();
     }
     void run(){
-        SharedPreferences prefs=test.getTargetContext().getSharedPreferences("appearance",0);boolean had=prefs.contains("mode");int previous=prefs.getInt("mode",0);SettingsActivity settings=null;
+        Context context=test.getTargetContext();
+        SharedPreferences prefs=context.getSharedPreferences("appearance",0);
+        boolean had=prefs.contains("mode");int previous=prefs.getInt("mode",0);
+        SharedPreferences readerPrefs=context.getSharedPreferences("MainActivity",0);
+        boolean hadFont=readerPrefs.contains("font");int previousFont=readerPrefs.getInt("font",14);
+        String database="test-ui-reader-actions-"+java.util.UUID.randomUUID()+".db";
+        SettingsActivity settings=null;DiscoveryActivity home=null;
         try{
             prefs.edit().putInt("mode",dark?2:1).commit();Item item=new Item(Source.V2EX,"统一菜单合成正文","https://www.v2ex.com/t/"+System.currentTimeMillis(),"");Document body=new Document();body.url=item.url;body.title=item.title;body.byline="实际作者";body.blocks.add(new Block("text","这是已准备好的阅读正文。".repeat(120)));ArticleVersion.capture(item,body);
             ui(()->{repo=new Repository(test.getTargetContext());repo.cacheArticle(body);});reader=(MainActivity)test.startActivitySync(new Intent(test.getTargetContext(),MainActivity.class).putExtra("discovery_item",item.json().toString()).putExtra("direct_reader",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
@@ -44,14 +50,55 @@ final class ReaderActionsProbe {
             ui(()->{
                 check(sheet!=null&&sheet.isShowing(),"reader action sheet is visible");check((sheet.getWindow().getAttributes().gravity&Gravity.VERTICAL_GRAVITY_MASK)==Gravity.BOTTOM,"controls open as a bottom sheet");
                 View root=sheet.getWindow().getDecorView();float density=reader.getResources().getDisplayMetrics().density;
-                for(String label:new String[]{"重新读取","来源 / 登录","阅读字号","外观","阅读设置"}){View row=find(root,label);android.graphics.Rect rect=new android.graphics.Rect();check(row!=null&&row.getGlobalVisibleRect(rect)&&rect.height()>=48*density-1,"visible minimum touch target: "+label);if(row!=null)check(((TextView)row).getCurrentTextColor()==Theme.ink(reader),"page text palette: "+label);}
+                for(String label:new String[]{"重新读取","来源 / 登录"}){View row=find(root,label);android.graphics.Rect rect=new android.graphics.Rect();check(row!=null&&row.getGlobalVisibleRect(rect)&&rect.height()>=48*density-1,"visible minimum touch target: "+label);if(row!=null)check(((TextView)row).getCurrentTextColor()==Theme.ink(reader),"page text palette: "+label);}
+                check(find(root,"阅读字号")==null&&find(root,"外观")==null&&find(root,"阅读设置")==null,
+                        "reader action sheet leaves appearance controls in Discovery settings");
                 View row=find(root,"重新读取");check(row!=null&&((View)row.getParent()).getBackground() instanceof GradientDrawable&&((GradientDrawable)((View)row.getParent()).getBackground()).getColor().getDefaultColor()==Theme.background(reader),"sheet surface matches the reader palette");
             });
             Bitmap shot=test.getUiAutomation().takeScreenshot();if(shot==null)throw new IOException("Missing menu screenshot");try(FileOutputStream out=new FileOutputStream(new File(test.getTargetContext().getExternalFilesDir(null),"minimal-reader-menu-"+(dark?"dark":"light")+".png"))){shot.compress(Bitmap.CompressFormat.PNG,100,out);}finally{shot.recycle();}
+            ui(sheet::dismiss);
+            // Restore the saved value in finally. Start appearance settings with a fresh font preference.
+            readerPrefs.edit().remove("font").commit();
+            home=(DiscoveryActivity)test.startActivitySync(new Intent(context,DiscoveryActivity.class)
+                    .putExtra("test_skip_fetch",true).putExtra("test_database",database)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            DiscoveryActivity discovery=home;
+            ui(()->{View button=find(discovery.getWindow().getDecorView(),"设置");
+                check(button!=null&&button.performClick(),"Discovery settings button is clickable");});
             Instrumentation.ActivityMonitor monitor=test.addMonitor(SettingsActivity.class.getName(),null,false);
-            try{ui(()->{View row=find(sheet.getWindow().getDecorView(),"阅读设置");check(row!=null&&row.performClick(),"reading settings action is clickable");});settings=(SettingsActivity)test.waitForMonitorWithTimeout(monitor,5000);check(settings!=null&&!sheet.isShowing(),"action closes the sheet and opens existing reading settings");}finally{test.removeMonitor(monitor);}
+            try{
+                ui(()->{View row=find(discovery.getWindow().getDecorView(),"阅读外观");
+                    android.graphics.Rect bounds=new android.graphics.Rect();
+                    float density=discovery.getResources().getDisplayMetrics().density;
+                    check(row!=null&&row.getGlobalVisibleRect(bounds)&&bounds.height()>=48*density-1,
+                            "Discovery appearance has a visible minimum touch target");
+                    check(row instanceof TextView&&((TextView)row).getCurrentTextColor()==Theme.ink(discovery),
+                            "Discovery appearance row uses the current theme");
+                    check(row!=null&&row.performClick(),"Discovery appearance action is clickable");});
+                settings=(SettingsActivity)test.waitForMonitorWithTimeout(monitor,5000);
+                check(settings!=null&&!sheet.isShowing(),"Discovery appearance opens reading settings");
+            }finally{test.removeMonitor(monitor);}
+            if(settings!=null){
+                SettingsActivity appearance=settings;
+                ui(()->{
+                    View root=appearance.getWindow().getDecorView();
+                    View control=find(root,"阅读字号，14 至 28");
+                    check(control instanceof SeekBar&&((SeekBar)control).getMin()==14&&((SeekBar)control).getMax()==28,
+                            "reading settings exposes the 14 through 28 font range");
+                    check(control instanceof SeekBar&&((SeekBar)control).getProgress()==14&&find(root,"阅读字号 · 14")!=null,
+                            "a fresh font preference defaults to 14 in reading settings");
+                });
+            }
         }catch(Throwable error){failures++;report.append("ERROR ").append(error.getClass().getSimpleName()).append(':').append(error.getMessage()).append('\n');}
-        finally{SettingsActivity end=settings;ui(()->{if(end!=null)end.finish();if(reader!=null)reader.finish();if(repo!=null)repo.close();});SharedPreferences.Editor edit=prefs.edit();if(had)edit.putInt("mode",previous);else edit.remove("mode");edit.commit();}
+        finally{
+            SettingsActivity end=settings;DiscoveryActivity endHome=home;
+            ui(()->{if(end!=null)end.finish();if(endHome!=null)endHome.finish();if(reader!=null)reader.finish();if(repo!=null)repo.close();});
+            SharedPreferences.Editor edit=prefs.edit();
+            if(had)edit.putInt("mode",previous);else edit.remove("mode");edit.commit();
+            SharedPreferences.Editor fontEdit=readerPrefs.edit();
+            if(hadFont)fontEdit.putInt("font",previousFont);else fontEdit.remove("font");fontEdit.commit();
+            context.deleteDatabase(database);
+        }
         Bundle result=new Bundle();result.putString("stream",report.append("checks=").append(checks).append(" failures=").append(failures).append('\n').toString());test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
     }
 }

@@ -161,6 +161,7 @@ public final class SourceParser {
             default: selector="article";
         }
         Set<String> seen=new HashSet<>();
+        Set<List<?>> seenWeiboPosts=new HashSet<>();
         boolean hasVideo=mainVideo;
         // Hupu's main video is a sibling of the text region, not inside it.
         // Inspect only observed main-post containers, excluding recommendation players.
@@ -196,8 +197,19 @@ public final class SourceParser {
             List<Element> photos=source==Source.WEIBO?mobileOriginalPhotos(root,url):java.util.Collections.emptyList();
             List<String> photoUrls=new ArrayList<>();for(Element img:photos)photoUrls.add(imageSource(img,url));
             Element weiboAuthor=source==Source.WEIBO?WeiboPost.author(root):null;
-            String key=(source==Source.V2EX?sectionId(source,root)+"|":"")+(weiboAuthor==null?"":weiboAuthor.text()+"|")+clean.text()+clean.select("img").eachAttr("src")+clean.select("quiet-reader-media").eachAttr("data-key")+continuation+photoUrls;
-            if(!seen.add(key)||key.trim().isEmpty()) continue;
+            String postId=continuation.isEmpty()?"":WeiboPost.id(continuation);
+            List<String> mediaKeys=clean.select("quiet-reader-media").eachAttr("data-key");
+            if(!postId.isEmpty()){
+                List<List<String>> inlineImages=new ArrayList<>();
+                for(Element image:clean.select("img"))
+                    inlineImages.add(List.of(imageSource(image,url),image.attr("alt"),image.attr("title")));
+                List<?> key=List.of(postId,weiboAuthor==null?"":weiboAuthor.text(),clean.text(),inlineImages,mediaKeys,photoUrls);
+                if(!seenWeiboPosts.add(key))continue;
+            }else{
+                String key=(source==Source.V2EX?sectionId(source,root)+"|":"")
+                        +(weiboAuthor==null?"":weiboAuthor.text()+"|")+clean.text()+clean.select("img").eachAttr("src")+mediaKeys+photoUrls;
+                if(!seen.add(key)||key.trim().isEmpty())continue;
+            }
             if(!result.blocks.isEmpty()) result.blocks.add(new Block("separator",""));
             int start=result.blocks.size();
             StringBuilder buffer=new StringBuilder();
@@ -209,7 +221,7 @@ public final class SourceParser {
             if(result.blocks.size()>start) {
                 boolean answer=source==Source.ZHIHU&&root.closest(".AnswerItem")!=null;
                 Element container=answer?root.closest(".AnswerItem"):root;
-                String id=continuation.isEmpty()?sectionId(source,root,photoUrls):"weibo-"+WeiboPost.id(continuation);
+                String id=postId.isEmpty()?sectionId(source,root,photoUrls):"weibo-"+postId;
                 Element name=container.selectFirst(".AuthorInfo-name,.author-name");
                 if(source==Source.WEIBO)name=weiboAuthor;
                 if(source==Source.V2EX&&root.is(".reply_content")){Element reply=root.closest(".cell");if(reply!=null)name=reply.selectFirst("strong a[href*=/member/]");}

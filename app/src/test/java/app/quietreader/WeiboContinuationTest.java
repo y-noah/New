@@ -55,13 +55,33 @@ public class WeiboContinuationTest {
         Document d=parse(card("原帖摘要",link("/status/Ab123")));
         assertEquals(POST,d.sections.get(0).continuationUrl);
     }
-    @Test public void identicalTeasersWithDifferentPostDestinationsDoNotCollapseTogether(){
-        Document d=parse(card("相同摘要",link(POST))+card("相同摘要",link("https://m.weibo.cn/status/Cd456")));
+    @Test public void identicalTeasersWithDifferentPostIdsDoNotCollapseTogether(){
+        Document d=parse(authored("同一作者","相同摘要"+link(POST))
+                +authored("同一作者","相同摘要"+link("https://m.weibo.cn/detail/Cd456?tracking=2")));
         assertEquals(2,d.sections.size());assertNotEquals(d.sections.get(0).id,d.sections.get(1).id);
     }
-    @Test public void exactRepeatedPostAndSnippetIsStillDeduplicated(){
-        Document d=parse(card("相同摘要",link(POST))+card("相同摘要",link(POST)));
+    @Test public void equivalentPostLinksDeduplicateMatchingCardsAndKeepTheFirstDestination(){
+        String first=POST+"?tracking=1",alias="https://m.weibo.cn/detail/Ab123?tracking=2";
+        String photo="<img data-src='/same.jpg'>";
+        Document d=parse(authored("同一作者","相同摘要"+photo+link(first))
+                +authored("同一作者","相同摘要"+photo+link(first))
+                +authored("同一作者","相同摘要"+photo+link(POST+"?tracking=3"))
+                +authored("同一作者","相同摘要"+photo+link(alias)));
         assertEquals(1,d.sections.size());
+        assertEquals(first,d.sections.get(0).continuationUrl);
+        assertTrue(d.containsImage("https://m.weibo.cn/same.jpg"));
+    }
+    @Test public void equivalentPostLinksPreserveDifferencesInAuthorTextOrMedia(){
+        String alias="https://m.weibo.cn/detail/Ab123?tracking=2";
+        String firstImage="<img src='data:image/gif;base64,AAAA' data-src='/first.jpg'>";
+        String secondImage="<img src='data:image/gif;base64,AAAA' data-src='/second.jpg'>";
+        String first=authored("同一作者","共同开头，第一段。"+firstImage+link(POST));
+        assertEquals(2,parse(first+authored("另一作者","共同开头，第一段。"+firstImage+link(alias))).sections.size());
+        assertEquals(2,parse(first+authored("同一作者","共同开头，第二段。"+firstImage+link(alias))).sections.size());
+        Document d=parse(first+authored("同一作者","共同开头，第一段。"+secondImage+link(alias)));
+        assertEquals(2,d.sections.size());
+        assertTrue(d.containsImage("https://m.weibo.cn/first.jpg"));
+        assertTrue(d.containsImage("https://m.weibo.cn/second.jpg"));
     }
     @Test public void videosCannotGetAContinuationCard(){
         Document d=parse("<div class='card-wrap'><div class='weibo-text'>视频配文"+link(POST)
