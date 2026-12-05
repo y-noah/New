@@ -5,6 +5,9 @@ import android.app.Instrumentation;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewTreeObserver;
+import android.widget.ListView;
 import app.quietreader.discovery.FeedBatch;
 import app.quietreader.discovery.FeedReadiness;
 import app.quietreader.discovery.FeedStore;
@@ -54,12 +57,17 @@ final class RefreshFullPageProbe {
         }
         return rows;
     }
-    @SuppressWarnings("unchecked")
     private List<String> visible(DiscoveryController controller)throws Exception{
+        return visible(controller,row->row.eventId);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> visible(DiscoveryController controller,java.util.function.Function<FeedStore.Row,String> key)
+            throws Exception{
         AtomicReference<List<String>> ids=new AtomicReference<>();
         ui(()->{
             List<FeedStore.Row> rows=(List<FeedStore.Row>)field(DiscoveryController.class,"rows").get(controller);
-            ids.set(rows.stream().map(row->row.eventId).toList());
+            ids.set(rows.stream().map(key).toList());
         });
         return ids.get();
     }
@@ -88,6 +96,178 @@ final class RefreshFullPageProbe {
             return store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),
                     now,"cold","all",rows);
         }
+    }
+    private void verifyRankedFallback(int cachedCount)throws Exception{
+        String database="test-ui-"+UUID.randomUUID()+".db";
+        long now=System.currentTimeMillis();
+        List<FeedStore.Row> old=rows(Source.ZHIHU,now,"Current page",0,FeedBatch.SIZE);
+        List<FeedStore.Row> cold=rows(Source.ZHIHU,now,"Cold ranking",30,FeedBatch.SIZE);
+        List<FeedStore.Row> cached=rows(Source.ZHIHU,now,"Earlier unread ranking",60,cachedCount);
+        List<HotCandidate> all=new ArrayList<>();
+        for(List<FeedStore.Row> batch:List.of(old,cold,cached))
+            for(FeedStore.Row row:batch)all.add(row.candidate);
+        try{
+            try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
+                store.ensureCandidatePolicy();
+                store.upsertSnapshot(Source.ZHIHU,store.beginRefresh(Source.ZHIHU),all,now);
+            }
+            long priorId=stageSnapshot(database,cached);
+            long oldId=stageSnapshot(database,old);
+            long coldId=stageSnapshot(database,cold);
+            try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
+                store.activateSnapshot(oldId);
+            }
+            Activity activity=test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class)
+                    .putExtra("test_skip_fetch",true).putExtra("test_database",database)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+            try{
+                DiscoveryController controller=(DiscoveryController)field(DiscoveryActivity.class,"controller").get(activity);
+                List<String> oldIds=old.stream().map(row->row.eventId).toList();
+                await(()->{
+                    try{return visible(controller).equals(oldIds)&&!ReaderStartup.pending();}
+                    catch(Exception failure){throw new IllegalStateException(failure);}
+                });
+                check(priorId>0&&coldId>0,"fixture has separate prior cached, current, and cold rankings");
+                Method read=DiscoveryController.class.getDeclaredMethod("read",long.class);read.setAccessible(true);
+                Method admit=DiscoveryController.class.getDeclaredMethod("tryAdmission");admit.setAccessible(true);
+                Method bodyScope=DiscoveryController.class.getDeclaredMethod("bodyScope",HotCandidate.class);bodyScope.setAccessible(true);
+                FeedReadiness readiness=(FeedReadiness)field(DiscoveryController.class,"readiness").get(controller);
+                prepare(activity,controller,readiness,bodyScope,new ArticleDiskCache(activity),cached);
+                Object pending=read.invoke(controller,coldId);
+                Field admission=field(DiscoveryController.class,"admission");
+                Field committing=field(DiscoveryController.class,"admissionCommitting");
+                Field recovered=field(DiscoveryController.class,"refreshAdmissionRecovered");
+                ui(()->{
+                    admission.set(controller,pending);
+                    field(DiscoveryController.class,"explicitRefreshRunning").setBoolean(controller,true);
+                    field(DiscoveryController.class,"refreshAdmission").setBoolean(controller,true);
+                    field(DiscoveryController.class,"refreshAdmissionGoal").setInt(controller,FeedBatch.SIZE);
+                    field(DiscoveryController.class,"refreshAdmissionStarted")
+                            .setLong(controller,SystemClock.elapsedRealtime()-700);
+                    admit.invoke(controller);
+                });
+                await(()->{
+                    AtomicReference<Boolean> settled=new AtomicReference<>();
+                    try{
+                        ui(()->settled.set(recovered.getBoolean(controller)&&!committing.getBoolean(controller)));
+                        return settled.get();
+                    }catch(Exception failure){throw new IllegalStateException(failure);}
+                });
+                if(cachedCount==FeedBatch.SIZE){
+                    List<String> shown=visible(controller,row->row.candidate.id);
+                    check(shown.size()==FeedBatch.SIZE&&java.util.Set.copyOf(shown).equals(
+                                    java.util.Set.copyOf(cached.stream().map(row->row.candidate.id).toList())),
+                            "15 cached unread rows from a prior ranking replace the cold page without reusing visible rows");
+                }else{
+                    check(visible(controller).equals(oldIds),
+                            "14 cached unread rows and a cold ranking keep the exact old full page after local fallback");
+                    ui(()->{
+                        field(DiscoveryController.class,"refreshAdmissionStarted")
+                                .setLong(controller,SystemClock.elapsedRealtime()-2_500);
+                        ((Runnable)field(DiscoveryController.class,"refreshAdmissionTimeout").get(controller)).run();
+                    });
+                    check(visible(controller).equals(oldIds),"insufficient local fallback keeps the full page at deadline");
+                }
+            }finally{
+                test.runOnMainSync(activity::finish);
+                test.waitForIdleSync();
+            }
+        }finally{
+            test.getTargetContext().deleteDatabase(database);
+        }
+    }
+    private void verifyToolbarSpeed()throws Exception{
+        String database="test-ui-"+UUID.randomUUID()+".db";
+        long now=System.currentTimeMillis();
+        List<FeedStore.Row> old=rows(Source.ZHIHU,now,"Current toolbar page",0,FeedBatch.SIZE);
+        List<FeedStore.Row> ready=rows(Source.ZHIHU,now,"Next cached toolbar page",30,FeedBatch.SIZE);
+        List<FeedStore.Row> ranked=new ArrayList<>(old);
+        ranked.addAll(ready);
+        Activity activity=null;
+        try{
+            try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
+                store.ensureCandidatePolicy();
+                store.upsertSnapshot(Source.ZHIHU,store.beginRefresh(Source.ZHIHU),
+                        ranked.stream().map(row->row.candidate).toList(),now);
+            }
+            try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
+                store.activateSnapshot(stageSnapshot(database,ranked));
+            }
+            activity=test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class)
+                    .putExtra("test_skip_fetch",true).putExtra("test_database",database)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+            DiscoveryActivity home=(DiscoveryActivity)activity;
+            Field owner=field(DiscoveryActivity.class,"controller");
+            DiscoveryController startup=(DiscoveryController)owner.get(home);
+            List<String> oldIds=old.stream().map(row->row.eventId).toList();
+            await(()->pageEquals(startup,oldIds));
+            Method bodyScope=DiscoveryController.class.getDeclaredMethod("bodyScope",HotCandidate.class);bodyScope.setAccessible(true);
+            Field bodyReadiness=field(DiscoveryController.class,"readiness");
+            ArticleDiskCache disk=new ArticleDiskCache(home);
+            prepare(home,startup,(FeedReadiness)bodyReadiness.get(startup),bodyScope,disk,ranked);
+            AtomicReference<DiscoveryController> live=new AtomicReference<>();
+            ui(()->{
+                startup.close();
+                HotSourceCollector.Transport offline=new HotSourceCollector.Transport(){
+                    public HotSourceCollector.Request start(Source source,boolean browser,Repository.Result<List<Item>> result){
+                        throw new IllegalStateException("Toolbar timing fixture unexpectedly requested a network board");
+                    }
+                    public boolean offline(){return true;}
+                };
+                DiscoveryController controller=new DiscoveryController(home,home,true,offline,null,false);
+                field(DiscoveryController.class,"autoStarted").setBoolean(controller,true);
+                field(DiscoveryController.class,"lastPoolRefresh").setLong(controller,SystemClock.elapsedRealtime());
+                owner.set(home,controller);
+                live.set(controller);
+                controller.start();
+            });
+            DiscoveryController controller=live.get();
+            await(()->pageEquals(controller,oldIds));
+            prepare(home,controller,(FeedReadiness)bodyReadiness.get(controller),bodyScope,disk,ready);
+            test.waitForIdleSync();
+            measureToolbarRefresh(home,controller,ready.stream().map(row->row.eventId).toList());
+        }finally{
+            if(activity!=null){Activity target=activity;test.runOnMainSync(target::finish);test.waitForIdleSync();}
+            test.getTargetContext().deleteDatabase(database);
+        }
+    }
+    private boolean pageEquals(DiscoveryController controller,List<String> expected){
+        try{return visible(controller).equals(expected)&&!ReaderStartup.pending();}
+        catch(Exception failure){throw new IllegalStateException(failure);}
+    }
+    private void measureToolbarRefresh(DiscoveryActivity home,DiscoveryController controller,List<String> expected)throws Exception{
+        ListView list=(ListView)field(DiscoveryActivity.class,"list").get(home);
+        View updates=(View)field(DiscoveryActivity.class,"updates").get(home);
+        Field refreshing=field(DiscoveryActivity.class,"refreshing");
+        long[] times={0,0,0};
+        boolean[] full={true};
+        ViewTreeObserver.OnPreDrawListener frame=()->{
+            if(list.getAdapter().getCount()!=FeedBatch.SIZE)full[0]=false;
+            View first=list.getChildAt(0);
+            if(times[1]==0&&first!=null&&expected.contains(first.getTag()))times[1]=SystemClock.elapsedRealtime();
+            return true;
+        };
+        try{
+            ui(()->{
+                if(!list.isShown()||!updates.isShown()||refreshing.getBoolean(home))
+                    throw new IllegalStateException("Refresh toolbar is not ready");
+                list.getViewTreeObserver().addOnPreDrawListener(frame);
+                times[0]=SystemClock.elapsedRealtime();
+                if(!updates.performClick()||!refreshing.getBoolean(home))
+                    throw new IllegalStateException("Refresh toolbar did not start the real refresh action");
+            });
+            await(()->{
+                try{
+                    ui(()->{if(times[2]==0&&!refreshing.getBoolean(home))times[2]=SystemClock.elapsedRealtime();});
+                    return times[1]>0&&times[2]>0;
+                }catch(Exception failure){throw new IllegalStateException(failure);}
+            });
+        }finally{
+            ui(()->{if(list.getViewTreeObserver().isAlive())list.getViewTreeObserver().removeOnPreDrawListener(frame);});
+        }
+        long draw=times[1]-times[0],stop=times[2]-times[0];
+        check(full[0]&&pageEquals(controller,expected),"toolbar refresh draws the full cached page without a short intermediate page");
+        check(draw<1_800&&stop<1_800,"toolbar cached refresh first frame "+draw+" ms, spinner stopped "+stop+" ms");
     }
     void run(){
         String database="test-ui-"+UUID.randomUUID()+".db";
@@ -147,7 +327,7 @@ final class RefreshFullPageProbe {
                 field(DiscoveryController.class,"refreshAdmissionGoal").setInt(controller,FeedBatch.SIZE);
                 // Cross the native-fill grace without sleeping while these rows still require body proof.
                 field(DiscoveryController.class,"refreshAdmissionStarted")
-                        .setLong(controller,SystemClock.elapsedRealtime()-1_250);
+                        .setLong(controller,SystemClock.elapsedRealtime()-350);
                 admit.invoke(controller);
             });
             test.waitForIdleSync();
@@ -167,6 +347,8 @@ final class RefreshFullPageProbe {
             check(visible(controller).equals(acceptedIds),
                     "the same pending refresh publishes exactly 15 unique eligible rows when proofs complete");
 
+            check(field(DiscoveryController.class,"REFRESH_LIMIT_MS").getLong(null)==2_400,
+                    "the refresh hard deadline is 2400 ms");
             Object stalled=read.invoke(controller,stageSnapshot(database,challenger));
             prepare(activity,controller,readiness,bodyScope,disk,challenger.subList(0,14));
             AtomicReference<Boolean> stopped=new AtomicReference<>();
@@ -177,7 +359,7 @@ final class RefreshFullPageProbe {
                 field(DiscoveryController.class,"refreshAdmissionGoal").setInt(controller,FeedBatch.SIZE);
                 field(DiscoveryController.class,"admissionCommitting").setBoolean(controller,true);
                 field(DiscoveryController.class,"refreshAdmissionStarted")
-                        .setLong(controller,SystemClock.elapsedRealtime()-6_100);
+                        .setLong(controller,SystemClock.elapsedRealtime()-2_500);
                 Runnable timeout=(Runnable)field(DiscoveryController.class,"refreshAdmissionTimeout").get(controller);
                 timeout.run();
                 stopped.set(admission.get(controller)==null
@@ -205,7 +387,7 @@ final class RefreshFullPageProbe {
                 field(DiscoveryController.class,"refreshAdmissionRecovered").setBoolean(controller,false);
                 field(DiscoveryController.class,"refreshAdmissionGoal").setInt(controller,FeedBatch.SIZE);
                 field(DiscoveryController.class,"refreshAdmissionStarted")
-                        .setLong(controller,SystemClock.elapsedRealtime()-1_250);
+                        .setLong(controller,SystemClock.elapsedRealtime()-350);
                 admit.invoke(controller);
             });
             await(()->{
@@ -221,6 +403,12 @@ final class RefreshFullPageProbe {
             if(activity!=null){Activity target=activity;test.runOnMainSync(target::finish);test.waitForIdleSync();}
             test.getTargetContext().deleteDatabase(database);
         }
+        for(int cachedCount:List.of(FeedBatch.SIZE,FeedBatch.SIZE-1)){
+            try{verifyRankedFallback(cachedCount);}
+            catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}
+        }
+        try{verifyToolbarSpeed();}
+        catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}
         Bundle result=new Bundle();
         result.putString("stream",report+"checks="+checks+" failures="+failures+'\n');
         test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);

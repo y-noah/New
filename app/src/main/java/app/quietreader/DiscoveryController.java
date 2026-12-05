@@ -52,10 +52,10 @@ final class DiscoveryController implements AutoCloseable {
     private boolean admissionAnchor,admissionCommitting,refreshAdmission,refreshAdmissionRecovered;
     private long refreshAdmissionStarted,refreshRequestedAt;
     private int refreshAdmissionGoal;
-    private static final long REFRESH_FILL_MS=1_200,REFRESH_RECOVER_MS=2_000,REFRESH_LIMIT_MS=6_000;
+    private static final long REFRESH_FILL_MS=300,REFRESH_RECOVER_MS=650,REFRESH_LIMIT_MS=2_400;
     private final Runnable refreshAdmissionTick=this::tryAdmission;
     private final Runnable refreshAdmissionTimeout=this::expireRefreshAdmissionIfDue;
-    private static final long FIRST_SCREEN_WAIT_MS=12_000;
+    private static final long FIRST_SCREEN_FILL_MS=1_200,FIRST_SCREEN_WAIT_MS=12_000;
     private long firstScreenAdmissionStarted=-1;
     private final Runnable firstScreenTimeout=this::tryAdmission;
 
@@ -74,7 +74,7 @@ final class DiscoveryController implements AutoCloseable {
         List<FeedStore.Row> result=new ArrayList<>();
         for(FeedStore.Row row:availableBodies(SourceFilter.apply(admission.rows,admission.info.optString("filter")))){
             result.add(row);
-            if(result.size()==Math.min(windowSize(),FeedReserve.CAPACITY))break;
+            if(!refreshAdmission&&result.size()==Math.min(windowSize(),FeedReserve.CAPACITY))break;
         }
         return result;
     }
@@ -131,9 +131,13 @@ final class DiscoveryController implements AutoCloseable {
     private boolean expireRefreshAdmissionIfDue(){
         if(!explicitRefreshRunning||refreshDeadlineStart()==0
                 ||SystemClock.elapsedRealtime()-refreshDeadlineStart()<REFRESH_LIMIT_MS)return false;
+        android.util.Log.d("NewFeedRefresh","kept current page rows="+rows.size()+" waitMs="
+                +(SystemClock.elapsedRealtime()-refreshDeadlineStart()));
         cancelExplicitRefresh();
         state();
-        listener.error("下一批正文还在准备，已保留当前内容");
+        listener.error("暂无足够可读的新内容，已保留当前页");
+        if(autoRefresh&&foreground&&feedPage&&!loading
+                &&SystemClock.elapsedRealtime()-lastPoolRefresh>=45_000&&!cacheOffline())refresh();
         return true;
     }
     private void finishRefreshAdmission(){
@@ -204,7 +208,7 @@ final class DiscoveryController implements AutoCloseable {
             long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime()-firstScreenAdmissionStarted;
             target=preparedPage(pool,now);
             int desired=Math.min(FeedBatch.SIZE,pool.size());
-            if(elapsed>=REFRESH_FILL_MS)fillOnDemand(target,pool,desired,now,onDemand);
+            if(elapsed>=FIRST_SCREEN_FILL_MS)fillOnDemand(target,pool,desired,now,onDemand);
             boolean timedOut=elapsed>=FIRST_SCREEN_WAIT_MS;
             if(target.isEmpty()&&(pool.isEmpty()||timedOut)){
                 finishFirstScreenAdmission();
@@ -226,15 +230,17 @@ final class DiscoveryController implements AutoCloseable {
             sessions.put(row.candidate.id,ArticleDiskCache.session(row.candidate.originalUrl));
         }
         List<HotCandidate> missing=new ArrayList<>();
+        long deadline=refreshAdmission?refreshDeadlineStart()+REFRESH_LIMIT_MS:Long.MAX_VALUE;
         work(()->{
             for(FeedStore.Row row:proofTarget){
+                if(SystemClock.elapsedRealtime()>=deadline)return new Snapshot();
                 HotCandidate candidate=row.candidate;
                 ArticleDiskCache.Hit hit=disk.read(candidate.originalUrl,namespace,sessions.get(candidate.id),offline,System.currentTimeMillis());
                 if(hit==null||!TopicBundle.initialReady(hit.document)||!ArticleVersion.readableCached(candidate.readerItem(),hit.document,System.currentTimeMillis(),offline)){
                     missing.add(candidate);
                 }
             }
-            if(!missing.isEmpty())return new Snapshot();
+            if(!missing.isEmpty()||SystemClock.elapsedRealtime()>=deadline)return new Snapshot();
             long id=store.admitPrepared(pendingAdmission.info.optLong("profileVersion"),pendingAdmission.info.optString("mode"),pendingAdmission.info.optString("filter"),pendingAdmission.rows,target,System.currentTimeMillis());return id>0?read(id):new Snapshot();
         },accepted->{
             if(request!=admissionEpoch||expireRefreshAdmissionIfDue())return;
@@ -276,31 +282,48 @@ final class DiscoveryController implements AutoCloseable {
         });
     }
     private void recoverRefreshSupply(){
-        long request=explicitRefreshEpoch;
-        String filter=sourceFilter;boolean latest=newest;
-        Set<String> deferred=new HashSet<>();
-        long now=System.currentTimeMillis();
-        List<FeedStore.Row> candidates=new ArrayList<>(allRows);
-        candidates.addAll(SourceFilter.apply(admission.rows,filter));
-        for(FeedStore.Row row:candidates)if(readiness.hasFailure(row.candidate,now)
-                &&readiness.failed(row.candidate,bodyScope(row.candidate),now))deferred.add(row.candidate.id);
-        Runnable drawn=afterAdmission;
-        refreshAdmissionRecovered=true;admissionCommitting=true;
-        android.util.Log.d("NewFeedRefresh","retry eligible supply after body wait, deferred="+deferred.size());
+        Snapshot next=admission;
+        long request=explicitRefreshEpoch,epoch=admissionEpoch;
+        String filter=SourceFilter.source(next.info.optString("filter"));
+        String mode=next.info.optString("mode");
+        long profile=next.info.optLong("profileVersion");
+        int limit=windowSize();
+        List<FeedStore.Row> staged=new ArrayList<>(next.rows);
+        if(reserveProfile==profile)staged.addAll(reserve.plan(filter));
+        if(visibleProfileVersion==profile&&visibleMode.equals(mode))staged.addAll(allRows);
+        Set<String> showing=new HashSet<>();
+        for(FeedStore.Row row:rows)for(HotCandidate member:row.entries)showing.add(member.id);
+        refreshAdmissionRecovered=true;
+        admissionCommitting=true;
         work(()->{
-            long ranked=build(latest);
-            if(ranked<=0)return new Snapshot();
-            FeedStore.RefreshFallback fallback=store.advanceOrRecycle(ranked,filter,System.currentTimeMillis(),deferred);
-            return fallback.snapshot>0?read(fallback.snapshot):new Snapshot();
-        },next->{
-            if(request!=explicitRefreshEpoch||expireRefreshAdmissionIfDue())return;
-            if(next.info==null||SourceFilter.apply(next.rows,filter).isEmpty()){
-                cancelExplicitRefresh();state();
-                listener.error("暂无已准备的新正文，当前内容保留");
-                return;
+            staged.addAll(store.recentRefreshRows(filter,mode,profile,limit));
+            // An exhausted recommendation window can have too few usable rows
+            // even when freshly collected sources still have unread candidates.
+            long now=System.currentTimeMillis();
+            JSONObject currentProfile=store.profile(now);
+            if(currentProfile.optLong("version")==profile){
+                List<FeedStore.Row> fresh=InterestPool.eligible(CandidateOrder.arrange(
+                        store.candidates(RecommendationWindow.POOL_SIZE,0),currentProfile.getJSONArray("feedback"),"newest".equals(mode)));
+                staged.addAll("newest".equals(mode)?fresh:FeedSourceBalance.spread(fresh));
             }
-            accept(next,false,drawn);
-        },()->request==explicitRefreshEpoch);
+            List<FeedStore.Row> merged=new ArrayList<>();
+            Set<String> used=new HashSet<>(showing),events=new HashSet<>();
+            for(FeedStore.Row row:SourceFilter.apply(store.unread(staged),filter)){
+                if(events.contains(row.eventId)||row.entries.stream().anyMatch(member->used.contains(member.id)))continue;
+                merged.add(row);
+                events.add(row.eventId);
+                for(HotCandidate member:row.entries)used.add(member.id);
+                if(merged.size()==limit)break;
+            }
+            return merged;
+        },merged->{
+            if(request!=explicitRefreshEpoch||epoch!=admissionEpoch||admission!=next||expireRefreshAdmissionIfDue())return;
+            admissionCommitting=false;
+            next.rows=merged;
+            android.util.Log.d("NewFeedRefresh","local fallback rows="+merged.size()+" need="+refreshAdmissionGoal);
+            tryAdmission();
+            if(admission==next&&!admissionCommitting)restoreAdmission();
+        },()->request==explicitRefreshEpoch&&epoch==admissionEpoch);
     }
     private long reserveProfile=-1,reserveRequest,lastPoolRefresh=SystemClock.elapsedRealtime();
     private final Runnable poolUpdate=this::updatePoolIfDue;
@@ -503,16 +526,15 @@ final class DiscoveryController implements AutoCloseable {
         if(explicitRefreshRunning){
             if(expireRefreshAdmissionIfDue())return;
             admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};
-            if(autoRefresh&&next.info!=null
-                    &&!SourceFilter.apply(next.rows,SourceFilter.source(next.info.optString("filter"))).isEmpty()){
+            if(autoRefresh&&next.info!=null){
                 cancelRecommendation();
                 admission=next;admissionAnchor=false;afterAdmission=drawn;refreshAdmission=true;
                 if(refreshAdmissionStarted==0){
                     refreshAdmissionStarted=SystemClock.elapsedRealtime();
-                    refreshAdmissionGoal=Math.min(FeedBatch.SIZE,
-                            SourceFilter.apply(latestUnread(next.rows),next.info.optString("filter")).size());
+                    refreshAdmissionGoal=Math.min(FeedBatch.SIZE,Math.max(rows.size(),
+                            SourceFilter.apply(next.rows,next.info.optString("filter")).size()));
                 }
-                cacheAcceptedBatch(true);tryAdmission();
+                tryAdmission();
                 if(admission!=null&&!admissionCommitting)restoreAdmission();
                 return;
             }
@@ -532,7 +554,7 @@ final class DiscoveryController implements AutoCloseable {
         admission=next;admissionAnchor=keepAnchor;afterAdmission=drawn;admissionEpoch++;admissionCommitting=false;
         if(starting){
             firstScreenAdmissionStarted=SystemClock.elapsedRealtime();
-            main.postDelayed(firstScreenTimeout,REFRESH_FILL_MS);
+            main.postDelayed(firstScreenTimeout,FIRST_SCREEN_FILL_MS);
             main.postDelayed(firstScreenTimeout,FIRST_SCREEN_WAIT_MS);
         }
         state();
@@ -657,7 +679,7 @@ final class DiscoveryController implements AutoCloseable {
             else{cacheAction();tryAdmission();if(admission!=null&&!admissionCommitting)restoreAdmission();}
             return;
         }
-        if(recommendationExhausted&&pending<=0){
+        if(!autoRefresh&&recommendationExhausted&&pending<=0){
             recycleRecommendations();
             return;
         }
@@ -670,12 +692,12 @@ final class DiscoveryController implements AutoCloseable {
             work(()->{
                 long next=store.presentationSnapshot(id,filter,planned,System.currentTimeMillis());
                 if(next<0){long rebuilt=build(latest);if(rebuilt>0)next=store.presentationSnapshot(rebuilt,filter,planned,System.currentTimeMillis());}
-                return completeNextPage(next,filter,latest);
+                return autoRefresh?read(next):completeNextPage(next,filter,latest);
             },next->{
                 if(request!=explicitRefreshEpoch)return;
                 if(generation!=feedGeneration||!foreground||!feedPage){explicitRefreshing(false);return;}
                 if(next.info==null){explicitRefreshing(false);listener.error("本次更新暂未完成，已保留当前内容");return;}
-                if(SourceFilter.apply(next.rows,filter).isEmpty()){finishExhaustedRefresh();return;}
+                if(!autoRefresh&&SourceFilter.apply(next.rows,filter).isEmpty()){finishExhaustedRefresh();return;}
                 long newer=pending!=capturedPending?pending:0;
                 accept(next,false,()->{if(request!=explicitRefreshEpoch)return;if(newer>0&&newer!=next.id){pending=newer;state();}explicitRefreshing(false);if(collect&&foreground&&feedPage)refresh();});
             });
@@ -721,7 +743,7 @@ final class DiscoveryController implements AutoCloseable {
                     JSONObject info=store.snapshotInfo(refreshed);
                     if(info!=null&&info.optLong("profileVersion")==plannedProfile){long promoted=store.promoteReserve(refreshed,filter,preferred,System.currentTimeMillis());if(promoted>0)refreshed=promoted;}
                 }
-                return completeNextPage(refreshed,filter,latest);
+                return autoRefresh?read(refreshed):completeNextPage(refreshed,filter,latest);
             }catch(Exception failure){return new Snapshot();}
         },next->{
             if(request!=explicitRefreshEpoch)return;
@@ -730,7 +752,7 @@ final class DiscoveryController implements AutoCloseable {
             // action, with a bounded retry rather than an unbounded callback loop.
             if(pending>capturedPending&&attempt<2){refreshPresentation(request,generation,pending,pending,collect,filter,latest,attempt+1);return;}
             if(next.info==null||progressGeneration!=progressEpoch||!context.current()||progressScopes.values().stream().anyMatch(scope->!scope.current())){explicitRefreshing(false);listener.error("本次更新暂未完成，已保留当前内容");return;}
-            if(SourceFilter.apply(next.rows,filter).isEmpty()){finishExhaustedRefresh();return;}
+            if(!autoRefresh&&SourceFilter.apply(next.rows,filter).isEmpty()){finishExhaustedRefresh();return;}
             // A newer pending computation belongs to a later explicit action.
             long newer=pending>capturedPending?pending:0;
             try{next.info.put("anchor","").put("offset",0);}catch(JSONException impossible){throw new IllegalStateException(impossible);}
@@ -980,7 +1002,7 @@ final class DiscoveryController implements AutoCloseable {
         // the single in-flight body, but launch no new body/image/model work.
         prefetchEpoch++;main.removeCallbacks(preparedImages);cancelPrefetchTick();imagePreloader.pause();preloader.finishWindow();cancelRecommendation();
     }else{viewport(viewport);scheduleRecommendation(false);}}
-    void scrollState(int state){if(state==0)cacheWindow.idle();else{if(explicitRefreshRunning)cancelExplicitRefresh();cacheWindow.gesture(state==2,SystemClock.elapsedRealtime());}interacting(state!=0);}
+    void scrollState(int state){if(state==0)cacheWindow.idle();else{if(state==android.widget.AbsListView.OnScrollListener.SCROLL_STATE_TOUCH_SCROLL&&explicitRefreshRunning)cancelExplicitRefresh();cacheWindow.gesture(state==2,SystemClock.elapsedRealtime());}interacting(state!=0);}
     void scrollViewport(int first,int count,int top){cacheWindow.viewport(first,top,SystemClock.elapsedRealtime());visibleCount=Math.max(1,count);viewport(first);}
     void exposed(Collection<String> events){
         if(closed||!foreground||!feedPage||snapshot<=0||events.isEmpty()||events.size()>64||ReaderStartup.pending())return;

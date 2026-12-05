@@ -115,6 +115,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         settingsButton=button("",()->{if(!"feed".equals(page))back();else preferences();});settingsButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,dp(24));top.addView(settingsButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         list=new ListView(this);list.setVerticalScrollBarEnabled(false);list.setDivider(null);list.setCacheColorHint(bg);list.setSelector(android.R.color.transparent);list.setClipToPadding(false);list.setPadding(0,dp(48),0,dp(12));list.setAdapter(adapter);
         navigation=new FeedNavigationLayout(this,list,top,()->controller!=null&&"feed".equals(page),this::refreshFeed);
+        navigation.observeToolbarVisibility(this::updateRefreshAnimation);
         list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScrollStateChanged(AbsListView view,int state){navigation.scrollState(state);topicScrolling=state!=0;if(topicPreparation!=null)topicPreparation.interacting(topicScrolling);if(!topicScrolling)publishPreparedTopics();if(controller!=null)controller.scrollState(state);}public void onScroll(AbsListView view,int first,int count,int total){View child=list.getChildAt(0);navigation.scrolled(first,child==null?0:child.getTop());if("feed".equals(page)&&!feed.isEmpty()){feedPosition=first;feedOffset=child==null?0:child.getTop();if(controller!=null)controller.scrollViewport(first,count,feedOffset);}sampleExposure();}});
         list.getViewTreeObserver().addOnGlobalLayoutListener(exposureLayout);
         root.addView(navigation,new LinearLayout.LayoutParams(-1,0,1));
@@ -154,6 +155,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         long due=exposure.dueAt();if(due>=0)list.postDelayed(reportExposure,Math.max(1,due-now));
     }
     private void updateAndReturnToTop(){
+        if(refreshing)return;
         if(!"feed".equals(page))show("feed");
         restoreAnchor=null;feedPosition=0;feedOffset=0;
         list.setSelectionFromTop(0,0);

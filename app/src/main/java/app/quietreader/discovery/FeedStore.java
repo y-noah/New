@@ -665,6 +665,42 @@ public final class FeedStore extends SQLiteOpenHelper {
             return commitRanking(info.getLong("sourceVersion"),info.getLong("profileVersion"),now,info.getString("mode"),filter,ordered);
         }catch(JSONException failure){throw new IllegalStateException(failure);}
     }
+    /** Recover already ranked bodies from recent snapshots without changing the rotation. */
+    public List<Row> recentRefreshRows(String filter,String mode,long profileVersion,int limit){
+        if(limit<=0)return Collections.emptyList();
+        filter=SourceFilter.source(filter);
+        SQLiteDatabase db=db();
+        List<Long> snapshots=new ArrayList<>();
+        try(Cursor cursor=db.rawQuery("SELECT id FROM snapshots WHERE filter=? AND mode=? AND profile_version=? ORDER BY id DESC LIMIT 8",
+                new String[]{filter,mode,Long.toString(profileVersion)})){
+            while(cursor.moveToNext())snapshots.add(cursor.getLong(0));
+        }
+        if(snapshots.isEmpty())return Collections.emptyList();
+        Set<String> rejected=new HashSet<>();
+        try(Cursor cursor=db.rawQuery("SELECT identity FROM recommendation_window WHERE selected=0",null)){
+            while(cursor.moveToNext())rejected.add(cursor.getString(0));
+        }
+        Set<String> events=new HashSet<>(),members=new HashSet<>();
+        List<Row> result=new ArrayList<>();
+        for(long snapshot:snapshots){
+            for(int offset=0;;offset+=200){
+                List<Row> page=readSnapshot(snapshot,200,offset);
+                List<Row> eligible=InterestPool.eligible(SourceFilter.apply(readHistory.unread(page),filter));
+                for(Row row:eligible){
+                    if(rejected.contains(RecommendationWindow.key(row.candidate))||events.contains(row.eventId)
+                            ||members.contains(row.candidate.id)||row.entries.stream().anyMatch(entry->members.contains(entry.id)))continue;
+                    events.add(row.eventId);
+                    members.add(row.candidate.id);
+                    for(HotCandidate entry:row.entries)members.add(entry.id);
+                    result.add(row);
+                    if(result.size()==limit)return result;
+                }
+                if(page.size()<200)break;
+            }
+        }
+        return result;
+    }
+
     /** Freeze the verified first screen; language evidence may advance the source version. */
     public long admitPrepared(long profileVersion,String mode,String filter,List<Row> ranked,List<Row> target,long now){
         try{

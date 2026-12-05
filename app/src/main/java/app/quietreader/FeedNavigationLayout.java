@@ -14,6 +14,7 @@ final class FeedNavigationLayout extends FrameLayout {
     private final View toolbar;
     private final BooleanSupplier canRefresh;
     private final Runnable refresh;
+    private Runnable toolbarChanged=()->{};
     private final int slop;
     private final float threshold, maximum;
     private boolean feed=true, scrolling, positioned, eligible, pulling;
@@ -23,15 +24,19 @@ final class FeedNavigationLayout extends FrameLayout {
     FeedNavigationLayout(Context context,ListView list,View toolbar,BooleanSupplier canRefresh,Runnable refresh){
         super(context);this.list=list;this.toolbar=toolbar;this.canRefresh=canRefresh;this.refresh=refresh;
         slop=ViewConfiguration.get(context).getScaledTouchSlop();
-        float density=getResources().getDisplayMetrics().density;threshold=64*density;maximum=88*density;
+        float density=getResources().getDisplayMetrics().density;threshold=42*density;maximum=88*density;
         addView(list,new LayoutParams(-1,-1));addView(toolbar,new LayoutParams(-1,Math.round(48*density)));
     }
     void feedPage(boolean value){if(feed==value)return;feed=value;positioned=false;direction=0;resetPull();showToolbar(true);}
     int toolbarBottom(){android.graphics.Rect visible=new android.graphics.Rect();return toolbar.getGlobalVisibleRect(visible)?visible.bottom:Integer.MIN_VALUE;}
     boolean toolbarVisible(){return toolbar.getTranslationY()>=0;}
+    void observeToolbarVisibility(Runnable changed){toolbarChanged=changed;}
+    private void revealToolbarAtTop(){
+        if(feed&&positioned&&first==0&&!list.canScrollVertically(-1))showToolbar(true);
+    }
     void scrollState(int state){
         scrolling=state!=android.widget.AbsListView.OnScrollListener.SCROLL_STATE_IDLE;
-        if(!scrolling)direction=0;
+        if(!scrolling){direction=0;revealToolbarAtTop();}
     }
     void scrolled(int position,int offset){
         if(positioned&&feed&&scrolling&&!pulling){
@@ -40,19 +45,20 @@ final class FeedNavigationLayout extends FrameLayout {
             direction+=delta;
             if(Math.abs(direction)>slop){showToolbar(direction<0);direction=0;}
         }
-        first=position;top=offset;positioned=true;
+        first=position;top=offset;positioned=true;revealToolbarAtTop();
     }
     private void showToolbar(boolean show){
         float target=show?0:-toolbar.getLayoutParams().height;
         if(toolbar.getTranslationY()==target)return;
         toolbar.animate().cancel();toolbar.setTranslationY(target);
         toolbar.setImportantForAccessibility(show?IMPORTANT_FOR_ACCESSIBILITY_AUTO:IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        toolbarChanged.run();
     }
     @Override public boolean onInterceptTouchEvent(MotionEvent event){
         switch(event.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
                 resetPull();downX=event.getX();downY=event.getY();
-                eligible=feed&&canRefresh.getAsBoolean()&&!list.canScrollVertically(-1)&&downY>=toolbar.getHeight();break;
+                eligible=feed&&canRefresh.getAsBoolean()&&!list.canScrollVertically(-1)&&(!toolbarVisible()||downY>=toolbar.getHeight());break;
             case MotionEvent.ACTION_POINTER_DOWN:eligible=false;resetPull();break;
             case MotionEvent.ACTION_MOVE:
                 if(eligible){float x=event.getX()-downX,y=event.getY()-downY;
