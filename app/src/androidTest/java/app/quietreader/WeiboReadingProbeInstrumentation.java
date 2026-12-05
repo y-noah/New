@@ -9,7 +9,8 @@ import org.json.*;
 import java.io.*;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
+import app.quietreader.discovery.FeedStore;
+import app.quietreader.discovery.HotCandidate;
 import java.util.concurrent.*;
 import static app.quietreader.Models.*;
 
@@ -60,7 +61,30 @@ public final class WeiboReadingProbeInstrumentation extends Instrumentation {
  void trial(Item i,boolean m)throws Exception{trialNumber++;Trial t=new Trial(i,m);runOnMainSync(t::begin);if(!t.done.await(28,TimeUnit.SECONDS)){runOnMainSync(t::stop);throw new AssertionError("Callback timeout");}
   runOnMainSync(()->{TextView v=new TextView(activity);v.setTextColor(0xffcdcfd5);v.setBackgroundColor(0xff1f2025);v.setTextSize(18);v.setPadding(30,100,30,30);v.setText("诊断摘要，不是正文视觉验收\n"+(m?"系统 mobile UA":"显式 desktop UA")+"\n"+t.result+"\n同一热榜条目；无账号输入/无清理Cookie");activity.setContentView(v);});Thread.sleep(300);Bitmap b=getUiAutomation().takeScreenshot();if(b!=null)try(FileOutputStream out=new FileOutputStream(new File(directory,String.format(java.util.Locale.ROOT,"%02d-%s-summary.png",trialNumber,m?"mobile":"desktop")))){b.compress(Bitmap.CompressFormat.PNG,100,out);}finally{b.recycle();}
  }
- @Override public void onStart(){directory=new File(getTargetContext().getExternalFilesDir(null),"weibo-reading-qa/run-"+System.currentTimeMillis());directory.mkdirs();Repository r=new Repository(getTargetContext());try{
-  log("Genuine production DynamicReader callbacks; same-session explicit DESKTOP then MOBILE then DESKTOP, only UA changed between trials. Sequential cache/session confound remains; extra 700ms read-only DOM count overhead. Real cached board Item, not newly fetched board. No HTML/text/query/cookies persisted.");activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));Thread.sleep(1200);List<Item> items=r.cached(Source.WEIBO);if(items.isEmpty())throw new AssertionError("No actual cached Weibo Item");Item i=items.get(0);log("ITEM sameObject=true source="+i.source+" safeURL="+safe(i.url));trial(i,false);trial(i,true);trial(i,false);log("COMPLETED 3 UA observations; callback success separately reported, not a pass requirement.");
- }catch(Throwable e){log("OBSERVER_ERROR "+e.getClass().getSimpleName()+": "+e.getMessage());}finally{r.close();try(FileOutputStream out=new FileOutputStream(new File(directory,"report.txt"))){out.write(report.toString().getBytes(StandardCharsets.UTF_8));}catch(Exception ignored){}Bundle b=new Bundle();b.putString("stream",report+"\nOutput: "+directory);finish(Activity.RESULT_OK,b);}}
+ @Override public void onStart(){
+  directory=new File(getTargetContext().getExternalFilesDir(null),"weibo-reading-qa/run-"+System.currentTimeMillis());
+  directory.mkdirs();
+  String database="test-ui-weibo-reading-"+System.nanoTime()+".db";
+  try{
+   log("Genuine DynamicReader callbacks; same-session DESKTOP, MOBILE, then DESKTOP. Only the UA changes. No HTML, query, account data, or source text is persisted.");
+   Item item;
+   try(FeedStore store=new FeedStore(getTargetContext())){
+    item=store.candidates(500,0).stream().filter(row->row.source==Source.WEIBO)
+      .findFirst().map(HotCandidate::readerItem).orElseThrow(()->new AssertionError("No retained Weibo candidate in SQLite"));
+   }
+   Intent intent=new Intent(getTargetContext(),DiscoveryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      .putExtra("test_skip_fetch",true).putExtra("test_database",database);
+   activity=startActivitySync(intent);
+   log("ITEM sameObject=true source="+item.source+" safeURL="+safe(item.url));
+   trial(item,false);trial(item,true);trial(item,false);
+   log("COMPLETED 3 UA observations; callback success separately reported");
+  }catch(Throwable e){
+   log("OBSERVER_ERROR "+e.getClass().getSimpleName()+": "+e.getMessage());
+  }finally{
+   if(activity!=null){runOnMainSync(activity::finish);waitForIdleSync();}
+   getTargetContext().deleteDatabase(database);
+   try(FileOutputStream out=new FileOutputStream(new File(directory,"report.txt"))){out.write(report.toString().getBytes(StandardCharsets.UTF_8));}catch(Exception ignored){}
+   Bundle b=new Bundle();b.putString("stream",report+"\nOutput: "+directory);finish(Activity.RESULT_OK,b);
+  }
+ }
 }

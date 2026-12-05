@@ -21,6 +21,11 @@ final class ReaderActionsProbe {
     private void ui(Runnable action){test.runOnMainSync(action);test.waitForIdleSync();}
     private void check(boolean good,String name){checks++;if(!good)failures++;report.append(good?"PASS ":"FAIL ").append(name).append('\n');}
     private View find(View view,String label){if(label.contentEquals(view.getContentDescription()==null?"":view.getContentDescription())||view instanceof TextView&&label.contentEquals(((TextView)view).getText()))return view;if(view instanceof ViewGroup)for(int n=0;n<((ViewGroup)view).getChildCount();n++){View found=find(((ViewGroup)view).getChildAt(n),label);if(found!=null)return found;}return null;}
+    private View toolbar(){
+        View more=find(reader.getWindow().getDecorView(),"更多选项");
+        if(more==null||!(more.getParent() instanceof View))throw new IllegalStateException("Reader toolbar button missing");
+        return (View)more.getParent();
+    }
     void run(){
         SharedPreferences prefs=test.getTargetContext().getSharedPreferences("appearance",0);boolean had=prefs.contains("mode");int previous=prefs.getInt("mode",0);SettingsActivity settings=null;
         try{
@@ -32,9 +37,9 @@ final class ReaderActionsProbe {
             long renderUntil=SystemClock.elapsedRealtime()+7000;boolean[] rendered={false};
             while(!rendered[0]&&SystemClock.elapsedRealtime()<renderUntil){ui(()->{WebView web=(WebView)field("readerWeb");rendered[0]=web.getContentHeight()*web.getScale()>web.getHeight()+200;});Thread.sleep(30);}
             int[] readerHeight={0};ui(()->{WebView web=(WebView)field("readerWeb");readerHeight[0]=web.getHeight();check(find(reader.getWindow().getDecorView(),"返回")==null,"reader has no redundant back button");web.scrollTo(0,500);});Thread.sleep(150);
-            ui(()->{View bar=(View)field("readerBar");check(bar.getTranslationY()<0,"reader downward browsing hides toolbar");check(((WebView)field("readerWeb")).getHeight()==readerHeight[0],"hide does not resize WebView");});Thread.sleep(200);
-            ui(()->{check(((View)field("readerBar")).getTranslationY()<0,"reader idle keeps toolbar hidden");((WebView)field("readerWeb")).scrollTo(0,200);});Thread.sleep(150);
-            ui(()->{check(((View)field("readerBar")).getTranslationY()==0,"reader upward browsing restores toolbar");find(reader.getWindow().getDecorView(),"更多选项").performClick();});
+            ui(()->{View bar=toolbar();check(bar.getTranslationY()<0,"reader downward browsing hides toolbar");check(((WebView)field("readerWeb")).getHeight()==readerHeight[0],"hide does not resize WebView");});Thread.sleep(200);
+            ui(()->{check(toolbar().getTranslationY()<0,"reader idle keeps toolbar hidden");((WebView)field("readerWeb")).scrollTo(0,200);});Thread.sleep(150);
+            ui(()->{check(toolbar().getTranslationY()==0,"reader upward browsing restores toolbar");find(reader.getWindow().getDecorView(),"更多选项").performClick();});
             Dialog sheet=(Dialog)field("readerActions");test.waitForIdleSync();Thread.sleep(200);
             ui(()->{
                 check(sheet!=null&&sheet.isShowing(),"reader action sheet is visible");check((sheet.getWindow().getAttributes().gravity&Gravity.VERTICAL_GRAVITY_MASK)==Gravity.BOTTOM,"controls open as a bottom sheet");

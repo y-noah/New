@@ -60,7 +60,7 @@ final class RepositoryMigrationProbe {
             SharedPreferences reader=base.getSharedPreferences(prefix+"MainActivity",0);
             if(!reader.edit().putString("saved","[]").putInt("font",23).commit())
                 throw new IllegalStateException("Could not seed old reader setting");
-            Map<String,Map<String,?>> protectedData=new HashMap<>();for(String name:new String[]{"article-cache","reading-history","settings"}){
+            Map<String,Map<String,?>> protectedData=new HashMap<>();for(String name:new String[]{"boards","article-cache","reading-history","settings"}){
                 SharedPreferences prefs=base.getSharedPreferences(prefix+name,0);if(!prefs.edit().putString("sentinel","preserve "+name).commit())throw new IllegalStateException("Could not seed protected fixture");Map<String,?> expected=new HashMap<>(prefs.getAll());expected.remove(retiredUrl);protectedData.put(name,expected);
             }
             RuntimeException[] creationFailure={null};
@@ -74,20 +74,23 @@ final class RepositoryMigrationProbe {
             check(workers()==1&&migrationReads.get()==1,"repeated repositories share one finite process migration, even when repositories close");
             release.countDown();long until=SystemClock.elapsedRealtime()+5000;while(workers()!=0&&SystemClock.elapsedRealtime()<until)Thread.sleep(20);
             check(workers()==0,"migration worker exits without an idle pool or retry loop");
-            check(!boards.contains("AGGREGATE")&&!boards.contains("AGGREGATE_time")&&!boards.contains("DOUBAN_endpoint")&&!boards.contains("XHS_endpoint")&&!boards.contains("DOUYIN")&&!videos.contains("DOUBAN|retired")&&!videos.contains("XHS|retired")&&!videos.contains("DOUYIN|retired")&&!boards.contains("BILIBILI_time")&&!videos.contains("BILIBILI|retired"),"unsupported board fields and video markers are removed");
-            boolean supported=true;for(Models.Source source:Models.Source.values())supported&=("supported "+source.name()).equals(boards.getString(source.name(),""))&&boards.getLong(source.name()+"_time",0)==456&&source.endpoint.equals(boards.getString(source.name()+"_endpoint",""))&&videos.getLong(source.name()+"|supported",0)==456;
-            check(supported,"all currently supported platform cache fields and markers are preserved");
+            check(!videos.contains("DOUBAN|retired")&&!videos.contains("XHS|retired")
+                    &&!videos.contains("DOUYIN|retired")&&!videos.contains("BILIBILI|retired"),
+                    "only discontinued platform video markers are removed");
+            boolean supported=true;
+            for(Models.Source source:Models.Source.values())supported&=videos.getLong(source.name()+"|supported",0)==456;
+            check(supported,"all currently supported video markers are preserved");
             check(!session.contains("tieba-desktop")&&"session preserved".equals(session.getString("zhihu",""))&&!session.contains("XHS-web")&&!session.contains("DOUYIN-desktop")&&!session.contains("BILIBILI-web")
                     &&session.getBoolean("WEIBO-desktop",false)&&session.getBoolean("TIEBA-web",false),
                     "retired session settings are removed and current session settings remain");
             boolean preserved=true;for(Map.Entry<String,Map<String,?>> e:protectedData.entrySet())preserved&=e.getValue().equals(base.getSharedPreferences(prefix+e.getKey(),0).getAll());
-            check(preserved,"unrelated article namespace, reading history and settings remain intact");
+            check(preserved,"legacy boards are untouched; unrelated article namespace, history and settings remain intact");
             check(!retiredBody.exists()&&liveBody.isFile()&&!history.contains(retiredUrl)
                     &&"live position".equals(history.getString(liveUrl,"")),
                     "retired reader data is removed while supported cache and position survive");
             check(!reader.contains("saved")&&reader.getInt("font",0)==23,
                     "only the obsolete saved setting is removed");
-            check(uiReads.get()==0&&migrationReads.get()==6,"migration reads only its required preferences off the main thread");
+            check(uiReads.get()==0&&migrationReads.get()==5,"migration reads only its required preferences off the main thread");
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error));}
         finally{
             release.countDown();test.runOnMainSync(()->{for(Repository repo:repos)if(repo!=null)repo.close();});

@@ -321,28 +321,21 @@ public final class SessionReuseInstrumentation extends Instrumentation {
         org.json.JSONObject whole=readyOwn("body");check(!whole.optString("label").contains(removed),"Old video summary is absent from actual own-reader DOM");
         ui(this::ownReaderSafe);picture("11c-new-answer-expanded");
     }
-    private View findNative(View view,String label){if(label.contentEquals(view.getContentDescription()==null?"":view.getContentDescription())||(view instanceof TextView&&label.contentEquals(((TextView)view).getText())))return view;if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++){View found=findNative(((ViewGroup)view).getChildAt(i),label);if(found!=null)return found;}return null;}
-    private boolean touchNative(String label)throws Exception{android.graphics.Rect box=new android.graphics.Rect();ui(()->{View view=findNative(activity.getWindow().getDecorView(),label);if(view==null||!view.getGlobalVisibleRect(box)||box.height()<view.getHeight()-2)throw new AssertionError("Native target unavailable: "+label);});long now=SystemClock.uptimeMillis();MotionEvent down=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,box.centerX(),box.centerY(),0),up=MotionEvent.obtain(now,now+60,MotionEvent.ACTION_UP,box.centerX(),box.centerY(),0);try{return getUiAutomation().injectInputEvent(down,true)&&getUiAutomation().injectInputEvent(up,true);}finally{down.recycle();up.recycle();}}
     private void filteredLastAnswerCacheReturn()throws Exception{
         String removed="合成唯一配文：迟到视频分类后不得从旧缓存复活。";
         String first=page(answer("last-video",removed)),last=page(answer("last-video",removed).replace("class='AnswerItem'","class='AnswerItem VideoAnswer'"));
         Fixture f=new Fixture(item(14),first,first,last,last);
-        android.content.SharedPreferences boards=getTargetContext().getSharedPreferences("boards",0);String key=Source.ZHIHU.name();java.util.Map<String,?> original=boards.getAll();
-        try{
-            ui(()->{Field selected=MainActivity.class.getDeclaredField("selected");selected.setAccessible(true);selected.set(activity,Source.ZHIHU);((Repository)field(activity,"repo")).cache(Source.ZHIHU,java.util.Collections.singletonList(f.item));});
-            f.first();ui(()->{check(((Repository)field(activity,"repo")).cachedArticle(f.item)!=null,"Cache precondition: first parsed summary is actually cached");f.install(source(stream()));});
-            check(touchOwn("a[href='https://quiet-reader.invalid/more']"),"Real pointer requests late classification of the only answer");
-            waitFor("sole video answer removed",20000,()->reading()!=null&&reading().filteredSectionIds.contains("last-video")&&!(Boolean)field(activity,"loadingMore"));
-            ui(()->{check(!reading().hasContent()&&AnswerStream.answers(reading())==0,"Live reader removes the sole classified video answer");Document cached=((Repository)field(activity,"repo")).cachedArticle(f.item);check(cached==null||!text(cached).contains(removed),"Article cache must not retain stale video prose after the live document became empty");});picture("12a-only-answer-filtered");
-            check(touchNative("返回"),"Real native back returns from empty filtered question");waitFor("return to board",5000,()->field(activity,"current")==null);
-            check(touchNative(f.item.title+"，"+f.item.detail+"，进入阅读"),"Real board card reopens the same classified question");
-            // Observe any cache-miss fallback. This is not a same-turn constructor intercept;
-            // the tested bug and intended filtered-document cache both use cache hits here.
-            ui(()->{DynamicReader dynamic=(DynamicReader)field(activity,"dynamic");if(reading()==null&&dynamic!=null){WebView source=(WebView)field(dynamic,"web");if(source!=f.initial){Fixture reread=new Fixture(f.item,last,last);reread.install(source);}}});
-            waitFor("reopened question presentation",10000,()->reading()!=null);
-            ui(()->check(!text(reading()).contains(removed)&&AnswerStream.answers(reading())==0,"Returning and reopening cannot resurrect excluded video-summary text"));
-            org.json.JSONObject body=readyOwn("body");check(!body.optString("label").contains(removed),"Actual reopened own-reader DOM contains no stale classified video summary");picture("12b-reopened-after-filter");
-        }finally{android.content.SharedPreferences.Editor edit=boards.edit();for(String name:new String[]{key,key+"_time",key+"_endpoint"}){Object value=original.get(name);if(value instanceof String)edit.putString(name,(String)value);else if(value instanceof Long)edit.putLong(name,(Long)value);else edit.remove(name);}edit.commit();}
+        f.first();ui(()->{check(((Repository)field(activity,"repo")).cachedArticle(f.item)!=null,"Cache precondition: first parsed summary is actually cached");f.install(source(stream()));});
+        check(touchOwn("a[href='https://quiet-reader.invalid/more']"),"Real pointer requests late classification of the only answer");
+        waitFor("sole video answer removed",20000,()->reading()!=null&&reading().filteredSectionIds.contains("last-video")&&!(Boolean)field(activity,"loadingMore"));
+        ui(()->{check(!reading().hasContent()&&AnswerStream.answers(reading())==0,"Live reader removes the sole classified video answer");Document cached=((Repository)field(activity,"repo")).cachedArticle(f.item);check(cached==null||!text(cached).contains(removed),"Article cache must not retain stale video prose after the live document became empty");});picture("12a-only-answer-filtered");
+        ui(()->call("open",new Class<?>[]{Item.class,boolean.class},f.item,false));
+        // Observe any cache-miss fallback. This is not a same-turn constructor intercept;
+        // the tested bug and intended filtered-document cache both use cache hits here.
+        ui(()->{DynamicReader dynamic=(DynamicReader)field(activity,"dynamic");if(reading()==null&&dynamic!=null){WebView source=(WebView)field(dynamic,"web");if(source!=f.initial){Fixture reread=new Fixture(f.item,last,last);reread.install(source);}}});
+        waitFor("reopened question presentation",10000,()->reading()!=null);
+        ui(()->check(!text(reading()).contains(removed)&&AnswerStream.answers(reading())==0,"Returning and reopening cannot resurrect excluded video-summary text"));
+        org.json.JSONObject body=readyOwn("body");check(!body.optString("label").contains(removed),"Actual reopened own-reader DOM contains no stale classified video summary");picture("12b-reopened-after-filter");
         log("LIMIT Cases 11/12 are locally intercepted synthetic source classification changes; actual production parsers/callbacks and pointer entry are used. No authenticated or live-platform claim.");
     }
     private void ownership(boolean take)throws Exception{

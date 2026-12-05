@@ -41,9 +41,9 @@ public class WeiboBoardTest {
     @Test public void emptyOfficialFeedCannotClearCache()throws Exception{
         try{WeiboBoard.load(url->feed("band_list",""));fail();}catch(IllegalStateException expected){}
     }
-    @Test public void onlyKnownOldAndNewCacheEndpointsAreCompatible(){
-        assertTrue(WeiboBoard.compatibleCache(WeiboBoard.LEGACY));assertTrue(WeiboBoard.compatibleCache(WeiboBoard.PRIMARY));
-        for(String url:new String[]{"", "https://weibo.com/ajax/other","https://evil.test/ajax/statuses/hot_band",WeiboBoard.PRIMARY+"?other=1"})assertFalse(WeiboBoard.compatibleCache(url));
+    @Test public void onlyKnownOfficialEndpointsDisableHttpCaching(){
+        assertTrue(WeiboBoard.endpoint(WeiboBoard.LEGACY));assertTrue(WeiboBoard.endpoint(WeiboBoard.PRIMARY));
+        for(String url:new String[]{"", "https://weibo.com/ajax/other","https://evil.test/ajax/statuses/hot_band",WeiboBoard.PRIMARY+"?other=1"})assertFalse(WeiboBoard.endpoint(url));
     }
     @Test public void cancellationDoesNotStartFallback()throws Exception{
         List<String> calls=new ArrayList<>();

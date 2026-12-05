@@ -7,6 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
+import app.quietreader.discovery.FeedStore;
+import app.quietreader.discovery.HotCandidate;
 import static app.quietreader.Models.*;
 
 /** Inspect the retained real board/body gap. Diagnosis success is not complete source coverage. */
@@ -19,8 +21,15 @@ final class BbcCacheDiagnosisProbe {
     private JSONObject flags(Document doc)throws JSONException{return new JSONObject().put("hasContent",doc.hasContent()).put("unavailable",doc.sourceUnavailable).put("login",doc.loginRequired).put("filteredVideo",doc.filteredVideo).put("videoTopic",doc.videoTopic).put("sections",doc.sections.size()).put("blocks",doc.blocks.size()).put("notice",doc.notice);}
     void run(){try{
         check(test.getTargetContext().getPackageName().equals("app.quietreader.discoveryprobe")&&Build.HARDWARE.equals("ranchu"),"isolated emulator only");
-        List<Item> board=Models.fromJson(new JSONArray(test.getTargetContext().getSharedPreferences("boards",0).getString(Source.BBC.name(),"[]")));
-        check(board.size()>=8,"retained raw public BBC board is available without replacing its cache");ui(()->repo=new Repository(test.getTargetContext()));JSONArray inventory=new JSONArray();int prepared=0,missing=0;
+        List<Item> board=new ArrayList<>();
+        try(FeedStore store=new FeedStore(test.getTargetContext())){
+            for(int offset=0;;offset+=200){
+                List<HotCandidate> page=store.candidates(200,offset);
+                for(HotCandidate row:page)if(row.source==Source.BBC)board.add(row.readerItem());
+                if(page.size()<200)break;
+            }
+        }
+        check(board.size()>=8,"retained public BBC candidates are available in the active SQLite feed without replacing them");ui(()->repo=new Repository(test.getTargetContext()));JSONArray inventory=new JSONArray();int prepared=0,missing=0;
         for(Item item:board){
             Document[] cached={null};boolean[] hidden={false};CountDownLatch restored=new CountDownLatch(1);ui(()->{hidden[0]=repo.hiddenVideo(item);repo.restoreArticle(item,doc->{cached[0]=doc;restored.countDown();});});
             if(!restored.await(10,TimeUnit.SECONDS))throw new IOException("Disk restore timeout");

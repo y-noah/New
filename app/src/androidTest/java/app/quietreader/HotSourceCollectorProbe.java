@@ -1,6 +1,7 @@
 package app.quietreader;
 
 import android.app.Instrumentation;
+import android.content.SharedPreferences;
 import android.os.SystemClock;
 import app.quietreader.discovery.*;
 import java.util.*;
@@ -39,6 +40,8 @@ final class HotSourceCollectorProbe {
     void run()throws Exception{
         String database="test-collector-"+UUID.randomUUID()+".db";
         store=new FeedStore(instrumentation.getTargetContext(),database);
+        SharedPreferences legacy=instrumentation.getTargetContext().getSharedPreferences("boards",0);
+        Map<String,?> originalBoards=new HashMap<>(legacy.getAll());
         try{
             check.accept(db(()->{for(Source source:HotSourceCatalog.HOT)if(!store.sourceState(source).getBoolean("enabled"))return false;return true;}),"fresh install enables text-oriented popular feeds without platform score bonuses");
             db(()->{long r=store.beginRefresh(Source.ZHIHU);store.upsertSnapshot(Source.ZHIHU,r,Collections.singletonList(new HotCandidate(Source.ZHIHU,Source.ZHIHU.boardPage(),"保留旧话题","","",false,1,null,100)),100);return null;});
@@ -62,6 +65,8 @@ final class HotSourceCollectorProbe {
             ui(()->{for(int n=2;n<5;n++){Fetch f=calls.get(n);f.result.success(rows(f.source,"新的中文话题"));}});
             await(()->finished.get()==1);check.accept(peak==3&&calls.size()==5&&errors.get()==0,"all five finish independently; duplicate and non-hot sources excluded");
             check.accept(db(()->store.sourceState(Source.WEIBO).getString("status")).equals("READY"),"duplicate failure cannot overwrite successful source");
+            check.accept(db(()->store.candidates(100,0).stream().anyMatch(item->item.source==Source.WEIBO&&"新的中文话题".equals(item.title)))
+                    &&originalBoards.equals(legacy.getAll()),"successful source is available in SQLite without rewriting legacy boards");
 
             int count=calls.size();ui(()->collector.refresh(Collections.singletonList(Source.ZHIHU)));await(()->calls.size()==count+1);Fetch stale=last();
             ui(()->collector.refresh(Collections.singletonList(Source.ZHIHU)));await(()->calls.size()==count+2);Fetch fresh=last();

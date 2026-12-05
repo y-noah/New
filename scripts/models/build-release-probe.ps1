@@ -1,16 +1,28 @@
-param([switch]$Offline,[switch]$IsolatedInstall,[switch]$FlowInstall,[switch]$NormalUpgrade,[switch]$DiscoveryInstall)
+param(
+    [switch]$Offline,[switch]$IsolatedInstall,[switch]$FlowInstall,[switch]$NormalUpgrade,[switch]$DiscoveryInstall,
+    [string]$ToolRoot,[string]$NativeRoot
+)
 $ErrorActionPreference='Stop'
 if(([int]$IsolatedInstall.IsPresent+[int]$FlowInstall.IsPresent+[int]$NormalUpgrade.IsPresent+[int]$DiscoveryInstall.IsPresent) -gt 1){throw 'Choose one diagnostic package mode'}
 $projectRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$toolRoot='C:/Users/10197/Documents/Codex/2026-08-23/qi/quiet-reader/.tools'
-$env:JAVA_HOME=Join-Path $toolRoot 'jdk/jdk-21.0.12.1+1'
+if(!$ToolRoot){$ToolRoot=Join-Path $projectRoot '.tools'}
+if(!$NativeRoot){$NativeRoot=Join-Path $projectRoot '.tools/native'}
+$toolRoot=(Resolve-Path -LiteralPath $ToolRoot).Path
+$nativeSource=Join-Path $NativeRoot 'sources/sentencepiece-31646a467d2051eb904e0b45de3a73e91fe1c1e3'
+if(!(Test-Path -LiteralPath (Join-Path $nativeSource 'CMakeLists.txt'))){
+    throw 'Pass the prepared SentencePiece directory root with -NativeRoot (see DEVELOPMENT.md).'
+}
+$nativeRoot=(Resolve-Path -LiteralPath $NativeRoot).Path
+$nativeSource=(Resolve-Path -LiteralPath $nativeSource).Path
+$jdk=Get-ChildItem -LiteralPath (Join-Path $toolRoot 'jdk') -Directory | Select-Object -First 1
+if(!$jdk){throw 'JDK 21 is unavailable in the selected tools directory.'}
+$env:JAVA_HOME=$jdk.FullName
 $env:ANDROID_HOME=Join-Path $toolRoot 'android-sdk'
 $env:ANDROID_USER_HOME=Join-Path $toolRoot 'android-user'
 $env:GRADLE_USER_HOME=Join-Path $toolRoot 'gradle-cache'
 $env:Path="$env:JAVA_HOME/bin;"+$env:Path
-$nativeRoot='C:/Users/10197/Documents/Codex/quiet-reader-native'
-$nativeSource=Join-Path $nativeRoot 'sources/sentencepiece-31646a467d2051eb904e0b45de3a73e91fe1c1e3'
-$credential=Import-Clixml -LiteralPath (Join-Path $toolRoot 'signing/password.xml')
+$signingRoot=Join-Path $projectRoot '.tools/signing'
+$credential=Import-Clixml -LiteralPath (Join-Path $signingRoot 'password.xml')
 $previousSecret=$env:QR_STORE_PASSWORD
 Push-Location $projectRoot
 try {
@@ -27,7 +39,7 @@ try {
     $testApk="artifacts/local-ai/$artifactName-test.apk"
     $appApk="artifacts/local-ai/$artifactName-app.apk"
     Copy-Item -LiteralPath 'app/build/outputs/apk/release/app-release.apk' -Destination $appApk -Force
-    & "$toolRoot/android-sdk/build-tools/35.0.0/apksigner.bat" sign --ks "$toolRoot/signing/quiet-reader.jks" --ks-key-alias quiet-reader --ks-pass env:QR_STORE_PASSWORD --key-pass env:QR_STORE_PASSWORD --out $testApk 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'
+    & "$toolRoot/android-sdk/build-tools/35.0.0/apksigner.bat" sign --ks "$signingRoot/quiet-reader.jks" --ks-key-alias quiet-reader --ks-pass env:QR_STORE_PASSWORD --key-pass env:QR_STORE_PASSWORD --out $testApk 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'
     if($LASTEXITCODE -ne 0){throw 'Diagnostic test signing failed'}
     # Keep the emulator discovery target upgrade-compatible with its debug install.
     # Only this isolated artifact is re-signed; the original R8 output is retained.

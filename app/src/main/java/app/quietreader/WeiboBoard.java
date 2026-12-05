@@ -18,5 +18,4 @@ final class WeiboBoard {
         catch(Exception e) { if(e!=first)e.addSuppressed(first);throw e; }
     }
     static boolean endpoint(String url){return PRIMARY.equals(url)||LEGACY.equals(url);}
-    static boolean compatibleCache(String url){return endpoint(url);}
 }

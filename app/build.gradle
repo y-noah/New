@@ -53,7 +53,6 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }
-if (project.hasProperty('releaseUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.ReleaseInstrumentation'
 if (project.hasProperty('topicThreadUi')) {
     android.defaultConfig.testInstrumentationRunner = 'app.quietreader.TopicThreadInstrumentation'
     android.defaultConfig.applicationId = 'app.quietreader.topicprobe'

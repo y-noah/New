@@ -4,7 +4,6 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.CookieManager;
-import org.json.JSONArray;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -88,9 +87,6 @@ public final class Repository {
         entries.sort(java.util.Comparator.comparingLong(e->e.getValue() instanceof Long?(Long)e.getValue():0));
         for(int n=0;n<entries.size()-255;n++)edit.remove(entries.get(n).getKey());edit.apply();
         articles.remove(item.url);articleTimes.remove(item.url);
-        // Remove the row from the saved board too, without making its freshness look newer.
-        android.content.SharedPreferences boards=context.getSharedPreferences("boards",0);
-        try{List<Item> rows=Models.fromJson(new JSONArray(boards.getString(item.source.name(),"[]")));rows.removeIf(row->VideoPolicy.key(row).equals(VideoPolicy.key(item)));boards.edit().putString(item.source.name(),Models.toJson(rows).toString()).apply();}catch(Exception ignored){}
     }
     public void invalidateArticles(){synchronized(Repository.class){articleEpoch++;articles.evictAll();articleTimes.evictAll();articleSessions.evictAll();disk.invalidate();}}
     /** A manually selected browser snapshot is already session-bound. Preserve
@@ -138,23 +134,16 @@ public final class Repository {
         try{worker.start();}catch(RuntimeException error){retiredCleanupStarted.set(false);android.util.Log.w("New","Deferred source cache cleanup could not start");}
     }
     private static void clearRetiredSources(Context context) {
-        android.content.SharedPreferences boards=context.getSharedPreferences("boards",0);
         android.content.SharedPreferences videos=context.getSharedPreferences("video-filter",0);
-        android.content.SharedPreferences.Editor boardEdit=boards.edit(),videoEdit=videos.edit();
+        android.content.SharedPreferences.Editor videoEdit=videos.edit();
         // Keep every supported source namespace, including platforms available through the source menu.
         java.util.Set<String> names=new java.util.HashSet<>();
         for(Source source:Source.values())names.add(source.name());
-        for(String key:boards.getAll().keySet()){
-            String name=key;
-            if(key.endsWith("_endpoint"))name=key.substring(0,key.length()-"_endpoint".length());
-            else if(key.endsWith("_time"))name=key.substring(0,key.length()-"_time".length());
-            if(!names.contains(name))boardEdit.remove(key);
-        }
         for(String key:videos.getAll().keySet()){
             String name=key.contains("|")?key.substring(0,key.indexOf('|')):key;
             if(!names.contains(name))videoEdit.remove(key);
         }
-        boardEdit.apply();videoEdit.apply();
+        videoEdit.apply();
         android.content.SharedPreferences sessions=context.getSharedPreferences("source-session",0);
         android.content.SharedPreferences.Editor sessionEdit=sessions.edit().remove("tieba-desktop");
         for(String key:sessions.getAll().keySet()){
@@ -164,17 +153,6 @@ public final class Repository {
         }
         sessionEdit.apply();
         RetiredReaderData.clean(context);
-    }
-    private boolean validBoardCache(Source s) {
-        String endpoint=context.getSharedPreferences("boards",0).getString(s.name()+"_endpoint","");
-        return s.endpoint.equals(endpoint)||s==Source.WEIBO&&WeiboBoard.compatibleCache(endpoint);
-    }
-    public long cachedAt(Source s) { return validBoardCache(s)?context.getSharedPreferences("boards",0).getLong(s.name()+"_time",0):0; }
-    public void cache(Source s,List<Item> items) {android.content.SharedPreferences.Editor edit=context.getSharedPreferences("boards",0).edit().putString(s.name(),Models.toJson(visibleItems(items)).toString()).putString(s.name()+"_endpoint",s.endpoint).putLong(s.name()+"_time",System.currentTimeMillis());edit.apply();}
-    public List<Item> cached(Source s) {
-        if(!validBoardCache(s))return java.util.Collections.emptyList();
-        try { return visibleItems(Models.fromJson(new JSONArray(context.getSharedPreferences("boards",0).getString(s.name(),"[]")))); }
-        catch(Exception e) { return java.util.Collections.emptyList(); }
     }
     public void board(Source s,Result<List<Item>> cb) {
         String cookie=CookieManager.getInstance().getCookie(s.endpoint);
@@ -186,7 +164,7 @@ public final class Repository {
                         ?WeiboBoard.load(url->fetch(url,url.equals(WeiboBoard.PRIMARY)?cookie:legacyCookie,s.boardPage(),ticket,userAgent))
                         :SourceParser.list(s,fetch(s.endpoint,cookie,s.endpoint,ticket,userAgent));
                 ticket.check();
-                main.post(()->{if(!ticket.cancelled()){cache(s,items);cb.success(items);}});
+                main.post(()->{if(!ticket.cancelled())cb.success(items);});
             } catch(Exception e) { main.post(()->{if(!ticket.cancelled())cb.failure(explain(e),e instanceof HttpFailure?((HttpFailure)e).status:0,e instanceof HttpFailure?((HttpFailure)e).retryAt:0);}); }
         });
     }

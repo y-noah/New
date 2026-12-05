@@ -48,7 +48,6 @@ final class ArticlePreloader implements AutoCloseable {
     private int topicLimit=TiebaTopic.MAX_POSTS;
     ArticlePreloader topicWindow(int limit){wholeTopics=true;topicLimit=Math.max(1,limit);return this;}
     ArticlePreloader wholeTopics(){wholeTopics=true;return this;}
-    void retryTopic(Item item){attempted.keySet().removeIf(key->key.startsWith(item.source.name()+"|"+item.url+"@"));}
     private void prepared(Item item,Document doc){
         if(wholeTopics&&speculationAllowed&&doc.topic!=null){
             topic(doc);
