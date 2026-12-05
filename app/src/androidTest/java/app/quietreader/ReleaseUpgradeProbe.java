@@ -61,8 +61,11 @@ final class ReleaseUpgradeProbe {
     private void verifyStorage(boolean upgraded)throws Exception{
         android.content.SharedPreferences marker=context().getSharedPreferences(MARKER,0);String id=marker.getString("id",""),nonce=marker.getString("nonce",""),url=marker.getString("url","");if(id.isEmpty())throw new IllegalStateException("Missing persisted fixture marker");
         try(SQLiteDatabase db=db()){
-            check(db.getVersion()==(upgraded?6:marker.getInt("schema",-1)),"expected database schema is readable after package transition");
-            check(marker.getString("payload","").equals(text(db,"SELECT payload FROM saved WHERE id=?",id)),"saved article identity and payload remain unchanged");
+            check(db.getVersion()==(upgraded?16:marker.getInt("schema",-1)),"expected database schema is readable after package transition");
+            if(upgraded)check(number(db,"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='saved'")==0,
+                    "obsolete saved table is removed after upgrading");
+            else check(marker.getString("payload","").equals(text(db,"SELECT payload FROM saved WHERE id=?",id)),
+                    "original fixture retains its saved article before upgrading");
             check(number(db,"SELECT COUNT(*) FROM candidates WHERE id=? AND active=1",id)==1,"cached candidate survives package replacement");
             check(number(db,"SELECT COUNT(*) FROM feedback WHERE id IN (?,?) AND undo_of IS NULL","upgrade-content-"+nonce,"upgrade-platform-"+nonce)==2,"explicit content and platform feedback both survive");
             if(column(db,"feedback","source"))check(marker.getString("source","").equals(text(db,"SELECT source FROM feedback WHERE id=?","upgrade-content-"+nonce)),"known or legacy-unknown feedback source is preserved without guessing");
@@ -78,10 +81,11 @@ final class ReleaseUpgradeProbe {
             if(!context().getPackageName().equals("app.quietreader.installprobe"))throw new IllegalStateException("Upgrade fixture is allowed only in the isolated package");
             check((context().getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0,"target is a non-debuggable minified package");
             if(seed)seed();else{
-                launch();long until=SystemClock.elapsedRealtime()+10000;while(SystemClock.elapsedRealtime()<until){boolean[] ready={false};ui(()->ready[0]=find(activity.getWindow().getDecorView(),"稍后读")!=null);if(ready[0])break;Thread.sleep(50);}
-                ui(()->{View tab=find(activity.getWindow().getDecorView(),"稍后读");if(tab==null)throw new IllegalStateException("Saved entry unavailable");tab.performClick();});
-                boolean shown=false;until=SystemClock.elapsedRealtime()+10000;while(SystemClock.elapsedRealtime()<until){boolean[] ready={false};ui(()->ready[0]=find(activity.getWindow().getDecorView(),context().getSharedPreferences(MARKER,0).getString("title",""))!=null);if(ready[0]){shown=true;break;}Thread.sleep(50);}
-                check(shown,"upgraded production saved page displays the retained article");verifyStorage(true);feedbackUi();
+                launch();
+                long until=SystemClock.elapsedRealtime()+10000;
+                while(!visible("设置")&&SystemClock.elapsedRealtime()<until)Thread.sleep(50);
+                check(visible("设置")&&!visible("稍后读"),"upgraded feed opens without the obsolete saved page");
+                verifyStorage(true);feedbackUi();
             }
         }catch(Throwable error){failures++;report.append("ERROR ").append(error.getClass().getSimpleName()).append('\n');}
         finally{if(activity!=null){ui(activity::finish);test.waitForIdleSync();}}

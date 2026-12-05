@@ -42,7 +42,11 @@ public class ReaderLinksTest {
     }
     @Test public void exactlyFiveDomesticSourcesVisible(){
         assertEquals(5,java.util.Arrays.stream(Source.values()).filter(Source::visible).count());
-        assertEquals(22,Source.values().length);
+    }
+    @Test public void discontinuedPlatformLinksDoNotOpenInTheNativeReader(){
+        assertNull(ReaderLinks.readerSource("https://www.douyin.com/video/123"));
+        assertNull(ReaderLinks.readerSource("https://www.xiaohongshu.com/explore/123"));
+        assertNull(ReaderLinks.readerSource("https://www.bilibili.com/video/BV123"));
     }
     @Test public void shoppingRedirectsAndUnadaptedPagesGoToBrowser(){
         assertNull(ReaderLinks.readerSource("https://www.smzdm.com/p/1832826816/"));

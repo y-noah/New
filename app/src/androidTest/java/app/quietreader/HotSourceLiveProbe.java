@@ -18,12 +18,12 @@ final class HotSourceLiveProbe {
     HotSourceLiveProbe(Instrumentation instrumentation){this(instrumentation,false);}
     HotSourceLiveProbe(Instrumentation instrumentation,boolean production){this(instrumentation,production,null);}
     HotSourceLiveProbe(Instrumentation instrumentation,boolean production,Source source){this(instrumentation,production,source,false);}
-    HotSourceLiveProbe(Instrumentation instrumentation,boolean production,Source source,boolean textOnly){this.instrumentation=instrumentation;this.production=production;this.sources=textOnly?HotSourceCatalog.TEXT_HOT:source==null?HotSourceCatalog.HOT:Collections.singletonList(source);if(source!=null&&!HotSourceCatalog.eligible(source))throw new IllegalArgumentException("Not a hot source");}
+    HotSourceLiveProbe(Instrumentation instrumentation,boolean production,Source source,boolean textOnly){this.instrumentation=instrumentation;this.production=production;this.sources=textOnly?HotSourceCatalog.HOT:source==null?HotSourceCatalog.HOT:Collections.singletonList(source);if(source!=null&&!HotSourceCatalog.eligible(source))throw new IllegalArgumentException("Not a hot source");}
     void run(){
         Context context=instrumentation.getTargetContext();String database="test-live-sources-"+UUID.randomUUID()+".db";
         ExecutorService storage=Executors.newSingleThreadExecutor();FeedStore store=new FeedStore(context,database);
         CountDownLatch finished=new CountDownLatch(1);AtomicInteger errors=new AtomicInteger();
-        StringBuilder report=new StringBuilder(production?"LIVE PRODUCTION HOT SOURCE RETRIEVAL\nBilibili/Douyin use serial normal WebViews; V2EX may fall back once. No login/captcha actions; full reading not certified.\n":"LIVE NATIVE HOT SOURCE RETRIEVAL\nNo browser fallback; login/full reading not certified by this probe.\n");
+        StringBuilder report=new StringBuilder(production?"LIVE PRODUCTION HOT SOURCE RETRIEVAL\nV2EX may fall back to a normal WebView once. No login/captcha actions; full reading not certified.\n":"LIVE NATIVE HOT SOURCE RETRIEVAL\nNo browser fallback; login/full reading not certified by this probe.\n");
         Activity[] activity={null};String uiDatabase="test-ui-"+UUID.randomUUID()+".db";
         int ready=0;boolean completed=false;
         try{
@@ -59,7 +59,7 @@ final class HotSourceLiveProbe {
                 report.append("  sourcePublicationDates=").append(candidates.stream().filter(candidate->candidate.publishedAt!=null).count()).append('/').append(candidates.size()).append('\n');
                 for(int n=0;n<Math.min(3,candidates.size());n++)report.append("  ").append(candidates.get(n).title).append(" publishedAt=").append(candidates.get(n).publishedAt).append('\n');
             }
-            if(completed&&production&&sources.equals(HotSourceCatalog.TEXT_HOT)&&errors.get()==0){
+            if(completed&&production&&sources.equals(HotSourceCatalog.HOT)&&errors.get()==0){
                 List<HotCandidate> collected=storage.submit(()->store.candidates(5000,0)).get(5,TimeUnit.SECONDS);
                 org.json.JSONArray pool=new org.json.JSONArray();for(HotCandidate candidate:collected)pool.put(candidate.json());
                 List<FeedStore.Row> neutral=CandidateOrder.arrange(collected,new org.json.JSONArray(),false);

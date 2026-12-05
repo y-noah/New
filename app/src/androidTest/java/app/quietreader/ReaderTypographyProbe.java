@@ -22,7 +22,11 @@ final class ReaderTypographyProbe {
     void run(){run(false);}
     void run(boolean controlOnly){
         android.content.SharedPreferences prefs=test.getTargetContext().getSharedPreferences("appearance",0);boolean had=prefs.contains("mode");int old=prefs.getInt("mode",0);MainActivity reader=null;automation=test.getUiAutomation(screenReader?android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES:0);int oldServiceFlags=automation.getServiceInfo().flags;
+        SharedPreferences fontPrefs=test.getTargetContext().getSharedPreferences("MainActivity",0);
+        boolean hadFont=fontPrefs.contains("font");
+        int previousFont=fontPrefs.getInt("font",ReaderStyle.DEFAULT_BODY_SIZE);
         try{
+            fontPrefs.edit().remove("font").commit();
             if(screenReader){android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;info.flags&=~android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;automation.setServiceInfo(info);Thread.sleep(500);}
             report.append("AUTOMATION screenReader=").append(screenReader).append(" flags=").append(automation.getServiceInfo().flags).append('\n');
             android.view.accessibility.AccessibilityManager manager=(android.view.accessibility.AccessibilityManager)test.getTargetContext().getSystemService(android.content.Context.ACCESSIBILITY_SERVICE);
@@ -44,6 +48,8 @@ final class ReaderTypographyProbe {
             long until=SystemClock.elapsedRealtime()+8000;WebView web=null;
             while(SystemClock.elapsedRealtime()<until){web=(WebView)field(owner,"readerWeb");if(web!=null&&"true".equals(js(web,"document.readyState==='complete'&&!!document.querySelector('.reader-content')")))break;Thread.sleep(50);}
             if(web==null)throw new IllegalStateException("Reader not displayed");WebView target=web;
+            check("true".equals(js(target,"(()=>{const p=document.querySelector('.reader-content p'),title=document.querySelector('h1');return !!p&&!!title&&getComputedStyle(p).fontSize==='14px'&&getComputedStyle(title).fontSize==='19px'})()")),
+                    "default text is 14px while the article title retains 19px");
             test.runOnMainSync(()->{try{Field font=MainActivity.class.getDeclaredField("font");font.setAccessible(true);font.setInt(owner,28);Method reload=MainActivity.class.getDeclaredMethod("reloadReader",Document.class);reload.setAccessible(true);reload.invoke(owner,body);}catch(Exception error){throw new IllegalStateException(error);}});
             String expectedPage=(String)field(owner,"readerPageUrl");boolean ready=false;
             until=SystemClock.elapsedRealtime()+8000;while(SystemClock.elapsedRealtime()<until){if("true".equals(js(target,"location.href==="+org.json.JSONObject.quote(expectedPage)+"&&document.readyState==='complete'&&!!document.querySelector('.discussion')&&parseFloat(getComputedStyle(document.querySelector('p')).fontSize)>25"))){ready=true;break;}Thread.sleep(50);}
@@ -72,7 +78,7 @@ final class ReaderTypographyProbe {
             }
             minimalLinkControl(target);
         }catch(Throwable error){failures++;report.append("ERROR ").append(error.getClass().getSimpleName()).append(':').append(error.getMessage()).append('\n');}
-        finally{android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();info.flags=oldServiceFlags;automation.setServiceInfo(info);MainActivity owner=reader;test.runOnMainSync(()->{if(owner!=null)owner.finish();});test.waitForIdleSync();android.content.SharedPreferences.Editor edit=prefs.edit();if(had)edit.putInt("mode",old);else edit.remove("mode");edit.commit();}
+        finally{android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();info.flags=oldServiceFlags;automation.setServiceInfo(info);MainActivity owner=reader;test.runOnMainSync(()->{if(owner!=null)owner.finish();});test.waitForIdleSync();android.content.SharedPreferences.Editor edit=prefs.edit();if(had)edit.putInt("mode",old);else edit.remove("mode");edit.commit();SharedPreferences.Editor fontEdit=fontPrefs.edit();if(hadFont)fontEdit.putInt("font",previousFont);else fontEdit.remove("font");fontEdit.commit();}
         report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');Bundle result=new Bundle();result.putString("stream",report.toString());test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
     }
     private boolean waitToggle(WebView web,boolean expanded)throws Exception{

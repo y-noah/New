@@ -25,7 +25,7 @@ public final class ReaderLinks {
     static Source readerSource(String url){
         if(!allowed(url))return null;
         String path=java.net.URI.create(url).getPath();
-        for(Source source:Source.values())if(source.readable()&&UrlPolicy.belongs(source,url)){
+        for(Source source:Source.values())if(UrlPolicy.belongs(source,url)){
             String pattern;
             switch(source){
                 case ZHIHU: pattern="/(?:question/\\d+(?:/answer/\\d+)?|answer/\\d+|p/\\d+)/?";break;
@@ -42,7 +42,6 @@ public final class ReaderLinks {
                 case BBC: return !BbcChineseSource.articleId(url).isEmpty()?source:null;
                 case SSPAI: pattern="/post/\\d+/?";break;
                 case TIEBA: pattern="/p/\\d+/?";break;
-                case BILIBILI: pattern="/video/BV[0-9A-Za-z]+/?";break;
                 case IFANR: pattern="/(?:app/)?\\d+/?";break;
                 case WEIBO: pattern="/(?:detail/[A-Za-z0-9]+|status/[A-Za-z0-9]+|\\d+/[A-Za-z0-9]+)/?";break;
                 default: continue;

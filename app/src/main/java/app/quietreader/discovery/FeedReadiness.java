@@ -35,8 +35,7 @@ public final class FeedReadiness {
     }
     public boolean complete(List<FeedStore.Row> target,Function<HotCandidate,String> scope,long now,long maxAge){
         if(target.isEmpty())return false;
-        // Explicitly opted-in video cards open on demand; do not require or prefetch a video body.
-        for(FeedStore.Row row:target)if(!HotSourceCatalog.optionalVideo(row.candidate)&&!ready(row.candidate,scope.apply(row.candidate),now,maxAge))return false;
+        for(FeedStore.Row row:target)if(!ready(row.candidate,scope.apply(row.candidate),now,maxAge))return false;
         return true;
     }
     public void forget(HotCandidate candidate,String scope){Proof proof=proofs.get(key(candidate));if(proof!=null&&proof.scope.equals(scope))proofs.remove(key(candidate));}

@@ -22,7 +22,7 @@ final class ReaderPrefetchPlan {
         return new ReaderPrefetchPlan(selected,neighbors);
     }
     private static void add(List<HotCandidate> out,Set<String> seen,HotCandidate candidate){
-        if(seen.add(candidate.id)&&candidate.source.unifiedReading()&&!candidate.video&&UrlPolicy.belongs(candidate.source,candidate.originalUrl))out.add(candidate);
+        if(seen.add(candidate.id)&&!candidate.video&&UrlPolicy.belongs(candidate.source,candidate.originalUrl))out.add(candidate);
     }
     boolean matches(Item item){return ArticleVersion.sameRequest(anchor.readerItem(),item);}
     String encode(){try{

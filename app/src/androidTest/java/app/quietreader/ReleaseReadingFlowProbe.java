@@ -393,9 +393,9 @@ final class ReleaseReadingFlowProbe {
         check(!home.isFinishing()&&shown(title),"back from reader returns to the retained recommendation list");
         waitText(title,5000);check(active()==pending&&personalSnapshot(),"returning to discovery retains the accepted snapshot and correct mode");
         check(SystemClock.elapsedRealtime()-readingStarted<20000&&scalar("SELECT value FROM meta WHERE key='read_learning_disabled'")==0&&scalar("SELECT COUNT(*) FROM feedback WHERE action='READ'")==0,"enabled weak learning ignores prefetch and reading shorter than twenty seconds");
-        ui(()->{View target=find(home.getWindow().getDecorView(),title);while(target!=null&&!target.isLongClickable())target=(View)target.getParent();if(target==null)throw new IllegalStateException("Discovery card menu absent");target.performLongClick();});menu("不感兴趣");menu("少推荐 V2EX");
+        ui(()->{View target=find(home.getWindow().getDecorView(),title);while(target!=null&&!target.isLongClickable())target=(View)target.getParent();if(target==null)throw new IllegalStateException("Discovery card menu absent");target.performLongClick();});check(!accessible("不感兴趣"),"removed dislike action is absent");menu("V2EX的平台推荐偏好");menu("少推荐这个平台");
         until=SystemClock.elapsedRealtime()+5000;while(SystemClock.elapsedRealtime()<until&&scalar("SELECT COUNT(*) FROM feedback WHERE action='LESS'")==0)Thread.sleep(50);
-        check(scalar("SELECT COUNT(*) FROM feedback WHERE action='LESS' AND scope='source' AND source='V2EX'")==1,"actual card dislike can narrow the feedback to platform preference");
+        check(scalar("SELECT COUNT(*) FROM feedback WHERE action='LESS' AND scope='source' AND source='V2EX'")==1,"remaining card menu records platform preference");
         requestRanking();long changed=waitPersonal(pending);waitText("查看更新",5000);
         check(active()==pending&&shown(title),"new feedback result remains pending while the accepted cards stay visible");
         long changedSource=scalar("SELECT source_version FROM snapshots WHERE id="+changed),changedProfile=scalar("SELECT profile_version FROM snapshots WHERE id="+changed);
@@ -505,7 +505,14 @@ final class ReleaseReadingFlowProbe {
             accessibleButton("刷新");
             check(accessibleButton("设置").performAction(AccessibilityNodeInfo.ACTION_CLICK),"connected settings action opens settings");test.waitForIdleSync();waitText("阅读外观",5000);
             check(accessibleButton("返回").performAction(AccessibilityNodeInfo.ACTION_CLICK),"connected back action restores feed");test.waitForIdleSync();waitText(title,5000);
-            check(accessibleButton("话题选项："+title).performAction(AccessibilityNodeInfo.ACTION_CLICK),"connected card options action opens source menu");test.waitForIdleSync();menu("查看各来源");waitText("选择阅读来源",5000);
+            check(!accessible("话题选项："+title),"connected news card has no three-dot options control");
+            boolean opened=false;
+            for(AccessibilityNodeInfo node:matching(automation().getRootInActiveWindow(),title)){
+                if(!node.isVisibleToUser()||!title.contentEquals(node.getText()==null?"":node.getText()))continue;
+                while(node!=null&&!node.isLongClickable())node=node.getParent();
+                if(node!=null&&node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)){opened=true;break;}
+            }
+            check(opened,"connected card long-click opens the remaining source menu");test.waitForIdleSync();menu("查看各来源");waitText("选择阅读来源",5000);
             for(JSONObject candidate:candidates)check(!matching(automation().getRootInActiveWindow(),candidate.getString("title")).isEmpty(),"appointment source chooser exposes original title: "+candidate.getString("source"));menu("关闭");
             ui(()->{View card=find(home.getWindow().getDecorView(),title);while(card!=null&&!card.isLongClickable()&&card.getParent() instanceof View)card=(View)card.getParent();if(card==null||!card.performLongClick())throw new IllegalStateException("Missing split menu");});menu("分开显示这些来源");
             until=SystemClock.elapsedRealtime()+10000;while(active()==frozen&&SystemClock.elapsedRealtime()<until)Thread.sleep(50);

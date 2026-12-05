@@ -17,7 +17,7 @@ import static app.quietreader.Models.*;
  * Preference snapshots stay in memory and are restored; no account data is exported.
  */
 public final class FiveSourceInstrumentation extends Instrumentation {
-    private final Source[] allowed=Arrays.stream(Source.values()).filter(Source::readable).toArray(Source[]::new);
+    private final Source[] allowed=Source.values();
     private final String[] retired={"AGGREGATE","TOUTIAO","WALLSTREET","HACKERNEWS","SMZDM","GEEKPARK","GUOKR","DOUBAN","ITHOME","JUEJIN"};
     private final String[] retiredLabels={"总榜","头条","华尔街见闻","Hacker News","什么值得买","极客公园","果壳","豆瓣","IT之家","掘金"};
     private final Map<String,Map<String,?>> backups=new LinkedHashMap<>();

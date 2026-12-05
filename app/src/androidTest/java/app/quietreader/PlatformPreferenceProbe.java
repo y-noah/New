@@ -36,14 +36,14 @@ final class PlatformPreferenceProbe {
     private void migration(String database)throws Exception{
         HotCandidate old=candidate(Source.ZHIHU,1);long snapshot;
         try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
-            store.upsertSnapshot(old.source,store.beginRefresh(old.source),List.of(old),100);store.feedback("legacy","MORE","sample",CandidateOrder.versionTarget(old),101,null,old.modelText());app.quietreader.discovery.LegacySavedFixture.save(store,old.id,old,102);
+            store.upsertSnapshot(old.source,store.beginRefresh(old.source),List.of(old),100);store.feedback("legacy","MORE","sample",CandidateOrder.versionTarget(old),101,null,old.modelText());
             snapshot=store.commitRanking(store.version("sources"),store.version("profile"),103,"cold","all",List.of(new FeedStore.Row(old.id,old,"")));
-            store.getWritableDatabase().execSQL("ALTER TABLE feedback DROP COLUMN source");store.getWritableDatabase().execSQL("DROP TABLE feed_exposure");store.getWritableDatabase().execSQL("DROP TABLE article_progress");store.getWritableDatabase().setVersion(3);
+            store.getWritableDatabase().execSQL("ALTER TABLE feedback DROP COLUMN source");store.getWritableDatabase().execSQL("DROP TABLE feed_exposure");store.getWritableDatabase().execSQL("DROP TABLE article_progress");store.getWritableDatabase().execSQL("DROP TABLE presentations");store.getWritableDatabase().execSQL("DROP TABLE recommendation_window");store.getWritableDatabase().setVersion(3);
         }
         try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
             JSONArray legacy=store.activeFeedback(104);
-            check(store.getWritableDatabase().getVersion()==14&&legacy.length()==1&&legacy.getJSONObject(0).optString("source").isEmpty(),"v3 upgrade preserves legacy feedback with unknown source rather than guessing");
-            check(app.quietreader.discovery.LegacySavedFixture.saved(store).size()==1&&store.candidates(10,0).size()==1&&store.readSnapshot(snapshot,10,0).size()==1,"v3 upgrade preserves saved articles, candidates and frozen snapshot");
+            check(store.getWritableDatabase().getVersion()==16&&legacy.length()==1&&legacy.getJSONObject(0).optString("source").isEmpty(),"v3 upgrade preserves legacy feedback with unknown source rather than guessing");
+            check(store.candidates(10,0).size()==1&&store.readSnapshot(snapshot,10,0).isEmpty(),"v3 upgrade preserves candidates and invalidates the old frozen snapshot");
             check(new PlatformPreference(legacy).empty(),"old unknown source feedback cannot become artificial platform preference");
             long now=System.currentTimeMillis();for(int n=2;n<=4;n++)store.recordRead(candidate(Source.V2EX,n),now+n);
             JSONArray read=store.activeFeedback(now+10);check(read.length()==4&&new PlatformPreference(read).score(Source.V2EX)>0,"three distinct qualified reads persist actual platform and produce bounded weak prior");
@@ -55,7 +55,7 @@ final class PlatformPreferenceProbe {
             store.feedback("source-more","MORE","source","V2EX",now+17,null,"V2EX",Source.V2EX);store.feedback("source-less","LESS","source","V2EX",now+18,null,"V2EX",Source.V2EX);
             check(new PlatformPreference(store.activeFeedback(now+19)).score(Source.V2EX)==-1,"latest explicit platform feedback has priority");store.undo("source-less",now+20);
             check(new PlatformPreference(store.activeFeedback(now+21)).score(Source.V2EX)==1,"undo restores previous explicit platform preference");
-            store.resetProfile();check(store.activeFeedback(now+22).length()==0&&app.quietreader.discovery.LegacySavedFixture.saved(store).size()==1,"reset clears content and platform preferences while preserving original saved article");
+            store.resetProfile();check(store.activeFeedback(now+22).length()==0,"reset clears content and platform preferences");
         }
     }
     void run(){String migrationDb="test-platform-migrate-"+UUID.randomUUID()+".db",database="test-ui-platform-"+UUID.randomUUID()+".db";
@@ -87,7 +87,7 @@ final class PlatformPreferenceProbe {
         long now=System.currentTimeMillis();HotCandidate kept=candidate(Source.ZHIHU,500);
         HotCandidate longContent=new HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/99009501","城市生活与公共服务观察".repeat(18),"完整反馈文字".repeat(90)+"尾部保留标记","",false,1,null,now);
         storage.submit(()->{
-            app.quietreader.discovery.LegacySavedFixture.save(store,kept.id,kept,now-400000);store.feedback("history-source-more","MORE","source","V2EX",now-300000,null,"V2EX",Source.V2EX);
+            store.feedback("history-source-more","MORE","source","V2EX",now-300000,null,"V2EX",Source.V2EX);
             for(int n=0;n<120;n++)store.recordRead(candidate(Source.ZHIHU,100+n),now-200000+n);
             store.feedback("history-long-content","MORE","sample",CandidateOrder.versionTarget(longContent),now-1,null,longContent.modelText(),Source.ZHIHU);
             store.feedback("history-source-less","LESS","source","V2EX",now,null,"V2EX",Source.V2EX);
@@ -113,7 +113,7 @@ final class PlatformPreferenceProbe {
         capture("feedback-history-content-detail.png");check(fullAction("返回")&&fullAction("撤销反馈"),"long feedback detail keeps both complete actions visible at least 48dp high");dialogClick("返回");
         dialogClick("筛选");dialogClick("平台偏好");dialogClick("平台偏好 · 少看 · V2EX");dialogClick("撤销反馈");
         await(()->!visible("撤销反馈"));storage.submit(()->{}).get(5,TimeUnit.SECONDS);
-        check(storage.submit(()->{JSONArray active=store.activeFeedback(System.currentTimeMillis());return active.length()==122&&new PlatformPreference(active).score(Source.V2EX)==1&&app.quietreader.discovery.LegacySavedFixture.saved(store).size()==1;}).get(5,TimeUnit.SECONDS),"confirmed undo restores prior source choice while retaining weak reads and saved content");
+        check(storage.submit(()->{JSONArray active=store.activeFeedback(System.currentTimeMillis());return active.length()==122&&new PlatformPreference(active).score(Source.V2EX)==1;}).get(5,TimeUnit.SECONDS),"confirmed undo restores prior source choice while retaining weak reads");
     }
     private void capture(String name)throws Exception{
         Thread.sleep(350);String fileName=name.replace(".png",dark?"-dark.png":"-light.png");

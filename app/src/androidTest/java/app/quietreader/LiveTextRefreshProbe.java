@@ -36,13 +36,13 @@ final class LiveTextRefreshProbe {
     private boolean preserved(JSONObject before,JSONObject after)throws JSONException{return before.getInt("rows")==after.getInt("rows")&&before.getString("content_sha256").equals(after.getString("content_sha256"))&&before.getLong("lastSuccessAt")==after.getLong("lastSuccessAt");}
     void run(){String suffix=UUID.randomUUID().toString(),database="test-live-refresh-"+suffix+".db",uiDatabase="test-ui-refresh-"+suffix+".db";JSONArray rounds=new JSONArray();Map<Source,JSONObject> previous=new EnumMap<>(Source.class);int firstReady=0,secondReady=0,secondAttempts=0;
         try{
-            store=new FeedStore(test.getTargetContext(),database);db(()->{for(Source source:HotSourceCatalog.TEXT_HOT)store.enable(source,true);return null;});
+            store=new FeedStore(test.getTargetContext(),database);db(()->{for(Source source:HotSourceCatalog.HOT)store.enable(source,true);return null;});
             activity=test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_skip_fetch",true).putExtra("test_database",uiDatabase).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));test.waitForIdleSync();
             ui(()->collector=new HotSourceCollector(activity,store,storage,listener()));
             for(int round=1;round<=2;round++){
-                long began=System.currentTimeMillis();boolean finished=refresh(HotSourceCatalog.TEXT_HOT,110);check(finished,"real text collection round "+round+" finishes within bounded foreground window");if(!finished)throw new IllegalStateException("Live source timeout");
+                long began=System.currentTimeMillis();boolean finished=refresh(HotSourceCatalog.HOT,110);check(finished,"real text collection round "+round+" finishes within bounded foreground window");if(!finished)throw new IllegalStateException("Live source timeout");
                 JSONArray states=new JSONArray();
-                for(Source source:HotSourceCatalog.TEXT_HOT){
+                for(Source source:HotSourceCatalog.HOT){
                     JSONObject state=snapshot(source),before=previous.get(source);String status=state.getString("status");boolean ready="READY".equals(status);
                     if(ready){if(round==1)firstReady++;else secondReady++;}
                     check(!"REFRESHING".equals(status)&&state.getBoolean("unique")&&state.getBoolean("chinese")&&state.getBoolean("owned"),source.name()+" round "+round+" settles with unique Chinese owned-source candidates");
@@ -63,8 +63,8 @@ final class LiveTextRefreshProbe {
             }
             ui(collector::close);
             AtomicInteger failedRequests=new AtomicInteger();ui(()->collector=new HotSourceCollector(store,storage,listener(),new HotSourceCollector.Transport(){public boolean offline(){return true;}public HotSourceCollector.Request start(Source source,boolean browser,Repository.Result<List<Item>> result){failedRequests.incrementAndGet();result.failure("受控离线回退验证");return ()->{};}}));
-            boolean finished=refresh(HotSourceCatalog.TEXT_HOT,15);check(finished,"controlled offline transport finishes against the same live-derived database");JSONArray fallback=new JSONArray();
-            for(Source source:HotSourceCatalog.TEXT_HOT){JSONObject before=previous.get(source),after=snapshot(source);boolean attempted=after.getLong("requested")>before.getLong("requested");check(preserved(before,after)&&!"REFRESHING".equals(after.getString("status"))&&(!attempted||"OFFLINE".equals(after.getString("status"))),source.name()+" controlled failure retains real rows and freshness metadata without fake success");fallback.put(new JSONObject().put("source",source.name()).put("attempted",attempted).put("status",after.getString("status")).put("rows",after.getInt("rows")));}
+            boolean finished=refresh(HotSourceCatalog.HOT,15);check(finished,"controlled offline transport finishes against the same live-derived database");JSONArray fallback=new JSONArray();
+            for(Source source:HotSourceCatalog.HOT){JSONObject before=previous.get(source),after=snapshot(source);boolean attempted=after.getLong("requested")>before.getLong("requested");check(preserved(before,after)&&!"REFRESHING".equals(after.getString("status"))&&(!attempted||"OFFLINE".equals(after.getString("status"))),source.name()+" controlled failure retains real rows and freshness metadata without fake success");fallback.put(new JSONObject().put("source",source.name()).put("attempted",attempted).put("status",after.getString("status")).put("rows",after.getInt("rows")));}
             check(storageErrors.get()==0,"two live rounds and controlled fallback report no storage errors");
             JSONObject evidence=new JSONObject().put("schema",1).put("live_rounds",rounds).put("controlled_fallback",fallback).put("controlled_requests",failedRequests.get()).put("login_certified",false).put("personal_quality_certified",false).put("notice","Short-interval acquisition evidence only; identical payloads do not prove stale or fresh upstream content. Offline stage uses an injected failing transport, not a real radio outage.");
             try(java.io.FileOutputStream output=new java.io.FileOutputStream(new java.io.File(test.getTargetContext().getExternalFilesDir(null),"live-text-refresh-matrix.json"))){output.write(evidence.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));}
@@ -74,7 +74,7 @@ final class LiveTextRefreshProbe {
             try{if(store!=null)db(()->{store.close();return null;});}catch(Exception error){failures++;}
             storage.shutdown();if(activity!=null){ui(activity::finish);test.waitForIdleSync();}test.getTargetContext().deleteDatabase(database);test.getTargetContext().deleteDatabase(uiDatabase);test.getTargetContext().deleteDatabase("test-trial-"+uiDatabase);
         }
-        int sourceCount=HotSourceCatalog.TEXT_HOT.size();
+        int sourceCount=HotSourceCatalog.HOT.size();
         report.append("liveReady=").append(firstReady).append('/').append(sourceCount).append(" then ").append(secondReady).append('/').append(sourceCount).append(" secondNewAttempts=").append(secondAttempts).append('/').append(sourceCount).append("; availability is not inferred from check count\n");report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');Bundle result=new Bundle();result.putString("stream",report.toString());test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
     }
 }

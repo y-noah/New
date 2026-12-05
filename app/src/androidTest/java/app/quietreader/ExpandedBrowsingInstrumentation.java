@@ -36,32 +36,27 @@ public final class ExpandedBrowsingInstrumentation extends Instrumentation {
    @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest r){return delegate.shouldOverrideUrlLoading(view,r);}
   });w.loadUrl(url);
  }catch(Exception e){throw new RuntimeException(e);}}
- private LoginActivity open(Source s,boolean browse,boolean establish)throws Exception{
+ private LoginActivity open(Source s,boolean establish)throws Exception{
   intercept=true;seed=establish;url="https://"+UrlPolicy.host(s.login)+"/__qr_test_1032";
-  LoginActivity result=(LoginActivity)startActivitySync(new Intent(getTargetContext(),LoginActivity.class).putExtra("source",s.name()).putExtra("url",url).putExtra("browse",browse).putExtra("board",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));intercept=false;
+  LoginActivity result=(LoginActivity)startActivitySync(new Intent(getTargetContext(),LoginActivity.class).putExtra("source",s.name()).putExtra("url",url).putExtra("board",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));intercept=false;
   WebView w=(WebView)field(result,"web");long end=System.currentTimeMillis()+6000;
   while(System.currentTimeMillis()<end){if(js(w,"document.body&&document.body.dataset.session").equals("\"ready\""))break;Thread.sleep(100);}
   return result;
  }
  private void sessions()throws Exception{
-  for(Source s:Source.values())if(s.readable()){
-   LoginActivity login=open(s,false,true);WebView first=(WebView)field(login,"web");
+  for(Source s:Source.values()){
+   LoginActivity login=open(s,true);WebView first=(WebView)field(login,"web");
    check(js(first,"document.body.dataset.session").equals("\"ready\""),s+" synthetic login established");
    ui(()->{check(field(login,"sourceWindow")!=null,s+" login retains sliding window");login.finish();});
-   LoginActivity browse=open(s,true,false);WebView web=(WebView)field(browse,"web");
+   LoginActivity browse=open(s,false);WebView web=(WebView)field(browse,"web");
    check(js(web,"document.body.dataset.session").equals("\"ready\""),s+" new browser reuses cookie and localStorage");
-   ui(()->{check(field(browse,"sourceWindow")==null&&web.getSettings().supportZoom(),s+" source reading has independent zoomable viewport");check(find(browse.getWindow().getDecorView(),"读取当前页")==null,s+" no duplicate text-extraction action in browser");});
-   if(s==Source.BILIBILI){ui(()->{web.getWebChromeClient().onShowCustomView(new android.view.View(browse),()->{});check(field(browse,"fullscreen")!=null,"video fullscreen accepted");browse.onBackPressed();check(field(browse,"fullscreen")==null&&!browse.isFinishing(),"Back exits fullscreen before closing browser");});}
-   if(s==Source.BAIDU){
-    js(web,"document.querySelector('a[href^=intent]').click()");Thread.sleep(200);check(js(web,"location.protocol").equals("\"https:\""),"App scheme cannot leave HTTPS browser");
-    js(web,"document.querySelector('a[href^=https]').click()");Thread.sleep(300);check(js(web,"location.hostname").equals("\"example.org\""),"Search result opens external HTTPS original");check(js(web,"document.body.dataset.session").equals("\"missing\""),"Source session is not exposed to external origin");ui(browse::onBackPressed);Thread.sleep(300);
-   }
+   ui(()->check(field(browse,"sourceWindow")!=null,s+" reopened source uses the sliding window"));
    js(web,"localStorage.removeItem('"+KEY+"');document.cookie='"+KEY+"=; Max-Age=0; Path=/__qr_test_1032; Secure';");
    ui(browse::finish);
   }
  }
  private void liveBoards()throws Exception{
-  for(Source s:new Source[]{Source.TIEBA,Source.DOUYIN}){
+  {Source s=Source.TIEBA;
    CountDownLatch done=new CountDownLatch(1);List<Item>[] items=new List[]{null};String[] error={""};DynamicBoard[] board={null};
    ui(()->{board[0]=new DynamicBoard(activity,s,new Repository.Result<List<Item>>(){public void success(List<Item> rows){items[0]=rows;done.countDown();}public void failure(String why){error[0]=why;done.countDown();}});});
    if(!done.await(6,TimeUnit.SECONDS)){WebView w=(WebView)field(board[0],"web");report.append(s+" diagnostic "+js(w,"JSON.stringify({title:document.title,width:innerWidth,links:document.querySelectorAll('a[href*=hottopic]').length,text:document.body.innerText.slice(0,900)})")+"\n");}

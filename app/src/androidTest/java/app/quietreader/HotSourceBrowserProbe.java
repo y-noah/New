@@ -18,7 +18,7 @@ final class HotSourceBrowserProbe {
     private final Instrumentation instrumentation;
     private Activity activity;private WebView web;private final Source[] sources;private final String target;
     HotSourceBrowserProbe(Instrumentation instrumentation,String source){this(instrumentation,source,"");}
-    HotSourceBrowserProbe(Instrumentation instrumentation,String source,String target){this.instrumentation=instrumentation;this.sources=source==null?new Source[]{Source.TIEBA,Source.BILIBILI,Source.DOUYIN}:new Source[]{Source.valueOf(source)};this.target=target==null?"":target;}
+    HotSourceBrowserProbe(Instrumentation instrumentation,String source,String target){this.instrumentation=instrumentation;this.sources=source==null?new Source[]{Source.TIEBA}:new Source[]{Source.valueOf(source)};this.target=target==null?"":target;}
     private Object field(String name)throws Exception{Field f=MainActivity.class.getDeclaredField(name);f.setAccessible(true);return f.get(activity);}
     void run(){
         StringBuilder report=new StringBuilder("LIVE NORMAL BROWSER HOT SOURCE RETRIEVAL\nNo login/captcha actions; each source bounded to 30 seconds.\n");int ready=0,errors=0;
@@ -29,7 +29,7 @@ final class HotSourceBrowserProbe {
                 DynamicBoard old=(DynamicBoard)field("dynamicBoard");if(old!=null)old.close();
             }catch(Exception ex){throw new IllegalStateException(ex);}});
             for(Source source:sources){
-                if(!target.isEmpty()&&(sources.length!=1||source!=Source.DOUYIN||!DouyinArticle.sameContent(target,target)))throw new IllegalArgumentException("Unsupported observation target");
+                if(!target.isEmpty()&&(sources.length!=1||!UrlPolicy.belongs(source,target)))throw new IllegalArgumentException("Unsupported observation target");
                 instrumentation.runOnMainSync(()->{
                     web=new WebView(activity);SourceSession.configure(activity,source,web);web.getSettings().setAllowFileAccess(false);web.getSettings().setAllowContentAccess(false);web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);web.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
                     web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !UrlPolicy.loginAllowed(source,r.getUrl().toString());}});

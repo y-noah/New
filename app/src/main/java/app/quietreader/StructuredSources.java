@@ -8,7 +8,7 @@ import static app.quietreader.Models.*;
 final class StructuredSources {
     static final String TIEBA_PAGE_NOTICE="仅展示当前页已加载的正文与回复；未加载内容不代表已读完。";
     private StructuredSources(){}
-    static boolean supports(Source source){return source==Source.BAIDU||source==Source.TIEBA||source==Source.BILIBILI;}
+    static boolean supports(Source source){return source==Source.BAIDU||source==Source.TIEBA;}
     static Document article(Source source,org.jsoup.nodes.Document page,String url){
         Document result=new Document();result.url=url;
         Element heading=page.selectFirst(source==Source.BAIDU?"h1":".topic-title,.pb-title,h1");
@@ -16,7 +16,6 @@ final class StructuredSources {
         if(!UrlPolicy.belongs(source,url))return result;
         String path=java.net.URI.create(url).getPath();
         if(source==Source.BAIDU&&"/s".equals(path))baidu(page,result);
-        else if(source==Source.BILIBILI)BilibiliArticle.read(page,result);
         else if(source==Source.TIEBA&&path.startsWith("/hottopic/"))tiebaTopic(page,result);
         else if(source==Source.TIEBA&&path.matches("/p/\\d+/?"))tiebaPost(page,result);
         if(!result.canPresent())result.notice="尚未取得可整理的内容；来源可能需要登录、仍在加载或已调整页面。可打开来源页确认后重试。";

@@ -22,7 +22,7 @@ public final class FeedStore extends SQLiteOpenHelper {
     private final Context context;
     private final String databaseName;
     public FeedStore(Context context){this(context,DATABASE);}
-    public FeedStore(Context context,String databaseName){super(context,databaseName,null,15);this.context=context.getApplicationContext();this.databaseName=databaseName;readHistory=new ArticleReadHistory(context,databaseName);setWriteAheadLoggingEnabled(true);}
+    public FeedStore(Context context,String databaseName){super(context,databaseName,null,16);this.context=context.getApplicationContext();this.databaseName=databaseName;readHistory=new ArticleReadHistory(context,databaseName);setWriteAheadLoggingEnabled(true);}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)");
@@ -36,7 +36,6 @@ public final class FeedStore extends SQLiteOpenHelper {
         createReranks(db);
         db.execSQL("CREATE TABLE snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, source_version INTEGER NOT NULL, profile_version INTEGER NOT NULL, created_at INTEGER NOT NULL, mode TEXT NOT NULL, filter TEXT NOT NULL, anchor TEXT NOT NULL DEFAULT '', offset INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE snapshot_rows (snapshot INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE, position INTEGER NOT NULL, event_id TEXT NOT NULL, payload TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(snapshot,position), UNIQUE(snapshot,event_id))");
-        db.execSQL("CREATE TABLE saved (id TEXT PRIMARY KEY, event_id TEXT NOT NULL, payload TEXT NOT NULL, saved_at INTEGER NOT NULL)");
         createPresentations(db);
         createRecommendationWindow(db);
         FeedExposureHistory.create(db);
@@ -73,15 +72,73 @@ public final class FeedStore extends SQLiteOpenHelper {
             }
             db.delete("meta","key='interest_pool_revision'",null);
         }
-        if(newVersion>15)throw new IllegalStateException("Explicit data migration required");
+        if(oldVersion<16){
+            String retiredSources="('DOUYIN','XHS','BILIBILI')";
+            String retiredFeedback="scope IN ('article','keyword','editorial_topic','category','source_category')"
+                    +" OR source IN "+retiredSources+" OR (scope='source' AND target IN "+retiredSources+")";
+            db.delete("feedback","undo_of IN (SELECT id FROM feedback WHERE "+retiredFeedback+")",null);
+            db.delete("feedback",retiredFeedback,null);
+            db.execSQL("DROP TABLE IF EXISTS saved");
+            String retiredCandidates="SELECT id FROM candidates WHERE source IN "+retiredSources;
+            db.delete("presentations","candidate_id IN ("+retiredCandidates+")",null);
+            db.delete("feed_exposure","substr(key,1,7)='member:' AND substr(key,8) IN ("+retiredCandidates+")",null);
+            db.delete("article_progress","identity IN ("+retiredCandidates+")",null);
+            db.delete("candidates","source IN "+retiredSources,null);
+            db.delete("sources","id IN "+retiredSources,null);
+            removeRetiredKeywordEvidence(db);
+            db.delete("snapshots",null,null);
+            db.execSQL("DROP TABLE IF EXISTS recommendation_window");
+            createRecommendationWindow(db);
+            db.delete("meta","key IN ('active_snapshot','interest_pool_revision','recommendation_cycle_started')",null);
+            bump(db,"sources");bump(db,"profile");
+        }
+        if(newVersion>16)throw new IllegalStateException("Explicit data migration required");
     }
-    private static void createRecommendationWindow(SQLiteDatabase db){db.execSQL("CREATE TABLE IF NOT EXISTS recommendation_window (identity TEXT PRIMARY KEY, selected INTEGER NOT NULL, finalized INTEGER NOT NULL DEFAULT 0, offered_at INTEGER NOT NULL DEFAULT 0, assessed_at INTEGER NOT NULL)");}
+    private static void removeRetiredKeywordEvidence(SQLiteDatabase db){
+        Map<String,String> updated=new HashMap<>();
+        try(Cursor rows=db.rawQuery("SELECT id,payload FROM candidates WHERE payload LIKE ?",new String[]{"%\"keywordHits\"%"})){
+            while(rows.moveToNext()){
+                try{
+                    JSONObject payload=new JSONObject(rows.getString(1));
+                    if(payload.remove("keywordHits")!=null)updated.put(rows.getString(0),payload.toString());
+                }catch(JSONException malformed){
+                    // Keep malformed cache rows under the existing refresh policy.
+                }
+            }
+        }
+        for(Map.Entry<String,String> row:updated.entrySet()){
+            ContentValues values=new ContentValues();
+            values.put("payload",row.getValue());
+            db.update("candidates",values,"id=?",new String[]{row.getKey()});
+        }
+    }
+    private static void createRecommendationWindow(SQLiteDatabase db){db.execSQL("CREATE TABLE IF NOT EXISTS recommendation_window (identity TEXT PRIMARY KEY, selected INTEGER NOT NULL, finalized INTEGER NOT NULL DEFAULT 0, offered_at INTEGER NOT NULL DEFAULT 0, offered_event TEXT NOT NULL DEFAULT '', assessed_at INTEGER NOT NULL)");}
+    /** Number of fixed-size pages in the active recommendation window. Worker only. */
+    public int recommendationPages(){return recommendationPages(db());}
+    private static int recommendationPages(SQLiteDatabase db){
+        long stored=scalar(db,"SELECT value FROM meta WHERE key='recommendation_pages'");
+        return stored>=RecommendationWindow.MIN_PAGES&&stored<=RecommendationWindow.MAX_PAGES
+                ?(int)stored:RecommendationWindow.DEFAULT_PAGES;
+    }
+    public boolean setRecommendationPages(int pages){
+        RecommendationWindow.sizeForPages(pages);
+        SQLiteDatabase db=db();db.beginTransaction();try{
+            boolean changed=recommendationPages(db)!=pages;
+            if(changed){
+                db.execSQL("INSERT OR REPLACE INTO meta VALUES ('recommendation_pages',?)",new Object[]{pages});
+                db.delete("meta","key='interest_pool_revision'",null);
+                bump(db,"profile");
+            }
+            db.setTransactionSuccessful();return changed;
+        }finally{db.endTransaction();}
+    }
     /** Durable membership separate from read history and exposure. Worker only. */
     public List<Row> selectRecommendations(List<Row> ranked,long now){return selectRecommendations(ranked,now,false);}
     public List<Row> selectRecommendations(List<Row> ranked,long now,boolean semantic){
         SQLiteDatabase db=db();db.beginTransaction();try{
             JSONObject interests=profile(now);
-            long membership=InterestPool.revision(interests.getJSONArray("feedback"));
+            int windowSize=RecommendationWindow.sizeForPages(recommendationPages(db));
+            long membership=InterestPool.revision(interests.getJSONArray("feedback"),windowSize);
             if(scalar(db,"SELECT value FROM meta WHERE key='interest_pool_revision'")!=membership){
                 db.delete("recommendation_window",null,null);
                 long boundary=Math.max(now,scalar(db,"SELECT COALESCE(MAX(at),0) FROM presentations")+1);
@@ -103,8 +160,18 @@ public final class FeedStore extends SQLiteOpenHelper {
                 db.execSQL("UPDATE recommendation_window SET finalized=1 WHERE finalized=0");provisional.clear();
             }
             Set<String> offered=new HashSet<>();
-            try(Cursor c=db.rawQuery("SELECT identity FROM recommendation_window WHERE offered_at>0",null)){while(c.moveToNext()){String identity=c.getString(0);int at=identity.indexOf('@');if(at>0)offered.add(identity.substring(0,at));}}
-            List<Row> chosen=RecommendationWindow.select(FeedSourceBalance.arrange(eligible,preference,balanceTurn()),decisions,delivered,provisional,semantic,offered);
+            Map<String,String> offeredEvents=new HashMap<>();
+            if(semantic)try(Cursor c=db.rawQuery("SELECT identity,offered_event FROM recommendation_window WHERE offered_at>0 ORDER BY offered_at,identity",null)){
+                while(c.moveToNext()){
+                    String identity=c.getString(0);int at=identity.indexOf('@');
+                    if(at<=0)continue;
+                    String member=identity.substring(0,at),event=c.getString(1);
+                    offered.add(member);
+                    if(!event.isEmpty())offeredEvents.putIfAbsent(member,event);
+                }
+            }
+            List<Row> chosen=RecommendationWindow.select(FeedSourceBalance.arrange(eligible,preference,balanceTurn()),
+                    decisions,delivered,provisional,semantic,offered,offeredEvents,windowSize);
             List<Row> selected=new ArrayList<>(chosen);
             for(Row row:ranked)for(HotCandidate member:row.entries)decisions.putIfAbsent(RecommendationWindow.key(member),false);
             for(Map.Entry<String,Boolean> entry:decisions.entrySet())if(!Objects.equals(before.get(entry.getKey()),entry.getValue())||semantic&&provisional.contains(entry.getKey())){ContentValues value=new ContentValues();value.put("identity",entry.getKey());value.put("selected",entry.getValue()?1:0);value.put("finalized",semantic?1:0);value.put("assessed_at",now);if(previous.contains(entry.getKey()))db.update("recommendation_window",value,"identity=?",new String[]{entry.getKey()});else db.insertOrThrow("recommendation_window",null,value);}
@@ -127,7 +194,13 @@ public final class FeedStore extends SQLiteOpenHelper {
                     db.execSQL("INSERT OR REPLACE INTO meta VALUES ('balance_last_batch',?)",new Object[]{fingerprint});
                 }
             }
-            for(Row row:visible)for(HotCandidate member:row.entries){ContentValues value=new ContentValues();value.put("candidate_id",member.id);value.put("at",now);db.insertWithOnConflict("presentations",null,value,SQLiteDatabase.CONFLICT_REPLACE);db.execSQL("UPDATE recommendation_window SET offered_at=? WHERE identity=?",new Object[]{now,RecommendationWindow.key(member)});}
+            for(Row row:visible)for(HotCandidate member:row.entries){
+                ContentValues value=new ContentValues();value.put("candidate_id",member.id);value.put("at",now);
+                db.insertWithOnConflict("presentations",null,value,SQLiteDatabase.CONFLICT_REPLACE);
+                // A later replay may regroup members, but keeps the same originally consumed slot.
+                db.execSQL("UPDATE recommendation_window SET offered_at=?,offered_event=COALESCE(NULLIF(offered_event,''),?) WHERE identity=?",
+                        new Object[]{now,row.eventId,RecommendationWindow.key(member)});
+            }
             db.delete("presentations","at<?",new String[]{""+(now-7L*86400000)});
             db.execSQL("DELETE FROM presentations WHERE candidate_id IN (SELECT candidate_id FROM presentations ORDER BY at DESC,candidate_id LIMIT -1 OFFSET 2500)");db.setTransactionSuccessful();
         }finally{db.endTransaction();}
@@ -142,31 +215,53 @@ public final class FeedStore extends SQLiteOpenHelper {
         public final boolean replayed;
         RefreshFallback(long snapshot,boolean replayed){this.snapshot=snapshot;this.replayed=replayed;}
     }
-    /** Replay the selected unread pool only when the rebuilt pool has no unseen rows. */
+    /** Use the rebuilt unread window to finish a short rotation page. */
     public RefreshFallback advanceOrRecycle(long id,String filter,long now){
         return advanceOrRecycle(id,filter,now,Collections.emptySet());
     }
     /** Temporarily defer bodies which cannot be prepared for this presentation. */
     public RefreshFallback advanceOrRecycle(long id,String filter,long now,Set<String> deferredBodies){
         SQLiteDatabase db=db();db.beginTransaction();try{
-            JSONObject info=snapshotInfo(id);if(info==null||!SourceFilter.normalize(filter).equals(info.optString("filter"))||info.optLong("sourceVersion")!=version("sources")||info.optLong("profileVersion")!=profile(now).optLong("version"))return new RefreshFallback(-1,false);
+            JSONObject info=snapshotInfo(id);if(info==null||!SourceFilter.source(filter).equals(info.optString("filter"))||info.optLong("sourceVersion")!=version("sources")||info.optLong("profileVersion")!=profile(now).optLong("version"))return new RefreshFallback(-1,false);
             List<Row> original=new ArrayList<>();for(int start=0;start<info.optInt("count");start+=200)original.addAll(readSnapshot(id,200,start));
-            List<Row> eligible=SourceFilter.apply(unread(original),filter);
-            if(!deferredBodies.isEmpty()){
-                eligible=new ArrayList<>(eligible);
-                eligible.removeIf(row->deferredBodies.contains(row.candidate.id));
-            }
-            if(eligible.size()>RecommendationWindow.SIZE)eligible=new ArrayList<>(eligible.subList(0,RecommendationWindow.SIZE));
+            List<Row> eligible=InterestPool.eligible(SourceFilter.apply(unread(original),filter));
+            eligible.removeIf(row->deferredBodies.contains(row.candidate.id));
+            int windowSize=RecommendationWindow.sizeForPages(recommendationPages(db));
+            if(eligible.size()>windowSize)eligible=new ArrayList<>(eligible.subList(0,windowSize));
+            int pageSize=Math.min(FeedBatch.SIZE,eligible.size());
             Map<String,Long> previous=delivered(now);
             List<Row> unseen=RecommendationWindow.undelivered(eligible,previous.keySet());
-            if(!unseen.isEmpty()){
-                List<Row> nextRows="newest".equals(info.optString("mode"))?unseen:FeedSourceBalance.spread(unseen);
-                long next=commitRanking(info.getLong("sourceVersion"),info.getLong("profileVersion"),now,info.getString("mode"),filter,nextRows);
+            String mode=info.getString("mode");
+            boolean newest="newest".equals(mode);
+            if(!unseen.isEmpty()&&unseen.size()>=pageSize){
+                List<Row> nextRows=newest?unseen:FeedSourceBalance.spread(unseen);
+                long next=commitRanking(info.getLong("sourceVersion"),info.getLong("profileVersion"),now,mode,filter,nextRows);
                 db.setTransactionSuccessful();
                 return new RefreshFallback(next,false);
             }
-            eligible.sort(Comparator.comparingLong(row->{long at=0;for(HotCandidate member:row.entries)at=Math.max(at,previous.getOrDefault(member.id,0L));return at;}));
-            long next=commitRanking(info.getLong("sourceVersion"),info.getLong("profileVersion"),now,info.getString("mode"),filter,FeedSourceBalance.spread(eligible));
+            Set<String> unseenIds=new HashSet<>();
+            for(Row row:unseen)unseenIds.add(row.eventId);
+            eligible.removeIf(row->unseenIds.contains(row.eventId));
+            eligible.sort(Comparator.comparingLong(row->{
+                long at=0;
+                for(HotCandidate member:row.entries)at=Math.max(at,previous.getOrDefault(member.id,0L));
+                return at;
+            }));
+            List<Row> nextRows;
+            if(unseen.isEmpty()){
+                nextRows=FeedSourceBalance.spread(eligible);
+            }else{
+                // Choose the refill slice before interleaving its sources so
+                // newer replays cannot jump ahead of less recently shown rows.
+                int refill=pageSize-unseen.size();
+                nextRows=new ArrayList<>(newest?unseen:FeedSourceBalance.spread(unseen));
+                if(newest)nextRows.addAll(eligible);
+                else{
+                    nextRows.addAll(FeedSourceBalance.spread(eligible.subList(0,refill)));
+                    nextRows.addAll(FeedSourceBalance.spread(eligible.subList(refill,eligible.size())));
+                }
+            }
+            long next=commitRanking(info.getLong("sourceVersion"),info.getLong("profileVersion"),now,mode,filter,nextRows);
             if(next>0&&!eligible.isEmpty()){
                 long boundary=Math.max(now,Math.max(scalar(db,"SELECT COALESCE(MAX(at),0) FROM presentations"),scalar(db,"SELECT COALESCE(MAX(offered_at),0) FROM recommendation_window"))+1);
                 db.execSQL("INSERT OR REPLACE INTO meta VALUES ('recommendation_cycle_started',?)",new Object[]{boundary});
@@ -179,7 +274,7 @@ public final class FeedStore extends SQLiteOpenHelper {
     public long presentationSnapshot(long id,String filter,List<Row> preferred,long now){
         SQLiteDatabase db=db();db.beginTransaction();try{
             JSONObject info=snapshotInfo(id),profile=profile(now);
-            if(info==null||!SourceFilter.normalize(filter).equals(info.optString("filter"))||info.optLong("sourceVersion")!=version("sources")||info.optLong("profileVersion")!=profile.optLong("version"))return -1;
+            if(info==null||!SourceFilter.source(filter).equals(info.optString("filter"))||info.optLong("sourceVersion")!=version("sources")||info.optLong("profileVersion")!=profile.optLong("version"))return -1;
             List<Row> original=new ArrayList<>();for(int start=0;start<info.optInt("count");start+=200)original.addAll(readSnapshot(id,200,start));
             List<Row> eligible=SourceFilter.apply(RecommendationWindow.undelivered(unread(original),delivered(now).keySet()),filter);
             List<Row> ordered=FeedPresentationOrder.arrange(FeedReserve.promotePrepared(eligible,preferred),delivered(now),now,new PlatformPreference(profile.getJSONArray("feedback")),balanceTurn());
@@ -238,7 +333,6 @@ public final class FeedStore extends SQLiteOpenHelper {
                         boolean language=c.bodyLanguage==ContentLanguage.Body.UNKNOWN&&prior.bodyLanguage!=ContentLanguage.Body.UNKNOWN&&prior.bodyLanguageAt>0&&age>=0&&age<=BODY_LANGUAGE_TTL;
                         boolean video=!c.video&&prior.videoEvidenceAt>0&&videoAge>=0&&videoAge<=VIDEO_EVIDENCE_TTL;
                         if(language||video)incoming=new HotCandidate(c.source,c.originalUrl,c.title,c.snippet,c.rawHeat,video?prior.video:c.video,c.sourceRank,c.publishedAt,c.observedAt,language?prior.bodyLanguage:c.bodyLanguage,c.sourceTag,language?prior.bodyLanguageAt:c.bodyLanguageAt,video?prior.videoEvidenceAt:c.videoEvidenceAt);
-                        incoming=incoming.withKeywordHits(prior.keywordHits);
                     }
                 }
                 ContentValues v=new ContentValues();v.put("id",c.id);v.put("source",source.name());v.put("payload",incoming.json().toString());v.put("text_hash",c.textHash);v.put("first_seen",first==0?at:first);v.put("last_seen",at);v.put("rank",c.sourceRank);v.put("active",1);
@@ -300,7 +394,7 @@ public final class FeedStore extends SQLiteOpenHelper {
             if(existing.bodyLanguageAt>bodyAt||existing.bodyLanguage==language&&existing.bodyLanguageAt==bodyAt)return false;
             boolean changed=existing.bodyLanguage!=language;
             HotCandidate updated=new HotCandidate(existing.source,existing.originalUrl,existing.title,existing.snippet,existing.rawHeat,existing.video,existing.sourceRank,existing.publishedAt,existing.observedAt,language,existing.sourceTag,bodyAt,existing.videoEvidenceAt);
-            ContentValues value=new ContentValues();value.put("payload",updated.withKeywordHits(existing.keywordHits).json().toString());
+            ContentValues value=new ContentValues();value.put("payload",updated.json().toString());
             db.update("candidates",value,"id=? AND text_hash=?",new String[]{id,textHash});if(changed)bump(db,"sources");db.setTransactionSuccessful();return changed;
         }finally{db.endTransaction();}
     }
@@ -324,28 +418,8 @@ public final class FeedStore extends SQLiteOpenHelper {
             if((existing.video&&existing.videoEvidenceAt==0)||existing.videoEvidenceAt>=bodyAt)return false;
             boolean changed=existing.video!=video;
             HotCandidate updated=new HotCandidate(existing.source,existing.originalUrl,existing.title,existing.snippet,existing.rawHeat,video,existing.sourceRank,existing.publishedAt,existing.observedAt,existing.bodyLanguage,existing.sourceTag,existing.bodyLanguageAt,bodyAt);
-            ContentValues value=new ContentValues();value.put("payload",updated.withKeywordHits(existing.keywordHits).json().toString());
+            ContentValues value=new ContentValues();value.put("payload",updated.json().toString());
             db.update("candidates",value,"id=? AND text_hash=?",new String[]{id,textHash});if(changed)bump(db,"sources");db.setTransactionSuccessful();return changed;
-        }finally{db.endTransaction();}
-    }
-    /** Store only words which hit the exact verified candidate. No prose, cookies or account data. */
-    public boolean recordKeywordMatches(HotCandidate candidate,Set<String> words){
-        if(words.isEmpty())return false;
-        SQLiteDatabase db=db();db.beginTransaction();
-        try(Cursor cursor=db.rawQuery("SELECT payload FROM candidates WHERE id=? AND text_hash=? AND active=1",
-                new String[]{candidate.id,candidate.textHash})){
-            if(!cursor.moveToFirst())return false;
-            HotCandidate current=parse(cursor.getString(0));
-            Set<String> matches=new TreeSet<>(current.keywordHits);
-            boolean changed=matches.addAll(words);
-            if(changed){
-                ContentValues values=new ContentValues();
-                values.put("payload",current.withKeywordHits(matches).json().toString());
-                db.update("candidates",values,"id=? AND text_hash=?",new String[]{candidate.id,candidate.textHash});
-                bump(db,"sources");
-            }
-            db.setTransactionSuccessful();
-            return changed;
         }finally{db.endTransaction();}
     }
     public boolean feedback(String id,String action,String scope,String target,long at,Long expires,String sample){
@@ -353,7 +427,7 @@ public final class FeedStore extends SQLiteOpenHelper {
     }
     public boolean feedback(String id,String action,String scope,String target,long at,Long expires,String sample,Source source){
         boolean memberTarget="event".equals(scope)&&Arrays.asList("BLOCK","ENOUGH","SEPARATE").contains(action)&&EventTargets.structuredTarget(target);
-        if(!Arrays.asList("MORE","LESS","ENOUGH","BLOCK","FOLLOW","SEPARATE","SAVED","OPEN","READ","QUICK_EXIT").contains(action)||!(Arrays.asList("sample","event","source","entity").contains(scope)||"BLOCK".equals(action)&&(ContentCategory.validBlock(scope,target)||TopicKeywords.validTarget(scope,target)))||id.isEmpty()||target.isEmpty()||target.length()>512&&!memberTarget||expires!=null&&expires<=at)throw new IllegalArgumentException("Invalid feedback");
+        if(!Arrays.asList("MORE","LESS","ENOUGH","BLOCK","FOLLOW","SEPARATE","SAVED","OPEN","READ","QUICK_EXIT").contains(action)||!Arrays.asList("sample","event","source","entity").contains(scope)||id.isEmpty()||target.isEmpty()||target.length()>512&&!memberTarget||expires!=null&&expires<=at)throw new IllegalArgumentException("Invalid feedback");
         SQLiteDatabase db=db();db.beginTransaction();try{
             ContentValues v=new ContentValues();v.put("id",id);v.put("action",action);v.put("scope",scope);v.put("target",target);v.put("at",at);if(expires!=null)v.put("expires",expires);v.put("sample",HotCandidate.clean(sample,1000));v.put("source",source==null?"":source.name());
             long inserted=db.insertWithOnConflict("feedback",null,v,SQLiteDatabase.CONFLICT_IGNORE);if(inserted!=-1)bump(db,"profile");db.setTransactionSuccessful();return inserted!=-1;
@@ -551,7 +625,7 @@ public final class FeedStore extends SQLiteOpenHelper {
     public long refreshSnapshot(long id,String filter,long now,ProgressLookup progress){
         SQLiteDatabase db=db();db.beginTransaction();try{
             JSONObject info=snapshotInfo(id),profile=profile(now);
-            if(info==null||!SourceFilter.normalize(filter).equals(info.optString("filter"))||info.optLong("sourceVersion")!=version("sources")||info.optLong("profileVersion")!=profile.optLong("version")){db.setTransactionSuccessful();return -1;}
+            if(info==null||!SourceFilter.source(filter).equals(info.optString("filter"))||info.optLong("sourceVersion")!=version("sources")||info.optLong("profileVersion")!=profile.optLong("version")){db.setTransactionSuccessful();return -1;}
             List<Row> original=new ArrayList<>();int count=info.optInt("count");for(int start=0;start<count;start+=200)original.addAll(readSnapshot(id,200,start));
             Map<String,HotCandidate> allowed=new HashMap<>();for(Row row:CandidateOrder.forModels(candidates(5000,0),profile.getJSONArray("feedback")))for(HotCandidate member:row.entries)allowed.put(member.id,member);
             for(Row row:original)for(HotCandidate member:row.entries){HotCandidate current=allowed.get(member.id);if(current==null||!current.json().toString().equals(member.json().toString())){db.setTransactionSuccessful();return -1;}}

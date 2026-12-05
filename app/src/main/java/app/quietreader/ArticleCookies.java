@@ -44,18 +44,6 @@ final class ArticleCookies {
             fields.sort(Comparator.comparing(ArticleCookies::cookieName));
             return "zhihu-content-v2;"+String.join("; ",fields);
         }
-        // Activity and recommendation-feed context can rotate during a read of
-        // one fixed topic. Keep every account/unknown field, including risk tokens.
-        if(DouyinArticle.sameContent(url,url)){
-            List<String> fields=new ArrayList<>();
-            for(String field:raw.split(";")){
-                String value=field.trim();int at=value.indexOf('=');
-                String name=at>0?value.substring(0,at).trim():"";
-                if(name.equals("IsDouyinActive")||name.equals("stream_recommend_feed_params"))continue;
-                if(!value.isEmpty())fields.add(value);
-            }
-            return "douyin-content-v2;"+String.join("; ",fields);
-        }
         // Search rewrites page/risk/experiment fields on every load. Separate the
         // account/session identity from that request context; send ALL cookies as usual.
         boolean search=false,tieba=false;

@@ -8,8 +8,9 @@ android {
         applicationId 'app.quietreader'
         minSdk 26
         targetSdk 36
-        versionCode 86
-        versionName '1.0.37'
+        versionCode 87
+        versionName '1.0.38'
+        if (project.hasProperty('phoneArm64')) ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'boolean', 'RANKING_MEASUREMENT_ENABLED', project.hasProperty('isolatedReleaseFlowProbe') ? 'true' : 'false'
         testInstrumentationRunner 'app.quietreader.FiveSourceInstrumentation'
         externalNativeBuild { cmake { arguments "-DSENTENCEPIECE_SOURCE=${project.findProperty('sentencepieceSource') ?: rootProject.file('.tools/native/sources/sentencepiece-31646a467d2051eb904e0b45de3a73e91fe1c1e3')}", '-DANDROID_STL=c++_static'; targets 'quietreader_sentencepiece' } }
@@ -83,7 +84,6 @@ tasks.register('expandedCapturedProbe', JavaExec) {
 
 if (project.hasProperty('expandedBrowsingUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.ExpandedBrowsingInstrumentation'
 
-if (project.hasProperty('mobileLayoutUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.MobileLayoutInstrumentation'
 
 if (project.hasProperty('weiboBoardUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.WeiboBoardInstrumentation'
 

@@ -6,7 +6,6 @@ import static app.quietreader.Models.Source;
 
 public class PlatformNavigationTest {
     @Test public void allSupportedSourcesCanBeReopenedAsReaderEntries(){
-        for(Source source:Source.values())assertTrue(source.readable());
         assertEquals(Source.ITHOME,ReaderLinks.readerSource("https://www.ithome.com/1/009/232.htm"));
         for(String url:new String[]{"https://www.douban.com/gallery/topic/1/","https://www.douban.com/group/topic/1/","https://www.guokr.com/article/1/","https://juejin.cn/post/1","https://wallstreetcn.com/articles/1","https://www.geekpark.net/news/1"})
             assertNull(ReaderLinks.readerSource(url));

@@ -16,7 +16,7 @@ final class PersonaCorpusProbe {
         try{
             if(!test.getTargetContext().getPackageName().equals("app.quietreader.discoveryprobe")||!Build.MODEL.startsWith("sdk_gphone"))throw new IllegalStateException("isolated emulator only");
             File root=new File(test.getTargetContext().getExternalFilesDir(null),"persona-campaign");long now=System.currentTimeMillis();
-            for(Source source:HotSourceCatalog.TEXT_HOT){JSONObject result=new JSONObject().put("source",source.name());try{
+            for(Source source:HotSourceCatalog.HOT){JSONObject result=new JSONObject().put("source",source.name());try{
                 String raw=new String(Files.readAllBytes(new File(root,"boards/"+source.name()+".txt").toPath()),StandardCharsets.UTF_8);List<Item> items=SourceParser.list(source,raw);int rank=0,kept=0;
                 for(Item item:items){rank++;if(item.video||!ContentLanguage.eligible(item.title,item.snippet,ContentLanguage.Body.UNKNOWN))continue;
                     HotCandidate candidate=new HotCandidate(source,item.url,item.title,item.snippet,item.detail,item.video,rank,item.publishedAt,now);rows.put(candidate.json().put("id",candidate.id));kept++;}

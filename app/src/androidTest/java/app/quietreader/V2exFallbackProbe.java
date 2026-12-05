@@ -26,24 +26,32 @@ final class V2exFallbackProbe {
     private org.json.JSONObject state()throws Exception{return db(()->store.sourceState(Source.V2EX));}
     private List<Item> rows(Source source,String title){return List.of(new Item(source,title,source==Source.V2EX?"https://www.v2ex.com/t/99008801":source.boardPage(),""));}
     private void resetBackoff()throws Exception{db(()->{store.getWritableDatabase().execSQL("UPDATE sources SET retry_at=0 WHERE id='V2EX'");return null;});}
+    private Fetch startTiebaFallback(int nativeIndex,int browserIndex)throws Exception{
+        Fetch nativeBoard=calls.get(nativeIndex);
+        check(nativeBoard.source==Source.TIEBA&&!nativeBoard.browser,"browser blocker begins as genuine native work");
+        ui(()->nativeBoard.result.failure("controlled blocker response",403));
+        await(()->calls.size()==browserIndex+1);
+        Fetch browser=calls.get(browserIndex);
+        check(browser.source==Source.TIEBA&&browser.browser,"controlled fallback holds the shared browser slot");
+        return browser;
+    }
     void run(){String database="test-v2ex-fallback-"+UUID.randomUUID()+".db";
         try{
             store=new FeedStore(test.getTargetContext(),database);
-            db(()->{store.enable(Source.BILIBILI,true);store.enable(Source.DOUYIN,true);store.upsertSnapshot(Source.V2EX,store.beginRefresh(Source.V2EX),List.of(new HotCandidate(Source.V2EX,"https://www.v2ex.com/t/99008800","保留旧中文热帖","","",false,1,null,100)),100);return null;});
+            db(()->{store.upsertSnapshot(Source.V2EX,store.beginRefresh(Source.V2EX),List.of(new HotCandidate(Source.V2EX,"https://www.v2ex.com/t/99008800","保留旧中文热帖","","",false,1,null,100)),100);return null;});
             ui(()->collector=new HotSourceCollector(store,storage,new HotSourceCollector.Listener(){public void onSourceChanged(Source s){}public void onFinished(){finished.incrementAndGet();}public void onStorageFailure(){errors.incrementAndGet();}},new HotSourceCollector.Transport(){
-                public boolean browserBoard(Source source){return source==Source.BILIBILI||source==Source.DOUYIN;}
-                public boolean browserFallback(Source source){return source==Source.V2EX;}
+                public boolean browserFallback(Source source){return source==Source.V2EX||source==Source.TIEBA;}
                 public boolean offline(){return offline.get();}
                 public HotSourceCollector.Request start(Source source,boolean browser,Repository.Result<List<Item>> result){Fetch fetch=new Fetch(source,browser,result);calls.add(fetch);if(!browser&&source==Source.V2EX&&synchronousFailure.getAndSet(false))result.failure("controlled synchronous failure",403);return ()->fetch.closed=true;}
             }));
-            ui(()->collector.refresh(List.of(Source.BILIBILI,Source.DOUYIN,Source.V2EX,Source.WEIBO)));await(()->calls.size()==3);
-            Fetch bili=calls.get(0),nativeV2=calls.get(1),weibo=calls.get(2);long revision=state().getLong("requested");
+            ui(()->collector.refresh(List.of(Source.TIEBA,Source.V2EX,Source.WEIBO)));await(()->calls.size()==3);
+            Fetch nativeV2=calls.get(1),weibo=calls.get(2);
+            Fetch boardBlocker=startTiebaFallback(0,3);
+            long revision=state().getLong("requested");
             ui(()->nativeV2.result.failure("native restricted",403));db(()->null);test.waitForIdleSync();
-            check(nativeV2.closed&&calls.size()==3,"native failure closes request and queues fallback behind active browser");
+            check(nativeV2.closed&&calls.size()==4,"native failure closes request and queues fallback behind active browser");
             check(state().getString("status").equals("REFRESHING")&&state().getLong("requested")==revision&&state().getLong("lastSuccessAt")==100,"queued fallback preserves one refresh revision and old successful timestamp");
-            ui(()->bili.result.success(rows(Source.BILIBILI,"综合热门中文标题")));await(()->calls.size()==4);Fetch douyin=calls.get(3);
-            check(douyin.browser&&douyin.source==Source.DOUYIN&&bili.closed&&calls.stream().filter(c->c.browser&&!c.closed).count()==1,"pre-existing browser queue keeps single WebView slot");
-            ui(()->douyin.result.success(rows(Source.DOUYIN,"当前抖音中文热榜")));await(()->calls.size()==5);Fetch fallback=calls.get(4);
+            ui(()->boardBlocker.result.success(rows(Source.TIEBA,"综合热门中文标题")));await(()->calls.size()==5);Fetch fallback=calls.get(4);
             check(fallback.source==Source.V2EX&&fallback.browser&&calls.stream().filter(c->c.browser&&!c.closed).count()==1,"V2EX fallback starts only after previous browser releases slot");
             ui(()->{nativeV2.result.success(rows(Source.V2EX,"过期原生回调"));weibo.result.success(rows(Source.WEIBO,"微博中文热门"));fallback.result.success(rows(Source.V2EX,"网页获取的新中文热帖"));});await(()->finished.get()==1);
             check(state().getString("status").equals("READY")&&state().getLong("requested")==revision&&state().getLong("committed")==revision&&state().getInt("failures")==0,"browser success commits original revision without failure backoff or extra refresh");
@@ -66,15 +74,15 @@ final class V2exFallbackProbe {
             ui(()->unavailable.result.failure("native 503 retry later",503,deadline));await(()->finished.get()==6);
             check(calls.size()==waiting+1&&state().getLong("retryAt")>=deadline,"non-429 Retry-After also prevents automatic browser request");
 
-            resetBackoff();int queued=calls.size();ui(()->collector.refresh(List.of(Source.BILIBILI,Source.V2EX)));await(()->calls.size()==queued+2);Fetch activeBoard=calls.get(queued),queuedNative=calls.get(queued+1);
+            resetBackoff();int queued=calls.size();ui(()->collector.refresh(List.of(Source.TIEBA,Source.V2EX)));await(()->calls.size()==queued+2);Fetch queuedNative=calls.get(queued+1),activeBoard=startTiebaFallback(queued,queued+2);
             ui(()->{queuedNative.result.failure("restricted",403);collector.cancel();});db(()->null);test.waitForIdleSync();
-            check(activeBoard.closed&&queuedNative.closed&&calls.size()==queued+2&&!state().getString("status").equals("REFRESHING"),"cancellation clears queued fallback revision without starting another browser");
-            ui(()->{queuedNative.result.success(rows(Source.V2EX,"取消后原生结果"));activeBoard.result.success(rows(Source.BILIBILI,"取消后网页结果"));});db(()->null);test.waitForIdleSync();
+            check(activeBoard.closed&&queuedNative.closed&&calls.size()==queued+3&&!state().getString("status").equals("REFRESHING"),"cancellation clears queued fallback revision without starting another browser");
+            ui(()->{queuedNative.result.success(rows(Source.V2EX,"取消后原生结果"));activeBoard.result.success(rows(Source.TIEBA,"取消后网页结果"));});db(()->null);test.waitForIdleSync();
             check(finished.get()==6,"late callbacks after queued cancellation do not complete or restart refresh");
 
-            int disable=calls.size();ui(()->collector.refresh(List.of(Source.BILIBILI,Source.V2EX)));await(()->calls.size()==disable+2);Fetch blocker=calls.get(disable),disableNative=calls.get(disable+1);
-            ui(()->disableNative.result.failure("restricted",403));db(()->{store.enable(Source.V2EX,false);return null;});ui(()->blocker.result.success(rows(Source.BILIBILI,"正常中文榜单")));await(()->finished.get()==7);
-            check(calls.size()==disable+2&&!state().getBoolean("enabled")&&!state().getString("status").equals("REFRESHING"),"disabling while fallback is queued prevents browser creation and clears refreshing state");
+            int disable=calls.size();ui(()->collector.refresh(List.of(Source.TIEBA,Source.V2EX)));await(()->calls.size()==disable+2);Fetch disableNative=calls.get(disable+1),blocker=startTiebaFallback(disable,disable+2);
+            ui(()->disableNative.result.failure("restricted",403));db(()->{store.enable(Source.V2EX,false);return null;});ui(()->blocker.result.success(rows(Source.TIEBA,"正常中文榜单")));await(()->finished.get()==7);
+            check(calls.size()==disable+3&&!state().getBoolean("enabled")&&!state().getString("status").equals("REFRESHING"),"disabling while fallback is queued prevents browser creation and clears refreshing state");
             db(()->{store.enable(Source.V2EX,true);return null;});
 
             int sync=calls.size();synchronousFailure.set(true);ui(()->collector.refresh(List.of(Source.V2EX)));await(()->calls.size()==sync+2);

@@ -43,7 +43,7 @@ final class LiveImagePrefetchProbe {
             if(!fetched.await(30,TimeUnit.SECONDS)||board.isEmpty())throw new IllegalStateException("Current public board unavailable: "+error[0]);
             List<HotCandidate> candidates=new ArrayList<>();Set<String> warmBodies=new HashSet<>();long now=System.currentTimeMillis();
             for(int n=0;n<board.size()&&candidates.size()<12;n++){
-                Item item=board.get(n);if(item.video||VideoPolicy.url(item.source,item.url)||!item.source.unifiedReading())continue;
+                Item item=board.get(n);if(item.video||VideoPolicy.url(item.source,item.url))continue;
                 candidates.add(new HotCandidate(item.source,item.url,item.title,item.snippet,"",false,n+1,item.publishedAt,now));
                 if(onUi(()->{Document doc=repo.cachedArticle(item);return doc!=null&&ArticleVersion.matches(item,doc);}))warmBodies.add(item.url);
             }

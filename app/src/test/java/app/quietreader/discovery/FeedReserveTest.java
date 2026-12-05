@@ -12,17 +12,17 @@ public class FeedReserveTest {
             rows.add(new FeedStore.Row(c.id,c,"",List.of(c),0));
         }return rows;
     }
-    @Test public void sixPreparedRoundsDoNotRepeatOrCountAsExposure(){
+    @Test public void sevenPreparedRoundsDoNotRepeatOrCountAsExposure(){
         List<FeedStore.Row> pool=pool(120);FeedReserve reserve=new FeedReserve();Set<String> seen=new HashSet<>();
         List<FeedStore.Row> visible=FeedBatch.first(pool);reserve.accepted(visible);visible.forEach(row->seen.add(row.eventId));reserve.stage(pool,"all");
-        assertEquals(90,reserve.future().size());assertEquals(15,reserve.next("all").size());
+        assertEquals(105,reserve.future().size());assertEquals(15,reserve.next("all").size());
         assertEquals(reserve.next("all"),reserve.next("all"));
-        for(int n=0;n<6;n++){
+        for(int n=0;n<7;n++){
             List<FeedStore.Row> ordered=FeedReserve.promote(pool,reserve.next("all"));visible=FeedBatch.first(ordered);
             for(FeedStore.Row row:visible)assertTrue("No earlier screen repeats",seen.add(row.eventId));
             reserve.accepted(visible);reserve.stage(ordered,"all");
         }
-        assertEquals(105,seen.size());assertEquals(120,pool.size());
+        assertEquals(120,seen.size());assertEquals(120,pool.size());
     }
     @Test public void readyItemsAdvanceWithoutTakingSlotsFromAnUnderrepresentedSource(){
         List<FeedStore.Row> news=pool(3);
@@ -69,6 +69,6 @@ public class FeedReserveTest {
         // Acquisition fails after staging; removing that concrete failed body must
         // keep the next future body ahead of already presented original ranks 0..14.
         promoted.remove(3);Set<String> presented=new HashSet<>();for(FeedStore.Row row:FeedBatch.first(rows))presented.add(row.eventId);
-        for(int n=0;n<89;n++){assertFalse(presented.contains(promoted.get(n).eventId));assertEquals(rows.get(15+n+(n>=3?1:0)).eventId,promoted.get(n).eventId);}
+        for(int n=0;n<104;n++){assertFalse(presented.contains(promoted.get(n).eventId));assertEquals(rows.get(15+n+(n>=3?1:0)).eventId,promoted.get(n).eventId);}
     }
 }

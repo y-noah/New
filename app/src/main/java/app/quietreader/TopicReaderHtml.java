@@ -69,7 +69,7 @@ final class TopicReaderHtml {
         }
         if(shown<total)answers.appendElement("a").addClass("action topic-batch-more").attr("id","topic-batch-more").attr("href",ReaderHtml.ACTION+"topic-next").text("加载更多");
         main.appendChild(answers);
-        main.appendElement("style").text(".topic-answer{border-bottom:1px solid var(--line);padding:14px 0;margin-bottom:12px}.topic-answer-title{font-size:17px;line-height:1.5;margin:0 0 10px;overflow-wrap:anywhere}.topic-comments{margin:8px 0 12px;padding-left:12px;border-left:2px solid var(--line)}.topic-comments .discussion{margin-bottom:10px}.topic-answer>.preview{font-size:15px}.topic-comments-toggle,.topic-post-toggle{font-size:13px}");
+        main.appendElement("style").text(".topic-answer{border-bottom:1px solid var(--line);padding:14px 0;margin-bottom:12px}.topic-answer-title{font-size:17px;line-height:1.5;margin:0 0 10px;overflow-wrap:anywhere}.topic-comments{margin:8px 0 12px;padding-left:12px;border-left:2px solid var(--line)}.topic-comments .discussion{margin-bottom:10px}.topic-answer>.preview{font-size:min(15px,var(--reader-body-size))}.topic-comments-toggle,.topic-post-toggle{font-size:13px}");
         return page.outerHtml();
     }
 }

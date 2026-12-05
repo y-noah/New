@@ -77,7 +77,7 @@ public final class MainActivity extends Activity {
     private LinearLayout readerBar;
     private ReaderToolbar readerToolbar;
     private ScrollView scroll;
-    private int generation=0, font=19;
+    private int generation=0, font=ReaderStyle.DEFAULT_BODY_SIZE;
     private boolean openMeasured;
     private String openBodyOrigin="source";
     private long openVisibleMs=-1;
@@ -103,7 +103,7 @@ public final class MainActivity extends Activity {
             ()->readingResumed&&!loadingMore&&reading!=null&&reading.topic==null&&reading.hasContent()&&!reading.loginRequired&&!reading.sourceUnavailable&&inlineVideoRequests==null&&videoPreview==null&&!continuationDue());
         readerPrefetch.observeTopic(this::topicPrepared);
         topicAhead=new TopicPreparation(this,()->{},this::topicWindowPrepared);
-        font=getPreferences(0).getInt("font",19);
+        font=getPreferences(0).getInt("font",ReaderStyle.DEFAULT_BODY_SIZE);
         if(state==null){
             try{String payload=getIntent().getStringExtra("discovery_item");if(payload!=null){Item item=Item.from(new org.json.JSONObject(payload));if(UrlPolicy.belongs(item.source,item.url))current=item;}}catch(Exception ignored){}
         }
@@ -113,8 +113,6 @@ public final class MainActivity extends Activity {
                 history.addAll(Models.fromJson(new JSONArray(state.getString("history","[]"))));
                 String item=state.getString("current");
                 if(item!=null)current=Item.from(new org.json.JSONObject(item));
-                if(current!=null&&!current.source.readable())current=null;
-                history.removeIf(i->!i.source.readable());
             } catch(Exception ignored) {}
         }
         String handoff=getIntent().getStringExtra("article_handoff");getIntent().removeExtra("article_handoff");
@@ -127,25 +125,24 @@ public final class MainActivity extends Activity {
         if(retained!=null&&retained.pendingDynamic!=null&&!retained.pendingDynamic.matches(retained.current)){retained.pendingDynamic.close();retained.pendingDynamic=null;}
         if(retained!=null&&retained.promoted!=null&&!retained.promoted.canRetainForeground(retained.current)){retained.promoted.close();retained.promoted=null;}
         if(retained!=null&&retained.images!=null){if(retained.document!=null&&retainedReadingCurrent(retained)&&retained.images.matches(retained.current))imageOwner=retained.images;else retained.images.close();retained.images=null;}
-        if(retained!=null&&retained.current!=null&&retained.current.source.readable()&&retained.document!=null&&retainedReadingCurrent(retained)) {
+        if(retained!=null&&retained.current!=null&&retained.document!=null&&retainedReadingCurrent(retained)) {
             if(retained.expanded!=null)expanded.addAll(retained.expanded);
             current=retained.current;history.clear();history.addAll(retained.history);
-            history.removeIf(item->!item.source.readable());
             pendingViewport=retained.viewport;pendingViewportFallback=retained.position;
             frame();scroller();readerFooter();render(retained.document);
             if(pendingViewport==null)restorePosition(retained.position);
-        } else if(retained!=null&&retained.pending!=null&&retained.current!=null&&retained.current.source.readable()){
-            current=retained.current;history.clear();history.addAll(retained.history);history.removeIf(item->!item.source.readable());
+        } else if(retained!=null&&retained.pending!=null&&retained.current!=null){
+            current=retained.current;history.clear();history.addAll(retained.history);
             expanded.addAll(retained.expanded);primaryPending=retained.primaryPending;openPosition=retained.openingPosition;videoFallbackRequested=true;
             frame();scroller();status("正在整理内容…","正在继续读取正文");readerFooter();
             pendingArticle=retained.pending;bindPendingArticle(pendingArticle,current,generation);
-        } else if(retained!=null&&retained.pendingDynamic!=null&&retained.current!=null&&retained.current.source.readable()){
-            current=retained.current;history.clear();history.addAll(retained.history);history.removeIf(item->!item.source.readable());
+        } else if(retained!=null&&retained.pendingDynamic!=null&&retained.current!=null){
+            current=retained.current;history.clear();history.addAll(retained.history);
             expanded.addAll(retained.expanded);primaryPending=retained.primaryPending;openPosition=retained.openingPosition;videoFallbackRequested=true;
             frame();scroller();status("正在加载动态内容…","正在继续读取正文");readerFooter();
             dynamic=retained.pendingDynamic;dynamic.attach(this,dynamicResult(current,generation));
-        } else if(retained!=null&&retained.promoted!=null&&retained.current!=null&&retained.current.source.readable()){
-            current=retained.current;history.clear();history.addAll(retained.history);history.removeIf(item->!item.source.readable());
+        } else if(retained!=null&&retained.promoted!=null&&retained.current!=null){
+            current=retained.current;history.clear();history.addAll(retained.history);
             expanded.addAll(retained.expanded);primaryPending=retained.primaryPending;openPosition=retained.openingPosition;
             frame();scroller();status("正在整理内容…","正在继续读取预读内容");readerFooter();
             preloader.close();preloader=retained.promoted;preloader.resumeForeground(this,current,promotedResult(current,generation),()->{});
@@ -195,7 +192,7 @@ public final class MainActivity extends Activity {
     private void options() {
         if(current==null||readerActions!=null&&readerActions.isShowing())return;
         ReaderActions menu=new ReaderActions(this)
-            .add("重新读取",()->{repo.invalidateArticles();forceSourceRead=true;open(current,false);})
+            .add("重新读取",()->{forceSourceRead=true;open(current,false);})
             .add("来源 / 登录",()->login(current));
         if(reading!=null&&ReaderHtml.sections(reading).size()>1)menu.add("回答 / 楼层目录",this::sectionMenu);
         if(reading!=null&&reading.topic!=null){menu.add("话题内容目录",this::topicMenu);menu.add("话题来源页",()->login(current,true));}
@@ -265,8 +262,6 @@ public final class MainActivity extends Activity {
         boolean changedTopicPost=current!=null&&current.url.equals(item.url)&&!item.selectedTopicPost.isEmpty()&&(reading!=null?!item.selectedTopicPost.equals(reading.sourceUrl()):!item.selectedTopicPost.equals(current.selectedTopicPost));
         if(current==null||!current.url.equals(item.url)||previousTopicPost!=null&&!previousTopicPost.url.equals(item.url))previousTopicPost=null;
         else if(changedTopicPost&&reading!=null&&reading.topic!=null){Document previous=reading;for(Item choice:previous.topic.choices)if(choice.url.equals(previous.sourceUrl())){previousTopicPost=TiebaTopic.select(current,previous.topic,choice);break;}}
-        if(!item.source.readable()){toast("此平台已移除");return;}
-        if(!item.source.unifiedReading()&&!item.url.equals(getIntent().getStringExtra("imported_source_url"))){login(item);return;}
         if(current==null||!current.url.equals(item.url))returningAnswers=null;
         if(imageOwner!=null){imageOwner.close();imageOwner=null;}
         recordReadingInterest();engagement.reset(android.os.SystemClock.elapsedRealtime());rememberReading();openPosition=-1;pendingAnchor=-1;
@@ -276,8 +271,9 @@ public final class MainActivity extends Activity {
 
         if(push&&current!=null) history.push(current);
         readerPrefetch.opening(item);current=item; reading=null;openBodyOrigin="source";videoFallbackRequested=false; generation++; final int request=generation;
+        boolean bypassCache=forceSourceRead;forceSourceRead=false;
         String preparedToken=getIntent().getStringExtra("prepared_topic");getIntent().removeExtra("prepared_topic");
-        Document prepared=PreparedTopicHandoff.take(preparedToken,item,this);
+        Document prepared=bypassCache?null:PreparedTopicHandoff.take(preparedToken,item,this);
         if(prepared!=null){openBodyOrigin="prepared_topic";primaryPending=true;preloader.finishWindow();renderCached(prepared);return;}
         ReadingMark mark=changedTopicPost?null:marks.get(item.url);if(mark!=null){expanded.addAll(mark.expanded);openPosition=mark.position;}
         Document resumed=null;org.json.JSONObject stored=readingHistory.get(item.url);
@@ -285,18 +281,20 @@ public final class MainActivity extends Activity {
         if(stored!=null){
             try{
                 if(mark==null){mark=new ReadingMark();mark.expanded=new HashSet<>();JSONArray values=stored.getJSONArray("expanded");for(int n=0;n<values.length();n++)mark.expanded.add(values.getString(n));mark.position=stored.optInt("position");mark.viewport=stored.optJSONObject("viewport");expanded.addAll(mark.expanded);openPosition=mark.position;}
-                if(!forceSourceRead&&stored.has("document")){Document snapshot=ReadingHistory.restore(stored);if(UrlPolicy.sameThread(item.source,item.url,snapshot.url)||item.url.equals(snapshot.url))resumed=snapshot;}
+                if(!bypassCache&&stored.has("document")){Document snapshot=ReadingHistory.restore(stored);if(UrlPolicy.sameThread(item.source,item.url,snapshot.url)||item.url.equals(snapshot.url))resumed=snapshot;}
             }catch(Exception ignored){}
         }
         historicalViewport=mark==null?null:mark.viewport;
         primaryPending=mark==null;
-        boolean bypassDisk=forceSourceRead;Document cached=forceSourceRead?null:ArticleVersion.preferredCached(resumed,repo.cachedArticle(item),doc->usableBody(item,doc));forceSourceRead=false;if(cached!=null&&cached.topic!=null)preloader.finishWindow();else if(cached!=null||repo.hiddenVideo(item))preloader.pause();
-        boolean promoted=cached==null&&!repo.hiddenVideo(item)&&preloader.promote(item,promotedResult(item,request));
+        Document cached=bypassCache?null:ArticleVersion.preferredCached(resumed,repo.cachedArticle(item),doc->usableBody(item,doc));
+        if(cached!=null&&cached.topic!=null)preloader.finishWindow();
+        else if(bypassCache||cached!=null||repo.hiddenVideo(item))preloader.pause();
+        boolean promoted=!bypassCache&&cached==null&&!repo.hiddenVideo(item)&&preloader.promote(item,promotedResult(item,request));
         if(cached!=null){openBodyOrigin=cached==resumed?"history":"memory";if(cached==resumed)render(cached);else renderCached(initialCachedBody(item,cached));return;}
         frame(); scroller(); status("正在整理内容…","只提取内容，不加载原站的推荐和操作界面");
         readerFooter();
         if(promoted)return;
-        if(bypassDisk)loadArticleAfterCache(item,request);
+        if(bypassCache)loadArticleAfterCache(item,request);
         else repo.restoreArticle(item,storedDoc->{if(request!=generation)return;if(storedDoc!=null&&usableBody(item,storedDoc)){openBodyOrigin="disk";renderCached(initialCachedBody(item,storedDoc));}else loadArticleAfterCache(item,request);});
     }
     static Document initialCachedBody(Item item,Document cached){
@@ -431,6 +429,8 @@ public final class MainActivity extends Activity {
             });
             readerWeb.setWebViewClient(new WebViewClient(){
                 @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest req) {
+                    // Embedded navigation and callbacks from replaced reader views cannot run app actions.
+                    if(view!=readerWeb||!req.isForMainFrame())return true;
                     String dest=req.getUrl().toString();
                     if(dest.startsWith(ReaderHtml.ACTION+"toggle?index=")){
                         try {toggleSection(Integer.parseInt(android.net.Uri.parse(dest).getQueryParameter("index")));}catch(Exception ignored){}
@@ -454,10 +454,12 @@ public final class MainActivity extends Activity {
                     else if(dest.startsWith(ReaderHtml.ACTION+"play?index=")){try{android.net.Uri uri=android.net.Uri.parse(dest);int index=Integer.parseInt(uri.getQueryParameter("index"));String anchor=uri.getQueryParameter("anchor");if(anchor==null)playVideo(index);else playInlineVideo(index,anchor);}catch(RuntimeException ignored){}}
                     else if(dest.equals(ReaderHtml.ACTION+"login"))login(current);
                     else if(dest.equals(readerPageUrl))return false;
-                    else if(dest.equals(doc.url))login(current);
+                    else if(dest.equals(doc.url)){
+                        if(req.hasGesture()&&!req.isRedirect())login(current);
+                    }
                     else if(dest.equals(doc.nextUrl)&&UrlPolicy.sameThread(current.source,doc.url,dest))open(new Item(current.source,doc.title,dest,"下一页"),true);
                     else if(reading!=null&&reading.containsImage(dest))zoom(dest,TopicBundle.imageReferer(reading,dest));
-                    else if(req.isForMainFrame()&&req.hasGesture()&&ReaderLinks.allowed(dest))openContentLink(dest);
+                    else if(req.hasGesture()&&!req.isRedirect()&&ReaderLinks.allowed(dest))openContentLink(dest);
                     return true;
                 }
                 @Override public void onPageCommitVisible(WebView web,String url){
@@ -615,27 +617,27 @@ public final class MainActivity extends Activity {
     }
     private void login(Item item) {login(item,false);}
     private void login(Item item,boolean topicPage) {
-        if(item==null||!item.source.readable())return;
+        if(item==null)return;
         // A pre-login read must not finish late and restore an anonymous snapshot.
         generation++;preloader.pause();repo.cancelPending();closeAnswers();
         if(imageOwner!=null)imageOwner.close();
         if(dynamic!=null){dynamic.close();dynamic=null;}
         LoginActivity.pendingDocument=null;
         String target=!topicPage&&reading!=null&&reading.topic!=null&&reading.url.equals(item.url)?reading.sourceUrl():item.url;
-        Intent i=new Intent(this,LoginActivity.class); i.putExtra("source",item.source.name()); i.putExtra("url",target);i.putExtra("reader_item",item.json().toString());i.putExtra("browse",!item.source.unifiedReading());i.putExtra("reader_import",current!=null); startActivityForResult(i,100);
+        Intent i=new Intent(this,LoginActivity.class); i.putExtra("source",item.source.name()); i.putExtra("url",target);i.putExtra("reader_item",item.json().toString());startActivityForResult(i,100);
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
         if(request==101){readerPrefetch.invalidate();getIntent().removeExtra("reader_prefetch_plan");recreate();return;}
         Document imported=null;Source importedSource=null;
         if(request==100&&result==RESULT_OK&&data!=null&&LoginActivity.pendingDocument!=null){
-            try{Source source=Source.valueOf(data.getStringExtra("source"));Document doc=LoginActivity.pendingDocument;if(source.readable()&&UrlPolicy.belongs(source,doc.url)){imported=doc;importedSource=source;}}catch(Exception ignored){}
+            try{Source source=Source.valueOf(data.getStringExtra("source"));Document doc=LoginActivity.pendingDocument;if(UrlPolicy.belongs(source,doc.url)){imported=doc;importedSource=source;}}catch(Exception ignored){}
         }
         if(request==100){
             wasStopped=false; // The result owns this refresh; onResume must not start a duplicate.
             returningAnswers=current==null?null:reading==null?new HashSet<>():AnswerStream.answerIds(reading);
             forceSourceRead=current!=null;
-            CookieManager.getInstance().flush();preloader.pause();if(!repo.importSourceRead(imported))imported=null;closeAnswers();
+            CookieManager.getInstance().flush();preloader.pause();if(!repo.importBrowserSnapshot(imported))imported=null;closeAnswers();
             // Re-resolve the original topic with the new account; a separately
             // extracted post must not replace the original recommendation identity.
             if(current!=null&&TiebaTopic.isTopic(current.url))imported=null;
@@ -643,7 +645,6 @@ public final class MainActivity extends Activity {
         }
         if(request==100&&imported!=null) {
             Document doc=imported;
-            getIntent().putExtra("imported_source_url",doc.url);
             Source source=importedSource;
             rememberReading();expanded.clear();openPosition=-1;pendingAnchor=-1;
             engagement.reset(android.os.SystemClock.elapsedRealtime());
@@ -766,22 +767,13 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("跳转到回答 / 楼层").setItems(labels,(d,n)->jumpTo(n)).show();
     }
     private void jumpTo(int index){if(reading==null)return;List<Section> parts=ReaderHtml.sections(reading);if(index<0||index>=parts.size())return;expanded.add(parts.get(index).id);if(reading.topic!=null){expanded.remove(TopicReaderHtml.collapsedKey(reading));if(ReaderHtml.discussion(parts.get(index)))expanded.add(TopicReaderHtml.commentsKey(reading));}streamAnchor="";openPosition=-1;pendingAnchor=index;reloadReader(reading);}
-    private void changeFont(int next){
-        int old=font;font=next;getPreferences(0).edit().putInt("font",font).apply();
-        if(readerWeb!=null){
-            suppressAutoUntil=System.currentTimeMillis()+1500;
-            if(reading!=null&&reading.blocks.stream().anyMatch(b->!b.inlineImages.isEmpty())){
-                atReadingPosition(()->reloadReader(reading),()->{});
-            }else{sampledViewport=null;sampledViewportPage="";readerWeb.getSettings().setTextZoom(Math.round(readerWeb.getSettings().getTextZoom()*next/(float)old));scheduleViewportSample();}
-        }
-    }
     private void reloadReader(Document doc){
         cancelDeferredContinuation();
         readerPrefetch.rendering();
         closeVideo();
         suppressAutoUntil=System.currentTimeMillis()+1500;
         sampledViewport=null;sampledViewportPage="";viewportRestoreRunning=false;preloadHandler.removeCallbacks(sampleViewport);
-        if(readerWeb!=null){readerWeb.getSettings().setTextZoom(Math.round(font*100f/19));readerHtml=renderedReaderHtml(doc);readerPageUrl=ReaderHtml.ACTION+"?render="+System.nanoTime()+"-"+(++readerRevision)+(!streamAnchor.isEmpty()?"#"+streamAnchor:pendingAnchor>=0?"#part-"+pendingAnchor:"");pendingAnchor=-1;readerWeb.loadUrl(readerPageUrl);}
+        if(readerWeb!=null){readerWeb.getSettings().setTextZoom(100);readerHtml=renderedReaderHtml(doc);readerPageUrl=ReaderHtml.ACTION+"?render="+System.nanoTime()+"-"+(++readerRevision)+(!streamAnchor.isEmpty()?"#"+streamAnchor:pendingAnchor>=0?"#part-"+pendingAnchor:"");pendingAnchor=-1;readerWeb.loadUrl(readerPageUrl);}
     }
     private void patchReader(Document doc){
         WebView web=readerWeb;if(web==null){reloadReader(doc);return;}
@@ -797,7 +789,7 @@ public final class MainActivity extends Activity {
             }else if(openPosition>=0){int position=openPosition;openPosition=-1;restorePosition(position);}
         });
     }
-    private String renderedReaderHtml(Document doc){return TopicReaderHtml.decorate(current,doc,ReaderHtml.render(doc,current.source,19,dark,expanded,loadingMore,font,Theme.style(this)),expanded).replace("<main>","<main style=\"padding-top:60px\">");}
+    private String renderedReaderHtml(Document doc){return TopicReaderHtml.decorate(current,doc,ReaderHtml.render(doc,current.source,font,dark,expanded,loadingMore,font,Theme.style(this)),expanded).replace("<main>","<main style=\"padding-top:60px\">");}
     private void settleReaderImages(WebView web,String failedUrl){
         if(web!=readerWeb||reading==null||wasStopped||isFinishing()||isDestroyed()||failedUrl!=null&&!reading.containsImage(failedUrl))return;
         String page=readerPageUrl;int revision=readerRevision;

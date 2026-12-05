@@ -2,6 +2,9 @@ package app.quietreader;
 
 /** Small validated preferences, shared by native chrome and the script-free reader. */
 final class ReaderStyle {
+    static final int MIN_BODY_SIZE=14, MAX_BODY_SIZE=28;
+    static final int DEFAULT_BODY_SIZE=MIN_BODY_SIZE;
+    static int bodySize(int value){return Math.max(MIN_BODY_SIZE,Math.min(MAX_BODY_SIZE,value));}
     final int palette,accent,spacing,face;
     ReaderStyle(int palette,int accent,int spacing,int face){this.palette=bound(palette,2);this.accent=bound(accent,3);this.spacing=bound(spacing,2);this.face=bound(face,1);}
     static ReaderStyle defaults(){return new ReaderStyle(0,0,1,0);}

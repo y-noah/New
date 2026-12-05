@@ -109,7 +109,6 @@ final class DiscoveryUiProbe {
             }finally{releaseFilter.countDown();}
             if(replacement!=null){activity=replacement;track();await(()->rows().size()==100);instrumentation.waitForIdleSync();Thread.sleep(150);ui(()->check(list().getFirstVisiblePosition()==30,"recreation restores committed card anchor"));}
             check(controller().sourceFilter().equals("ZHIHU"),"source filter survives activity recreation with reading anchor");
-            check(controller().categoryFilter()==ContentCategory.ALL,"recreation does not revive a removed category filter");
             ui(()->{controller().sort(true);controller().sort(false);controller().sort(true);});await(()->(boolean)field(activity,"newest")&&rows().get(0).candidate.sourceRank==100);Thread.sleep(150);ui(()->check((boolean)field(activity,"newest")&&rows().get(0).candidate.sourceRank==100,"rapid sort changes keep the latest order and known dates ahead of unknown dates"));
             ui(()->controller().sort(false));await(()->!(boolean)field(activity,"newest")&&rows().get(0).candidate.sourceRank==1);
             String oldTitle=rows().get(0).candidate.title;List<HotCandidate> changed=new ArrayList<>();for(FeedStore.Row row:rows()){HotCandidate c=row.candidate;changed.add(new HotCandidate(c.source,c.originalUrl,c.sourceRank==1?"测试样本 · 新一轮内容应等待用户查看更新":c.title,c.snippet,c.rawHeat,c.video,c.sourceRank,c.publishedAt,System.currentTimeMillis()));}
@@ -121,7 +120,7 @@ final class DiscoveryUiProbe {
             check(!(boolean)field(controller(),"loading"),"cached home is idle after controlled interactions");
             // Seed a legacy saved item directly: the removed UI must not be restored,
             // but cache cleanup must continue to preserve existing user data.
-            worker.submit(()->app.quietreader.discovery.LegacySavedFixture.saveWithInterest(store,selected.eventId,selected.candidate,System.currentTimeMillis())).get(5,TimeUnit.SECONDS);
+            worker.submit(()->app.quietreader.discovery.LegacySavedFixture.recordHistoricalInterest(store,selected.eventId,selected.candidate,System.currentTimeMillis())).get(5,TimeUnit.SECONDS);
             // Hold the actual storage queue between preparation and its main-thread callback.
             worker.submit(()->store.feedback("race-sample","MORE","sample",selected.candidate.id,System.currentTimeMillis(),null,selected.candidate.modelText())).get(5,TimeUnit.SECONDS);
             CountDownLatch releasePreparation=new CountDownLatch(1),preparationBlocked=new CountDownLatch(1);
@@ -131,7 +130,7 @@ final class DiscoveryUiProbe {
             worker.submit(()->{}).get(5,TimeUnit.SECONDS);instrumentation.waitForIdleSync();
             ui(()->check(field(controller(),"recommendation")==null&&controller().recommendationStatus().equals("测试暂停"),"suspended queued preparation cannot revive model work"));
             ui(()->controller().clearRecommendationCache());await(()->rows().isEmpty());
-            check(worker.submit(()->app.quietreader.discovery.LegacySavedFixture.saved(store).size()==1&&store.activeFeedback(System.currentTimeMillis()).length()==2&&store.candidates(100,0).isEmpty()).get(5,TimeUnit.SECONDS),"cache clear empties visible recommendations and retains saved items and preferences");
+            check(worker.submit(()->store.activeFeedback(System.currentTimeMillis()).length()==2&&store.candidates(100,0).isEmpty()).get(5,TimeUnit.SECONDS),"cache clear empties visible recommendations and retains preferences");
             ui(()->{try{Method editor=DiscoveryActivity.class.getDeclaredMethod("followEditor",String.class);editor.setAccessible(true);editor.invoke(activity,"");}catch(Exception ex){throw new IllegalStateException(ex);}});
             instrumentation.waitForIdleSync();android.view.accessibility.AccessibilityNodeInfo input=editable(instrumentation.getUiAutomation().getRootInActiveWindow());
             Bundle text=new Bundle();text.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"空间站的科学实验");
@@ -140,7 +139,7 @@ final class DiscoveryUiProbe {
             final org.json.JSONObject[] followed={null};await(()->{try{return worker.submit(()->{org.json.JSONArray feedback=store.activeFeedback(System.currentTimeMillis());for(int n=0;n<feedback.length();n++)if("FOLLOW".equals(feedback.optJSONObject(n).optString("action"))){followed[0]=feedback.optJSONObject(n);return true;}return false;}).get(2,TimeUnit.SECONDS);}catch(Exception ex){throw new IllegalStateException(ex);}});
             check(followed[0].optString("sample").equals("空间站的科学实验")&&followed[0].optLong("expires")-followed[0].optLong("at")==7*86_400_000L,"duration selection persists exactly seven days without modifying interest text");
             ui(()->controller().undo(followed[0].optString("id")));worker.submit(()->{}).get(5,TimeUnit.SECONDS);instrumentation.waitForIdleSync();
-            check(worker.submit(()->store.activeFeedback(System.currentTimeMillis()).length()==2&&app.quietreader.discovery.LegacySavedFixture.saved(store).size()==1).get(5,TimeUnit.SECONDS),"ending temporary follow retains unrelated preferences and saved items");
+            check(worker.submit(()->store.activeFeedback(System.currentTimeMillis()).length()==2).get(5,TimeUnit.SECONDS),"ending temporary follow retains unrelated preferences");
             String groupTitle="空间站完成一项新的科学实验验证",groupSummary="空间站乘组在实验舱完成了新的科学实验，记录实验数据并传回地面研究团队。";long groupTime=System.currentTimeMillis();
             HotCandidate zh=new HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/99008888",groupTitle,groupSummary,"",false,1,groupTime,groupTime);
             HotCandidate wb=new HotCandidate(Source.WEIBO,"https://weibo.com/99008888",groupTitle,groupSummary,"",false,1,groupTime,groupTime);

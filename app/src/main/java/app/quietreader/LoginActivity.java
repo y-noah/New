@@ -13,10 +13,7 @@ public final class LoginActivity extends Activity {
     private WebView web;
     private Source source;
     private TextView status;
-    private boolean desktopMode=true,browse,mobileLayout=true;
-    private android.view.View fullscreen;
-    private WebChromeClient.CustomViewCallback fullscreenCallback;
-    private android.widget.FrameLayout fullscreenLayer;
+    private boolean desktopMode=true;
     private String initialUrl="",pageIssue="";
     private Item requestedItem;
     private volatile int extraction;
@@ -34,55 +31,34 @@ public final class LoginActivity extends Activity {
         Theme.apply(this);super.onCreate(state);
         BackNavigation.install(this,this::systemBack);
         try { source=Source.valueOf(getIntent().getStringExtra("source")); } catch(Exception e) { finish(); return; }
-        if(!source.readable()){pendingDocument=null;finish();return;}
-        browse=getIntent().getBooleanExtra("browse",false);
-        mobileLayout=state==null||state.getBoolean("mobileLayout",true);
-        final boolean adapted=browse&&SourceMobileLayout.supports(source);
         final boolean board=getIntent().getBooleanExtra("board",false);
         LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Theme.background(this)); root.setFitsSystemWindows(true);
         LinearLayout bar=new LinearLayout(this);
-        Button back=new Button(this); back.setText(board?"返回热榜":getIntent().getBooleanExtra("return_to_discovery",false)?"返回发现":"返回阅读"); back.setOnClickListener(v->returnToReader()); bar.addView(back);
-        if(!board&&(!browse||getIntent().getBooleanExtra("reader_import",false))){Button read=new Button(this); read.setText("读取当前页"); read.setOnClickListener(v->extract()); bar.addView(read);}
-        if(browse){Button signIn=new Button(this);signIn.setText("登录滑窗");signIn.setOnClickListener(v->{CookieManager.getInstance().flush();startActivityForResult(new Intent(this,LoginActivity.class).putExtra("source",source.name()).putExtra("url",UrlPolicy.belongs(source,web.getUrl())?web.getUrl():source.login).putExtra("board",true),200);});bar.addView(signIn);}
+        Button back=new Button(this); back.setText(board?"返回热榜":"返回阅读"); back.setOnClickListener(v->returnToReader()); bar.addView(back);
+        if(!board){Button read=new Button(this); read.setText("读取当前页"); read.setOnClickListener(v->extract()); bar.addView(read);}
         desktopMode=state==null?SourceSession.desktop(this,source):state.getBoolean("desktop",SourceSession.desktop(this,source));
         Button desktop=new Button(this);
-        if(adapted){
-            desktop.setText(mobileLayout?"原网页":"手机排版");
-            desktop.setOnClickListener(v->{mobileLayout=!mobileLayout;desktop.setText(mobileLayout?"原网页":"手机排版");web.getSettings().setLoadWithOverviewMode(!mobileLayout);web.evaluateJavascript(SourceMobileLayout.script(source,mobileLayout),null);});
-        }else{
-            desktop.setText(desktopMode?"手机版":"桌面版");
-            desktop.setOnClickListener(v->{desktopMode=!desktopMode;SourceSession.setDesktop(this,source,desktopMode);desktop.setText(desktopMode?"手机版":"桌面版");web.getSettings().setUserAgentString(SourceSession.userAgent(this,source));reloadSource();});
-        }
+        desktop.setText(desktopMode?"手机版":"桌面版");
+        desktop.setOnClickListener(v->{desktopMode=!desktopMode;SourceSession.setDesktop(this,source,desktopMode);desktop.setText(desktopMode?"手机版":"桌面版");web.getSettings().setUserAgentString(SourceSession.userAgent(this,source));reloadSource();});
         bar.addView(desktop);
         for(int n=0;n<bar.getChildCount();n++){Button b=(Button)bar.getChildAt(n);b.setTextSize(14);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(4,0,4,0);b.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));}
         root.addView(bar);
         Button centerWindow=new Button(this);centerWindow.setText("窗口居中");centerWindow.setOnClickListener(v->sourceWindow.center());
-        if(!browse)root.addView(centerWindow,new LinearLayout.LayoutParams(-1,-2));
+        root.addView(centerWindow,new LinearLayout.LayoutParams(-1,-2));
         status=new TextView(this); status.setText("来源页 · "+source.label+"｜登录仅保存在本机"); status.setPadding(16,8,16,8); root.addView(status);
         status.setMaxLines(2);status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         status.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("来源状态").setMessage(status.getText()).setPositiveButton("关闭",null).show());
         web=new WebView(this); Theme.configureWeb(web,true);
-        if(browse)root.addView(web,new LinearLayout.LayoutParams(-1,0,1));else{sourceWindow=new SourceWindow(this,web);root.addView(sourceWindow,new LinearLayout.LayoutParams(-1,0,1));}setContentView(root);
+        sourceWindow=new SourceWindow(this,web);
+        root.addView(sourceWindow,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         WebSettings settings=web.getSettings(); settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false); settings.setAllowContentAccess(false); settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setUserAgentString(desktopMode?Repository.DESKTOP_UA:WebSettings.getDefaultUserAgent(this)); settings.setSupportMultipleWindows(false); settings.setMediaPlaybackRequiresUserGesture(true);
-        web.setWebChromeClient(new WebChromeClient(){
-            @Override public void onShowCustomView(android.view.View view,CustomViewCallback callback){
-                if(!browse||fullscreen!=null){callback.onCustomViewHidden();return;}
-                fullscreen=view;fullscreenCallback=callback;fullscreenLayer=new android.widget.FrameLayout(LoginActivity.this);fullscreenLayer.setBackgroundColor(android.graphics.Color.BLACK);
-                fullscreenLayer.addView(view,new android.widget.FrameLayout.LayoutParams(-1,-1));
-                Button exit=new Button(LoginActivity.this);exit.setText("退出全屏");exit.setOnClickListener(v->hideFullscreen());
-                fullscreenLayer.addView(exit,new android.widget.FrameLayout.LayoutParams(-2,-2,android.view.Gravity.TOP|android.view.Gravity.END));addContentView(fullscreenLayer,new android.view.ViewGroup.LayoutParams(-1,-1));
-            }
-            @Override public void onHideCustomView(){hideFullscreen();}
-        });
-        CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web,source==Source.WEIBO);
-        if(!adapted)SourceSession.setDesktop(this,source,desktopMode);
+        web.setWebChromeClient(new WebChromeClient());
+        SourceSession.setDesktop(this,source,desktopMode);
         SourceSession.configure(this,source,web);
-        if(adapted)settings.setUserAgentString(Repository.DESKTOP_UA);
-        settings.setUseWideViewPort(true);settings.setLoadWithOverviewMode(browse&&(!adapted||!mobileLayout));
-        settings.setSupportZoom(browse);settings.setBuiltInZoomControls(browse);settings.setDisplayZoomControls(false);
+        settings.setUseWideViewPort(true);settings.setLoadWithOverviewMode(false);
+        settings.setSupportZoom(false);settings.setBuiltInZoomControls(false);settings.setDisplayZoomControls(false);
         if(state!=null&&state.containsKey("panX"))restoredPosition=new int[]{state.getInt("panX"),state.getInt("panY"),state.getInt("windowWidth"),state.getInt("windowHeight")};
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest req) {
@@ -93,28 +69,26 @@ public final class LoginActivity extends Activity {
                     else issue("来源反复跳转，已停止加载；可切换显示模式重试");
                     return true;
                 }
-                if(!(browse?UrlPolicy.https(url):UrlPolicy.loginAllowed(source,url))) { if(req.isForMainFrame())issue("已阻止外部跳转（"+UrlPolicy.host(url)+"）；请使用平台账号直接登录"); return true; }
+                if(!UrlPolicy.loginAllowed(source,url)) { if(req.isForMainFrame())issue("已阻止外部跳转（"+UrlPolicy.host(url)+"）；请使用平台账号直接登录"); return true; }
                 if(req.isForMainFrame())starting(url);
                 return false;
             }
             // Chromium can deliver this AFTER a blocked redirect or HTTP error from
             // the same document. Only an explicitly accepted navigation may clear it.
             @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap icon) {navigation++;positionedPage=false;if(pageIssue.isEmpty())status.setText("正在加载来源页 · "+UrlPolicy.host(url));}
-            @Override public void onPageCommitVisible(WebView view,String url){if(adapted&&url.equals(view.getUrl()))view.evaluateJavascript(SourceMobileLayout.script(source,mobileLayout),null);}
             @Override public void onPageFinished(WebView view,String url) {
-                if(adapted&&url.equals(view.getUrl()))view.evaluateJavascript(SourceMobileLayout.script(source,mobileLayout),null);
                 CookieManager.getInstance().flush();
                 if(!pageIssue.isEmpty())return;
                 if(view.getUrl()==null){issue("来源未返回可显示页面；可切换显示模式重新加载");return;}
                 if(!url.equals(view.getUrl()))return; // A previous redirect may finish after the new request starts.
-                if(!browse&&!positionedPage){
+                if(!positionedPage){
                     positionedPage=true;int revision=navigation;
                     sourceWindow.post(()->{
                         if(isFinishing()||isDestroyed()||revision!=navigation||!url.equals(web.getUrl()))return;
                         if(restoredPosition!=null){sourceWindow.restorePosition(restoredPosition[0]+(restoredPosition[2]-sourceWindow.getWidth())/2,restoredPosition[1]+(restoredPosition[3]-sourceWindow.getHeight())/2);restoredPosition=null;}else sourceWindow.center();
                     });
                 }
-                status.setText(browse?"来源网页 · "+UrlPolicy.host(url):"滑窗 · 上下左右拖动｜"+UrlPolicy.host(url)+(board?"｜完成后返回热榜":"｜完成后返回阅读；读取当前页可导入眼前内容"));
+                status.setText("滑窗 · 上下左右拖动｜"+UrlPolicy.host(url)+(board?"｜完成后返回热榜":"｜完成后返回阅读；读取当前页可导入眼前内容"));
             }
             @Override public void onReceivedSslError(WebView view,android.webkit.SslErrorHandler handler,android.net.http.SslError err) { handler.cancel(); issue("连接证书异常，已停止加载"); }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())issue("来源页连接失败："+e.getErrorCode()+"。可切换手机版/桌面版后重试");}
@@ -125,13 +99,12 @@ public final class LoginActivity extends Activity {
         initialUrl=UrlPolicy.loginAllowed(source,url)?url:source.login;
         try{Item item=Item.from(new org.json.JSONObject(getIntent().getStringExtra("reader_item")));if(item.source==source&&initialUrl.equals(item.url))requestedItem=item;}catch(Exception ignored){}
         if(state==null||web.restoreState(state)==null)web.loadUrl(initialUrl);
-        else if(adapted&&mobileLayout&&web.getUrl()!=null){String restored=web.getUrl(),recovered=SourceMobileLayout.recoveryUrl(source,restored);if(!restored.equals(recovered))web.loadUrl(recovered);}
     }
     private void issue(String message){pageIssue=message;status.setText(message);}
     private void starting(String url){extraction++;pageIssue="";status.setText("正在加载来源页 · "+UrlPolicy.host(url));}
     private void reloadSource(){
         upgradedUrls.clear();
-        if(browse?UrlPolicy.https(web.getUrl()):UrlPolicy.loginAllowed(source,web.getUrl())){String current=web.getUrl(),target=browse&&mobileLayout?SourceMobileLayout.recoveryUrl(source,current):current;starting(target);if(current.equals(target))web.reload();else web.loadUrl(target);}
+        if(UrlPolicy.loginAllowed(source,web.getUrl())){starting(web.getUrl());web.reload();}
         else {starting(initialUrl);web.loadUrl(initialUrl);}
     }
     private void returnToReader(){
@@ -191,12 +164,10 @@ public final class LoginActivity extends Activity {
                 setResult(RESULT_OK,new Intent().putExtra("source",source.name())); finish();
         });
     }
-    private void hideFullscreen(){if(fullscreen==null)return;((android.view.ViewGroup)fullscreenLayer.getParent()).removeView(fullscreenLayer);fullscreen=null;fullscreenLayer=null;WebChromeClient.CustomViewCallback c=fullscreenCallback;fullscreenCallback=null;if(c!=null)c.onCustomViewHidden();}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==200&&web!=null){CookieManager.getInstance().flush();reloadSource();}}
-    private void systemBack(){if(fullscreen!=null){hideFullscreen();return;}if(web!=null&&web.canGoBack()){pageIssue="";upgradedUrls.clear();status.setText("正在返回上一来源页…");web.goBack();}else finish();}
+    private void systemBack(){if(web!=null&&web.canGoBack()){pageIssue="";upgradedUrls.clear();status.setText("正在返回上一来源页…");web.goBack();}else finish();}
     @Override public void onBackPressed(){systemBack();}
-    @Override protected void onSaveInstanceState(Bundle state) {state.putBoolean("mobileLayout",mobileLayout);state.putBoolean("desktop",desktopMode);if(sourceWindow!=null){state.putInt("panX",sourceWindow.panX());state.putInt("panY",sourceWindow.panY());state.putInt("windowWidth",sourceWindow.getWidth());state.putInt("windowHeight",sourceWindow.getHeight());}if(web!=null)web.saveState(state);super.onSaveInstanceState(state);}
+    @Override protected void onSaveInstanceState(Bundle state) {state.putBoolean("desktop",desktopMode);if(sourceWindow!=null){state.putInt("panX",sourceWindow.panX());state.putInt("panY",sourceWindow.panY());state.putInt("windowWidth",sourceWindow.getWidth());state.putInt("windowHeight",sourceWindow.getHeight());}if(web!=null)web.saveState(state);super.onSaveInstanceState(state);}
     @Override protected void onPause() { extraction++;extractor.getQueue().clear();if(web!=null) { SourceSession.preferWeb(this,source);web.onPause(); CookieManager.getInstance().flush(); } super.onPause(); }
     @Override protected void onResume() { super.onResume(); if(web!=null) web.onResume(); }
-    @Override protected void onDestroy() { extractionClosed=true;extraction++;navigation++;extractor.shutdownNow();hideFullscreen();if(web!=null) {SourceSurface.release(web);web=null;} super.onDestroy(); }
+    @Override protected void onDestroy() { extractionClosed=true;extraction++;navigation++;extractor.shutdownNow();if(web!=null) {SourceSurface.release(web);web=null;} super.onDestroy(); }
 }

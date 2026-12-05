@@ -13,6 +13,7 @@ import static app.quietreader.Models.*;
 /** Owns foreground collection and frozen feeds. No model runs on the UI thread. */
 final class DiscoveryController implements AutoCloseable {
     interface Listener {
+        default void nativeShellReady(){}
         void feed(List<FeedStore.Row> rows,int position,int offset,boolean newest);
         void sources(Map<Source,JSONObject> states);
         void state(boolean loading,boolean updateAvailable);
@@ -43,16 +44,21 @@ final class DiscoveryController implements AutoCloseable {
     private int visibleCount=1;
     private final PrefetchWindow cacheWindow=new PrefetchWindow();
     private final FeedReserve reserve=new FeedReserve();
+    private int recommendationPages=RecommendationWindow.DEFAULT_PAGES;
     private final FeedReadiness readiness=new FeedReadiness();
     private final Set<String> verifying=new HashSet<>();
     private List<Item> deferredPublication;
-    private Set<String> activeKeywords=Set.of();
-    private final Set<String> checkedVisibleKeywords=new HashSet<>();
     private Snapshot admission;
     private boolean admissionAnchor,admissionCommitting,refreshAdmission,refreshAdmissionRecovered;
-    private long refreshAdmissionStarted;
-    private static final long REFRESH_FILL_MS=2000,REFRESH_RECOVER_MS=10_000,REFRESH_LIMIT_MS=25_000;
+    private long refreshAdmissionStarted,refreshRequestedAt;
+    private int refreshAdmissionGoal;
+    private static final long REFRESH_FILL_MS=1_200,REFRESH_RECOVER_MS=2_000,REFRESH_LIMIT_MS=6_000;
     private final Runnable refreshAdmissionTick=this::tryAdmission;
+    private final Runnable refreshAdmissionTimeout=this::expireRefreshAdmissionIfDue;
+    private static final long FIRST_SCREEN_WAIT_MS=12_000;
+    private long firstScreenAdmissionStarted=-1;
+    private final Runnable firstScreenTimeout=this::tryAdmission;
+
     private long admissionEpoch;
     private Runnable afterAdmission=()->{};
     private boolean cacheOffline(){return ReadingNetwork.offline(activity);}
@@ -65,11 +71,10 @@ final class DiscoveryController implements AutoCloseable {
     }
     private List<FeedStore.Row> admissionPool(){
         if(admission==null)return Collections.emptyList();
-        List<FeedStore.Row> result=new ArrayList<>();long now=System.currentTimeMillis();
-        for(FeedStore.Row row:availableBodies(SourceFilter.apply(admission.rows,SourceFilter.source(admission.info.optString("filter"))))){
-            if(admission.keywordExcluded.contains(row.candidate.id))continue;
+        List<FeedStore.Row> result=new ArrayList<>();
+        for(FeedStore.Row row:availableBodies(SourceFilter.apply(admission.rows,admission.info.optString("filter")))){
             result.add(row);
-            if(result.size()==FeedReserve.CAPACITY)break;
+            if(result.size()==Math.min(windowSize(),FeedReserve.CAPACITY))break;
         }
         return result;
     }
@@ -87,86 +92,186 @@ final class DiscoveryController implements AutoCloseable {
     private void restoreAdmissionSnapshot(){
         long request=admissionEpoch;boolean offline=cacheOffline();
         ArticleDiskCache disk=new ArticleDiskCache(activity);String namespace=disk.namespace();
-        List<FeedStore.Row> target=refreshAdmission?admissionPool()
-                :readiness.targets(admissionPool(),this::bodyScope,System.currentTimeMillis());
+        List<FeedStore.Row> pool=admissionPool();
+        boolean firstScreen=firstScreenAdmissionStarted>=0;
+        List<FeedStore.Row> target=refreshAdmission||firstScreen?pool
+                :readiness.targets(pool,this::bodyScope,System.currentTimeMillis());
+        int goal=refreshAdmission?refreshAdmissionGoal:Math.min(FeedBatch.SIZE,target.size());
+        long deadline=refreshAdmission?refreshDeadlineStart()+REFRESH_LIMIT_MS:Long.MAX_VALUE;
+        long observedAt=System.currentTimeMillis(),maxAge=cacheAge();
         Map<String,String> sessions=new HashMap<>();
-        for(FeedStore.Row row:target)sessions.put(row.candidate.id,ArticleDiskCache.session(row.candidate.originalUrl));
-        work(()->{List<CachedProof> found=new ArrayList<>();for(FeedStore.Row row:target){HotCandidate candidate=row.candidate;String session=sessions.get(candidate.id);ArticleDiskCache.Hit hit=disk.read(candidate.originalUrl,namespace,session,offline,System.currentTimeMillis());if(hit!=null&&TopicBundle.initialReady(hit.document)&&ArticleVersion.readableCached(candidate.readerItem(),hit.document,System.currentTimeMillis(),offline))found.add(new CachedProof(candidate,namespace+"\n"+session,hit.at));}return found;},found->{
-            if(request!=admissionEpoch||admission==null)return;
+        List<FeedStore.Row> unknown=new ArrayList<>();
+        for(FeedStore.Row row:target){
+            HotCandidate candidate=row.candidate;
+            String session=ArticleDiskCache.session(candidate.originalUrl);
+            if(readiness.ready(candidate,namespace+"\n"+session,observedAt,maxAge))goal--;
+            else{unknown.add(row);sessions.put(candidate.id,session);}
+        }
+        int proofGoal=Math.max(0,goal);
+        work(()->{
+            List<CachedProof> found=new ArrayList<>();
+            for(FeedStore.Row row:unknown){
+                if(found.size()>=proofGoal||SystemClock.elapsedRealtime()>=deadline)break;
+                HotCandidate candidate=row.candidate;
+                String session=sessions.get(candidate.id);
+                long now=System.currentTimeMillis();
+                ArticleDiskCache.Hit hit=disk.read(candidate.originalUrl,namespace,session,offline,now);
+                if(hit!=null&&TopicBundle.initialReady(hit.document)
+                        &&ArticleVersion.readableCached(candidate.readerItem(),hit.document,now,offline))
+                    found.add(new CachedProof(candidate,namespace+"\n"+session,hit.at));
+            }
+            return found;
+        },found->{
+            if(request!=admissionEpoch||admission==null||expireRefreshAdmissionIfDue())return;
             for(CachedProof proof:found)if(proof.scope.equals(bodyScope(proof.candidate)))readiness.persisted(FeedReadiness.key(proof.candidate),proof.scope,proof.at);
             tryAdmission();if(admission!=null&&!admissionCommitting)cacheAcceptedBatch(true);
         });
     }
+    private long refreshDeadlineStart(){return refreshRequestedAt>0?refreshRequestedAt:refreshAdmissionStarted;}
+    private boolean expireRefreshAdmissionIfDue(){
+        if(!explicitRefreshRunning||refreshDeadlineStart()==0
+                ||SystemClock.elapsedRealtime()-refreshDeadlineStart()<REFRESH_LIMIT_MS)return false;
+        cancelExplicitRefresh();
+        state();
+        listener.error("下一批正文还在准备，已保留当前内容");
+        return true;
+    }
+    private void finishRefreshAdmission(){
+        refreshAdmission=false;
+        main.removeCallbacks(refreshAdmissionTick);
+        main.removeCallbacks(refreshAdmissionTimeout);
+    }
+    private void finishFirstScreenAdmission(){
+        firstScreenAdmissionStarted=-1;
+        main.removeCallbacks(firstScreenTimeout);
+    }
+    private List<FeedStore.Row> preparedPage(List<FeedStore.Row> pool,long now){
+        List<FeedStore.Row> prepared=new ArrayList<>();
+        for(FeedStore.Row row:pool){
+            HotCandidate candidate=row.candidate;
+            if(readiness.hasReady(candidate,now,cacheAge())
+                    &&readiness.ready(candidate,bodyScope(candidate),now,cacheAge())){
+                prepared.add(row);
+                if(prepared.size()==FeedBatch.SIZE)break;
+            }
+        }
+        return prepared;
+    }
+    private boolean canReadOnDemand(HotCandidate candidate,long now){
+        Source source=candidate.source;
+        return source!=Source.ZHIHU&&source!=Source.WEIBO&&source!=Source.TIEBA
+                &&!SourceSession.usesWeb(activity,candidate.readerItem())
+                &&UrlPolicy.belongs(source,candidate.originalUrl)
+                &&(!readiness.hasFailure(candidate,now)||!readiness.failed(candidate,bodyScope(candidate),now));
+    }
+    private void fillOnDemand(List<FeedStore.Row> target,List<FeedStore.Row> pool,int goal,
+            long now,Set<String> onDemand){
+        if(target.size()>=goal||cacheOffline())return;
+        Set<String> selected=new HashSet<>();
+        for(FeedStore.Row row:target)selected.add(row.eventId);
+        for(FeedStore.Row row:pool){
+            if(selected.add(row.eventId)&&canReadOnDemand(row.candidate,now)){
+                target.add(row);
+                onDemand.add(row.eventId);
+                if(target.size()==goal)break;
+            }
+        }
+    }
     private void tryAdmission(){
-        if(admission==null||admissionCommitting||closed||!foreground||!feedPage||ReaderStartup.pending())return;
+        if(expireRefreshAdmissionIfDue()||admission==null||admissionCommitting||closed||!foreground||!feedPage||ReaderStartup.pending())return;
         ArticleSessionSnapshot.run(this::tryAdmissionSnapshot);
     }
     private void tryAdmissionSnapshot(){
         List<FeedStore.Row> pool=admissionPool();
         List<FeedStore.Row> target;
+        Set<String> onDemand=new HashSet<>();
         if(refreshAdmission){
-            long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime()-refreshAdmissionStarted;
-            List<FeedStore.Row> prepared=new ArrayList<>();
-            for(FeedStore.Row row:pool){
-                HotCandidate candidate=row.candidate;
-                if(HotSourceCatalog.optionalVideo(candidate)||readiness.hasReady(candidate,now,cacheAge())
-                        &&readiness.ready(candidate,bodyScope(candidate),now,cacheAge()))prepared.add(row);
-            }
-            target=FeedBatch.first(prepared);
-            int desired=Math.min(FeedBatch.SIZE,pool.size());
-            if(target.isEmpty()&&!refreshAdmissionRecovered&&(pool.isEmpty()||elapsed>=REFRESH_RECOVER_MS)){
-                recoverRefreshSupply();
-                return;
-            }
-            if(target.isEmpty()||target.size()<desired&&elapsed<REFRESH_FILL_MS){
+            long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime()-refreshDeadlineStart();
+            target=preparedPage(pool,now);
+            if(elapsed>=REFRESH_FILL_MS)fillOnDemand(target,pool,refreshAdmissionGoal,now,onDemand);
+            if(target.size()<refreshAdmissionGoal||target.isEmpty()){
                 main.removeCallbacks(refreshAdmissionTick);
-                if(elapsed>=REFRESH_LIMIT_MS){
-                    cancelExplicitRefresh();state();listener.error("下一批正文还在准备，已保留当前内容");
-                }else {
-                    long wake=elapsed<REFRESH_FILL_MS?REFRESH_FILL_MS
-                            :refreshAdmissionRecovered?REFRESH_LIMIT_MS:REFRESH_RECOVER_MS;
-                    main.postDelayed(refreshAdmissionTick,Math.max(1,wake-elapsed));
+                if(!refreshAdmissionRecovered){
+                    if(pool.isEmpty()||elapsed>=REFRESH_RECOVER_MS)recoverRefreshSupply();
+                    else{
+                        long nextTick=elapsed<REFRESH_FILL_MS?REFRESH_FILL_MS:REFRESH_RECOVER_MS;
+                        main.postDelayed(refreshAdmissionTick,Math.max(1,nextTick-elapsed));
+                    }
                 }
                 return;
             }
+        }else if(firstScreenAdmissionStarted>=0){
+            long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime()-firstScreenAdmissionStarted;
+            target=preparedPage(pool,now);
+            int desired=Math.min(FeedBatch.SIZE,pool.size());
+            if(elapsed>=REFRESH_FILL_MS)fillOnDemand(target,pool,desired,now,onDemand);
+            boolean timedOut=elapsed>=FIRST_SCREEN_WAIT_MS;
+            if(target.isEmpty()&&(pool.isEmpty()||timedOut)){
+                finishFirstScreenAdmission();
+                admission=null;admissionEpoch++;afterAdmission=()->{};
+                state();listener.feed(Collections.emptyList(),0,0,newest);
+                listener.error("暂未准备好可读正文，请刷新后重试");return;
+            }
+            if(target.isEmpty()||!timedOut&&target.size()<Math.min(FeedBatch.SIZE,pool.size()))return;
         }else{
             target=readiness.targets(pool,this::bodyScope,System.currentTimeMillis());
             if(!readiness.complete(target,this::bodyScope,System.currentTimeMillis(),cacheAge()))return;
         }
+        if(expireRefreshAdmissionIfDue())return;
         Snapshot pendingAdmission=admission;long request=admissionEpoch;boolean offline=cacheOffline();admissionCommitting=true;
         ArticleDiskCache disk=new ArticleDiskCache(activity);String namespace=disk.namespace();Map<String,String> sessions=new HashMap<>();
-        for(FeedStore.Row row:target)sessions.put(row.candidate.id,ArticleDiskCache.session(row.candidate.originalUrl));
+        List<FeedStore.Row> proofTarget=new ArrayList<>();
+        for(FeedStore.Row row:target)if(!onDemand.contains(row.eventId)){
+            proofTarget.add(row);
+            sessions.put(row.candidate.id,ArticleDiskCache.session(row.candidate.originalUrl));
+        }
         List<HotCandidate> missing=new ArrayList<>();
-        Set<String> excluded=new HashSet<>();
         work(()->{
-            for(FeedStore.Row row:target){
+            for(FeedStore.Row row:proofTarget){
                 HotCandidate candidate=row.candidate;
-                if(HotSourceCatalog.optionalVideo(candidate))continue;
                 ArticleDiskCache.Hit hit=disk.read(candidate.originalUrl,namespace,sessions.get(candidate.id),offline,System.currentTimeMillis());
                 if(hit==null||!TopicBundle.initialReady(hit.document)||!ArticleVersion.readableCached(candidate.readerItem(),hit.document,System.currentTimeMillis(),offline)){
-                    missing.add(candidate);continue;
+                    missing.add(candidate);
                 }
-                if(!pendingAdmission.keywords.isEmpty()
-                        &&!indexKeywordHits(candidate,hit.document,pendingAdmission.keywords).isEmpty())excluded.add(candidate.id);
             }
-            if(!missing.isEmpty()||!excluded.isEmpty())return new Snapshot();
+            if(!missing.isEmpty())return new Snapshot();
             long id=store.admitPrepared(pendingAdmission.info.optLong("profileVersion"),pendingAdmission.info.optString("mode"),pendingAdmission.info.optString("filter"),pendingAdmission.rows,target,System.currentTimeMillis());return id>0?read(id):new Snapshot();
         },accepted->{
-            if(request!=admissionEpoch)return;admissionCommitting=false;if(!foreground||!feedPage)return;
-            if(!missing.isEmpty()||!excluded.isEmpty()){
-                admission.keywordExcluded.addAll(excluded);
+            if(request!=admissionEpoch||expireRefreshAdmissionIfDue())return;
+            admissionCommitting=false;if(!foreground||!feedPage)return;
+            if(!missing.isEmpty()){
                 for(HotCandidate candidate:missing)readiness.forget(candidate,namespace+"\n"+sessions.get(candidate.id));
-                viewport(viewport);if(refreshAdmission||!excluded.isEmpty())tryAdmission();return;
+                viewport(viewport);if(refreshAdmission||firstScreenAdmissionStarted>=0)tryAdmission();return;
             }
-            if(accepted.info==null){admission=null;afterAdmission=()->{};cancelExplicitRefresh();prepare(rows.isEmpty());return;}
+            if(accepted.info==null){admission=null;afterAdmission=()->{};finishFirstScreenAdmission();cancelExplicitRefresh();prepare(rows.isEmpty());return;}
             // Cookies and freshness can change while storage commits. Recheck at publication.
-            if(!readiness.complete(target,this::bodyScope,System.currentTimeMillis(),cacheAge())){tryAdmission();return;}
+            long now=System.currentTimeMillis();
+            if(!proofTarget.isEmpty()&&!readiness.complete(proofTarget,this::bodyScope,now,cacheAge())
+                    ||!onDemand.isEmpty()&&(cacheOffline()||target.stream().anyMatch(row->
+                            onDemand.contains(row.eventId)&&!canReadOnDemand(row.candidate,now)))){
+                tryAdmission();return;
+            }
+            List<FeedStore.Row> unread=latestUnread(accepted.rows);
+            if(refreshAdmission){
+                Set<String> prepared=new HashSet<>();
+                for(FeedStore.Row row:target)prepared.add(FeedReadiness.key(row.candidate));
+                List<FeedStore.Row> eligible=SourceFilter.apply(unread,sourceFilter);
+                if(eligible.stream().filter(row->prepared.contains(FeedReadiness.key(row.candidate))).count()<refreshAdmissionGoal){
+                    admission=accepted;
+                    restoreAdmission();cacheAcceptedBatch(true);
+                    return;
+                }
+            }
+            if(expireRefreshAdmissionIfDue())return;
             boolean anchor=admissionAnchor;Runnable drawn=afterAdmission;admission=null;afterAdmission=()->{};
-            refreshAdmission=false;main.removeCallbacks(refreshAdmissionTick);
+            finishRefreshAdmission();finishFirstScreenAdmission();
             if(explicitRefreshRunning){this.anchor="";position=0;offset=0;listener.newPresentation();}
 
-            for(FeedStore.Row row:target)accepted.preparedKeys.add(FeedReadiness.key(row.candidate));
-            publish(accepted,anchor);listener.beforeFeedDraw(drawn);
+            for(FeedStore.Row row:target)accepted.admittedKeys.add(FeedReadiness.key(row.candidate));
+            publish(accepted,anchor,unread);
+            if(explicitRefreshRunning)android.util.Log.d("NewFeedRefresh",
+                    "page rows="+rows.size()+" cached="+proofTarget.size()+" waitMs="+(SystemClock.elapsedRealtime()-refreshDeadlineStart()));
+            listener.beforeFeedDraw(drawn);
             if(bodySupplyQueued){cancelBodySupply();queueBodySupply();}
         });
     }
@@ -174,9 +279,10 @@ final class DiscoveryController implements AutoCloseable {
         long request=explicitRefreshEpoch;
         String filter=sourceFilter;boolean latest=newest;
         Set<String> deferred=new HashSet<>();
-        for(FeedStore.Row row:SourceFilter.apply(admission.rows,filter))deferred.add(row.candidate.id);
         long now=System.currentTimeMillis();
-        for(FeedStore.Row row:allRows)if(readiness.hasFailure(row.candidate,now)
+        List<FeedStore.Row> candidates=new ArrayList<>(allRows);
+        candidates.addAll(SourceFilter.apply(admission.rows,filter));
+        for(FeedStore.Row row:candidates)if(readiness.hasFailure(row.candidate,now)
                 &&readiness.failed(row.candidate,bodyScope(row.candidate),now))deferred.add(row.candidate.id);
         Runnable drawn=afterAdmission;
         refreshAdmissionRecovered=true;admissionCommitting=true;
@@ -187,7 +293,7 @@ final class DiscoveryController implements AutoCloseable {
             FeedStore.RefreshFallback fallback=store.advanceOrRecycle(ranked,filter,System.currentTimeMillis(),deferred);
             return fallback.snapshot>0?read(fallback.snapshot):new Snapshot();
         },next->{
-            if(request!=explicitRefreshEpoch)return;
+            if(request!=explicitRefreshEpoch||expireRefreshAdmissionIfDue())return;
             if(next.info==null||SourceFilter.apply(next.rows,filter).isEmpty()){
                 cancelExplicitRefresh();state();
                 listener.error("暂无已准备的新正文，当前内容保留");
@@ -206,15 +312,15 @@ final class DiscoveryController implements AutoCloseable {
         if(closed||!foreground||!feedPage||!autoRefresh)return;
         if(SystemClock.elapsedRealtime()-lastPoolRefresh<FeedReserve.UPDATE_MS){armPoolUpdate();return;}
         if(!ready||loading||interacting||explicitRefreshRunning||ReaderStartup.pending()||!RecommendationPolicy.restriction(activity).isEmpty()){main.postDelayed(poolUpdate,5000);return;}
-        prefetchBudget.reserve(SystemClock.elapsedRealtime(),FeedReserve.CAPACITY);watchCachePolicy();armPrefetchExpiry();refresh();
+        prefetchBudget.reserve(SystemClock.elapsedRealtime(),warmupLimit());watchCachePolicy();armPrefetchExpiry();refresh();
     }
     private void stageReserve(long id){
         long request=++reserveRequest;int generation=feedGeneration;
         work(()->read(id),next->{
             if(request!=reserveRequest||generation!=feedGeneration||closed||!foreground||next.info==null)return;
-            if(!SourceFilter.normalize(sourceFilter).equals(SourceFilter.normalize(next.info.optString("filter"))))return;
+            if(!SourceFilter.source(sourceFilter).equals(SourceFilter.source(next.info.optString("filter"))))return;
             if(reserveProfile!=next.info.optLong("profileVersion"))reserve.clear();
-            reserveProfile=next.info.optLong("profileVersion");reserve.preference(next.preference);reserve.nextTurn(next.turn);
+            reserveProfile=next.info.optLong("profileVersion");
             reserve.stage(availableBodies(next.future),sourceFilter);if(next.remaining>0)exhausted(false);else if(pending==id){pending=0;state();}cacheAcceptedBatch(false);
         });
     }
@@ -276,10 +382,8 @@ final class DiscoveryController implements AutoCloseable {
     private Map<Source,JSONObject> states=new EnumMap<>(Source.class);
     private static final class Snapshot {
         boolean replayed;
-        final Set<String> keywordExcluded=new HashSet<>();
-        Set<String> keywords=Set.of();
-        long id,turn;JSONObject info;List<FeedStore.Row> rows,future;int remaining;PlatformPreference preference;
-        final Set<String> preparedKeys=new HashSet<>();
+        long id;int pages=RecommendationWindow.DEFAULT_PAGES;JSONObject info;List<FeedStore.Row> rows,future;int remaining;
+        final Set<String> admittedKeys=new HashSet<>();
     }
     DiscoveryController(Activity activity,Listener listener,boolean autoRefresh){
         this(activity,listener,autoRefresh,null);
@@ -322,9 +426,13 @@ final class DiscoveryController implements AutoCloseable {
             if(autoRefresh&&freshOpen&&previous!=null){
                 Snapshot old=read(previous.optLong("id"));store.recordPresentation(FeedBatch.first(SourceFilter.apply(old.rows,sourceFilter)),System.currentTimeMillis());
                 long next=store.presentationSnapshot(id,sourceFilter,Collections.emptyList(),System.currentTimeMillis());
-                // A fresh launch may advance to new recommendations, but an
-                // exhausted window must retain its last actual screen.
-                if(next>0&&!SourceFilter.apply(read(next).rows,sourceFilter).isEmpty())id=next;
+                // Advance on launch only when the next page is complete. Do not
+                // trade a usable cached page for a short tail of the old rotation.
+                if(next>0&&SourceFilter.apply(read(next).rows,sourceFilter).size()>=FeedBatch.SIZE)id=next;
+                else if(id>0&&SourceFilter.apply(read(id).rows,sourceFilter).size()<FeedBatch.SIZE){
+                    Snapshot filled=completeNextPage(next>0?next:id,sourceFilter,"newest".equals(previous.optString("mode")));
+                    if(filled.id>0)id=filled.id;
+                }
             }
             return read(id);
         },loaded->{ready=true;accept(loaded,false);readSources();readInterestSetup();maybeStart();if(!loading)scheduleRecommendation(false);});
@@ -357,9 +465,7 @@ final class DiscoveryController implements AutoCloseable {
             catch(Exception ex){main.post(()->{if(!closed&&generation==feedGeneration&&refreshRequest==explicitRefreshEpoch&&failureCurrent.getAsBoolean()){loading=false;cancelExplicitRefresh();if(recommendationState.phase==RecommendationState.Phase.RUNNING){cancelRecommendation();recommendationStatus(RecommendationState.Phase.PAUSED,"本机内容暂时无法更新，请稍后重试");}state();listener.error("本机内容暂时无法更新，请稍后重试");}});}});
     }
     private Snapshot read(long id)throws Exception{
-        Snapshot result=new Snapshot();result.turn=store.balanceTurn();
-        JSONArray feedback=store.profile(System.currentTimeMillis()).getJSONArray("feedback");
-        result.preference=new PlatformPreference(feedback);result.keywords=TopicKeywords.active(feedback);
+        Snapshot result=new Snapshot();result.pages=store.recommendationPages();
         result.id=id;result.info=store.snapshotInfo(id);result.rows=new ArrayList<>();
         if(result.info!=null)for(int start=0;start<result.info.getInt("count");start+=200)result.rows.addAll(store.readSnapshot(id,200,start));
         result.rows=store.unread(result.rows);result.future=SourceFilter.apply(store.unpresented(result.rows,System.currentTimeMillis()),result.info==null?"all":result.info.optString("filter"));result.remaining=result.future.size();
@@ -395,40 +501,59 @@ final class DiscoveryController implements AutoCloseable {
     private void accept(Snapshot next,boolean keepAnchor){accept(next,keepAnchor,()->{});}
     private void accept(Snapshot next,boolean keepAnchor,Runnable drawn){
         if(explicitRefreshRunning){
+            if(expireRefreshAdmissionIfDue())return;
             admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};
-            if(autoRefresh&&next.info!=null&&!ReaderStartup.pending()
-                    &&RecommendationPolicy.restriction(activity).isEmpty()
+            if(autoRefresh&&next.info!=null
                     &&!SourceFilter.apply(next.rows,SourceFilter.source(next.info.optString("filter"))).isEmpty()){
                 cancelRecommendation();
                 admission=next;admissionAnchor=false;afterAdmission=drawn;refreshAdmission=true;
-                refreshAdmissionStarted=SystemClock.elapsedRealtime();
-                restoreAdmission();cacheAcceptedBatch(true);tryAdmission();
+                if(refreshAdmissionStarted==0){
+                    refreshAdmissionStarted=SystemClock.elapsedRealtime();
+                    refreshAdmissionGoal=Math.min(FeedBatch.SIZE,
+                            SourceFilter.apply(latestUnread(next.rows),next.info.optString("filter")).size());
+                }
+                cacheAcceptedBatch(true);tryAdmission();
+                if(admission!=null&&!admissionCommitting)restoreAdmission();
                 return;
             }
+            if(refreshAdmissionGoal>0&&next.info!=null
+                    &&SourceFilter.apply(latestUnread(next.rows),next.info.optString("filter")).size()<refreshAdmissionGoal){
+                cancelExplicitRefresh();state();listener.error("下一批内容不足，已保留当前内容");return;
+            }
+            if(expireRefreshAdmissionIfDue())return;
+            finishRefreshAdmission();
             anchor="";position=0;offset=0;listener.newPresentation();publish(next,false);listener.beforeFeedDraw(drawn);return;
         }
         if(!autoRefresh||next.info==null||next.rows.isEmpty()
                 ||SourceFilter.apply(next.rows,SourceFilter.source(next.info.optString("filter"))).isEmpty()){
             publish(next,keepAnchor);listener.beforeFeedDraw(drawn);return;
         }
-        // A cold/restored native feed must remain usable even when optional reader
-        // warmup, resource policy or network acquisition cannot prepare every body.
-        // Warmup may prepare future refreshes, but cannot replace this visible screen.
-        boolean initial=rows.isEmpty();
-        if(initial){publish(next,keepAnchor);listener.beforeFeedDraw(drawn);return;}
+        boolean starting=rows.isEmpty()&&firstScreenAdmissionStarted<0;
         admission=next;admissionAnchor=keepAnchor;afterAdmission=drawn;admissionEpoch++;admissionCommitting=false;
-        state();tryAdmission();if(!admissionCommitting)restoreAdmission();
+        if(starting){
+            firstScreenAdmissionStarted=SystemClock.elapsedRealtime();
+            main.postDelayed(firstScreenTimeout,REFRESH_FILL_MS);
+            main.postDelayed(firstScreenTimeout,FIRST_SCREEN_WAIT_MS);
+        }
+        state();
+        // Draw the native shell first so deferred WebView setup can start.
+        if(starting){exhausted(false);listener.nativeShellReady();}
+        tryAdmission();if(admission!=null&&!admissionCommitting)restoreAdmission();
+    }
+    private List<FeedStore.Row> latestUnread(List<FeedStore.Row> candidates){
+        return new ArticleReadHistory(activity,ArticleReadHistory.database(activity,
+                activity.getIntent().getStringExtra("test_database"))).unread(candidates);
     }
     private void publish(Snapshot next,boolean keepAnchor){
-        if(next.info==null)return;
-        updateActiveKeywords(next.keywords);
-        checkedVisibleKeywords.clear();
-        snapshot=next.id;allRows=new ArticleReadHistory(activity,ArticleReadHistory.database(activity,activity.getIntent().getStringExtra("test_database"))).unread(next.rows);
+        if(next.info!=null)publish(next,keepAnchor,latestUnread(next.rows));
+    }
+    private void publish(Snapshot next,boolean keepAnchor,List<FeedStore.Row> unread){
+        configureWindow(next.pages);
+        snapshot=next.id;allRows=unread;
         sourceFilter=SourceFilter.source(next.info.optString("filter"));
         List<FeedStore.Row> eligible=SourceFilter.apply(allRows,sourceFilter);
-        // If a checked row became read while admission was committing, do not
-        // fill its place from the unverified remainder of the snapshot.
-        if(!next.preparedKeys.isEmpty())eligible.removeIf(row->!next.preparedKeys.contains(FeedReadiness.key(row.candidate)));
+        // Only the page selected by admission may be displayed from this snapshot.
+        if(!next.admittedKeys.isEmpty())eligible.removeIf(row->!next.admittedKeys.contains(FeedReadiness.key(row.candidate)));
         rows=FeedBatch.first(eligible,listener.feedCapacity(eligible));
         visibleMode=next.info.optString("mode");newest="newest".equals(visibleMode);visibleSourceVersion=next.info.optLong("sourceVersion");visibleProfileVersion=next.info.optLong("profileVersion");
         List<Item> publishedItems=new ArrayList<>();for(FeedStore.Row row:rows)publishedItems.add(row.candidate.readerItem());
@@ -440,7 +565,7 @@ final class DiscoveryController implements AutoCloseable {
         pending=0;long accepted=snapshot;boolean balanced="all".equals(sourceFilter)&&!newest;List<FeedStore.Row> delivered=new ArrayList<>(rows);work(()->{store.activateSnapshot(accepted);store.recordPresentation(delivered,System.currentTimeMillis(),balanced);return null;},ignored->{});
         listener.feed(Collections.unmodifiableList(rows),position,offset,newest);exhausted(next.remaining<=rows.size());state();
         viewport(position);
-        if(reserveProfile!=visibleProfileVersion)reserve.clear();reserve.accepted(rows);reserveProfile=visibleProfileVersion;reserve.preference(next.preference);reserve.nextTurn(next.turn+1);reserve.stage(availableBodies(next.future),sourceFilter);
+        if(reserveProfile!=visibleProfileVersion)reserve.clear();reserve.accepted(rows);reserveProfile=visibleProfileVersion;reserve.stage(availableBodies(next.future),sourceFilter);
         cacheAcceptedBatch(explicitRefreshRunning);
     }
     private void prepare(boolean apply){
@@ -455,7 +580,14 @@ final class DiscoveryController implements AutoCloseable {
             return latest;
         },latest->{
             if(generation!=feedGeneration||!foreground||loading)return;
-            if(latest.info==null||!sourceFilter.equals(SourceFilter.normalize(latest.info.optString("filter")))||newest!="newest".equals(latest.info.optString("mode"))){prepare(false);return;}
+            if(latest.info==null||!sourceFilter.equals(SourceFilter.source(latest.info.optString("filter")))||newest!="newest".equals(latest.info.optString("mode"))){
+                // The first source may have opened admission before the other boards finished.
+                // Keep its body proofs, but rebuild against the now-complete candidate set.
+                if(firstScreenAdmissionStarted>=0&&rows.isEmpty()){
+                    admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};
+                }
+                prepare(false);return;
+            }
             // An earlier partial batch may already represent every committed
             // source. Reuse it; a final failure is not a new content update.
             if(latest.id!=snapshot){pending=latest.id;stageReserve(pending);if(rows.isEmpty())applyPending(false);else{state();viewport(viewport);}}
@@ -463,7 +595,7 @@ final class DiscoveryController implements AutoCloseable {
         });
     }
     private void prepare(boolean apply,boolean retainOrder){
-        if(apply&&admission!=null){admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};}
+        if(apply&&admission!=null){finishFirstScreenAdmission();admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};}
         if(!apply&&admission!=null){bodySupplyQueued=true;return;}
         if(!apply&&explicitRefreshRunning){main.removeCallbacks(partialSupply);main.postDelayed(partialSupply,250);return;}
         cancelBodySupply();readInterestSetup();
@@ -503,9 +635,28 @@ final class DiscoveryController implements AutoCloseable {
         });
         return FeedReserve.preferReadyWithinSources(plan,cached);
     }
+    private Snapshot completeNextPage(long id,String filter,boolean latest)throws Exception{
+        if(id<=0)return new Snapshot();
+        Snapshot next=read(id);
+        int remaining=SourceFilter.apply(next.rows,filter).size();
+        if(remaining>=FeedBatch.SIZE)return next;
+        long rebuilt=build(latest);
+        if(rebuilt<=0)return next;
+        FeedStore.RefreshFallback fallback=store.advanceOrRecycle(rebuilt,filter,System.currentTimeMillis());
+        if(fallback.snapshot<=0)return next;
+        Snapshot filled=read(fallback.snapshot);
+        if(SourceFilter.apply(filled.rows,filter).size()<=remaining)return next;
+        filled.replayed=fallback.replayed;
+        return filled;
+    }
     /** Rotate immediately, giving prepared bodies priority within the planned rotation. */
     void refreshRecommendations(){
         if(closed||!foreground||!ready||!feedPage||explicitRefreshRunning)return;
+        if(rows.isEmpty()){
+            if(admission==null)refresh();
+            else{cacheAction();tryAdmission();if(admission!=null&&!admissionCommitting)restoreAdmission();}
+            return;
+        }
         if(recommendationExhausted&&pending<=0){
             recycleRecommendations();
             return;
@@ -519,7 +670,7 @@ final class DiscoveryController implements AutoCloseable {
             work(()->{
                 long next=store.presentationSnapshot(id,filter,planned,System.currentTimeMillis());
                 if(next<0){long rebuilt=build(latest);if(rebuilt>0)next=store.presentationSnapshot(rebuilt,filter,planned,System.currentTimeMillis());}
-                return next>0?read(next):new Snapshot();
+                return completeNextPage(next,filter,latest);
             },next->{
                 if(request!=explicitRefreshEpoch)return;
                 if(generation!=feedGeneration||!foreground||!feedPage){explicitRefreshing(false);return;}
@@ -570,7 +721,7 @@ final class DiscoveryController implements AutoCloseable {
                     JSONObject info=store.snapshotInfo(refreshed);
                     if(info!=null&&info.optLong("profileVersion")==plannedProfile){long promoted=store.promoteReserve(refreshed,filter,preferred,System.currentTimeMillis());if(promoted>0)refreshed=promoted;}
                 }
-                return refreshed>0?read(refreshed):new Snapshot();
+                return completeNextPage(refreshed,filter,latest);
             }catch(Exception failure){return new Snapshot();}
         },next->{
             if(request!=explicitRefreshEpoch)return;
@@ -594,7 +745,7 @@ final class DiscoveryController implements AutoCloseable {
         });
     }
     private void finishExhaustedRefresh(){
-        explicitRefreshing(false);exhausted(true);recycleRecommendations();
+        explicitRefreshing(false);exhausted(true);listener.error("暂无可读的新内容");
     }
     private void recycleRecommendations(){
         cacheAction();explicitRefreshing(true);long request=++explicitRefreshEpoch;int generation=feedGeneration;String filter=sourceFilter;boolean latest=newest;
@@ -611,20 +762,25 @@ final class DiscoveryController implements AutoCloseable {
             if(request!=explicitRefreshEpoch)return;
             if(generation!=feedGeneration||!foreground||!feedPage){explicitRefreshing(false);return;}
             if(next.info==null){explicitRefreshing(false);listener.error("本次更新暂未完成，已保留当前内容");return;}
-            accept(next,false,()->{if(request!=explicitRefreshEpoch)return;explicitRefreshing(false);if(next.replayed)listener.error("暂无新内容");if(collect&&foreground&&feedPage)refresh();});
+            accept(next,false,()->{if(request!=explicitRefreshEpoch)return;explicitRefreshing(false);if(next.replayed)listener.error("已轮换未读内容");if(collect&&foreground&&feedPage)refresh();});
         });
     }
     private void exhausted(boolean value){recommendationExhausted=value;listener.exhausted(value);}
     private void explicitRefreshing(boolean running){
         if(explicitRefreshRunning==running)return;
         explicitRefreshRunning=running;
-        if(running)refreshAdmissionRecovered=false;
+        if(running){
+            refreshAdmissionRecovered=false;refreshAdmissionStarted=0;refreshAdmissionGoal=0;
+            refreshRequestedAt=SystemClock.elapsedRealtime();
+            if(autoRefresh)main.postDelayed(refreshAdmissionTimeout,REFRESH_LIMIT_MS);
+        }else{
+            refreshRequestedAt=0;main.removeCallbacks(refreshAdmissionTimeout);
+        }
         listener.refreshWork(running);
     }
     private void cancelExplicitRefresh(){
         explicitRefreshEpoch++;
-        main.removeCallbacks(refreshAdmissionTick);
-        refreshAdmission=false;
+        finishRefreshAdmission();
         if(explicitRefreshRunning&&admission!=null){admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};}
         explicitRefreshing(false);
     }
@@ -682,14 +838,33 @@ final class DiscoveryController implements AutoCloseable {
             });recommendation.requestComparison().start();
         },()->epoch==recommendationEpoch&&trialFailure!=null&&foreground);
     }
-    ContentCategory categoryFilter(){return SourceFilter.category(sourceFilter);}
+    int recommendationPages(){return recommendationPages;}
+    void setRecommendationPages(int pages){
+        RecommendationWindow.sizeForPages(pages);
+        cancelExplicitRefresh();finishFirstScreenAdmission();pausePreload();cancelRecommendation();
+        admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};
+        reserveRequest++;feedGeneration++;pending=0;
+        work(()->store.setRecommendationPages(pages),changed->{
+            if(!changed)return;
+            configureWindow(pages);
+            prepare(true);
+            listener.error("已设置为 "+pages+" 页，共 "+windowSize()+" 条");
+        });
+    }
+    private void configureWindow(int pages){
+        if(pages==recommendationPages)return;
+        recommendationPages=pages;
+        reserve.configurePages(pages);
+    }
+    private int windowSize(){return RecommendationWindow.sizeForPages(recommendationPages);}
+    private int warmupLimit(){return Math.min(FeedReserve.CAPACITY,
+            Math.max(windowSize(),admission==null?FeedBatch.SIZE:2*FeedBatch.SIZE));}
     void filterSource(String selected){
         cacheWindow.reset();
-        filterSelection(SourceFilter.combine(selected,ContentCategory.ALL));
+        filterSelection(selected);
     }
-    void filterCategory(ContentCategory selected){filterSelection(SourceFilter.combine(sourceFilter(),selected));}
     private void filterSelection(String selected){
-        String filter=SourceFilter.normalize(selected);if(filter.equals(sourceFilter))return;
+        String filter=SourceFilter.source(selected);if(filter.equals(sourceFilter))return;
         pausePreload();cancelRecommendation();sourceFilter=filter;int generation=++feedGeneration;pending=0;
         List<FeedStore.Row> frozen=new ArrayList<>(allRows);String mode=visibleMode;long source=visibleSourceVersion,profile=visibleProfileVersion;
         anchor="";position=0;offset=0;
@@ -719,7 +894,7 @@ final class DiscoveryController implements AutoCloseable {
     void refresh(){refresh(HotSourceCatalog.HOT);}
     void refresh(Collection<Source> targets){if(!ready||!foreground)return;cacheAction();lastPoolRefresh=SystemClock.elapsedRealtime();armPoolUpdate();main.removeCallbacks(partialSupply);feedGeneration++;pending=0;pausePreload();cancelRecommendation();loading=true;state();collector.refresh(targets);}
     void retryBrowser(Source source){if(!ready||!foreground)return;main.removeCallbacks(partialSupply);feedGeneration++;pending=0;pausePreload();cancelRecommendation();loading=true;state();collector.retryInBrowser(source);}
-    void stop(){if(!foreground)return;main.removeCallbacks(poolUpdate);reserveRequest++;progressEpoch++;cancelExplicitRefresh();cacheWindow.stop();foreground=false;cacheBatchKey="";cancelBodySupply();prefetchBudget.clear();stopCachePolicy();main.removeCallbacks(expirePrefetch);main.removeCallbacks(partialSupply);feedGeneration++;pending=0;pausePreload();cancelRepair();cancelRecommendation();collector.cancel();loading=false;state();persistAnchor();}
+    void stop(){if(!foreground)return;main.removeCallbacks(poolUpdate);reserveRequest++;progressEpoch++;cancelExplicitRefresh();if(firstScreenAdmissionStarted>=0){finishFirstScreenAdmission();admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};}cacheWindow.stop();foreground=false;cacheBatchKey="";cancelBodySupply();prefetchBudget.clear();stopCachePolicy();main.removeCallbacks(expirePrefetch);main.removeCallbacks(partialSupply);feedGeneration++;pending=0;pausePreload();cancelRepair();cancelRecommendation();collector.cancel();loading=false;state();persistAnchor();}
     void remember(int position,int offset){this.position=position;this.offset=offset;anchor=position>=0&&position<rows.size()?rows.get(position).eventId:"";}
     private void persistAnchor(){long id=snapshot;String value=anchor;int y=offset;if(id>0)work(()->{store.anchor(id,value,y);return null;},ignored->{});}
     private void state(){listener.state(loading||admission!=null,pending>0);}
@@ -729,57 +904,6 @@ final class DiscoveryController implements AutoCloseable {
         pausePreload();
         String id=UUID.randomUUID().toString();boolean enough="ENOUGH".equals(action),block="BLOCK".equals(action);feedGeneration++;pending=0;state();
         cancelRecommendation();work(()->store.feedback(id,action,enough||block?"event":"sample",enough||block?EventTargets.capture(row,enough):CandidateOrder.versionTarget(row.candidate),System.currentTimeMillis(),null,row.candidate.modelText(),row.candidate.source),ignored->{prepare(true,enough||block);listener.error(block?"已屏蔽这条内容，可在反馈记录中撤销":"已记下，可在偏好中撤销");});
-    }
-    void excludeContent(String scope,String target,String label,Source source){
-        pausePreload();cancelRecommendation();feedGeneration++;pending=0;state();
-        work(()->{
-            long now=System.currentTimeMillis();
-            store.feedback(UUID.randomUUID().toString(),"BLOCK",scope,target,now,null,label,source);
-            return TopicKeywords.active(store.activeFeedback(now));
-        },keywords->{
-            updateActiveKeywords(keywords);prepare(true,true);
-            listener.error("已记下，可在反馈记录中撤销");
-        });
-    }
-    void excludeKeyword(HotCandidate candidate,String phrase){
-        String term=TopicKeywords.key(phrase);
-        if(!term.isEmpty())excludeTopicRule(candidate,"keyword",term,phrase);
-    }
-    void excludeEditorialTopic(HotCandidate candidate,EditorialTopic topic){
-        excludeTopicRule(candidate,"editorial_topic",TopicKeywords.topicKey(topic),topic.label);
-    }
-    private void excludeTopicRule(HotCandidate candidate,String scope,String term,String label){
-        pausePreload();cancelRecommendation();feedGeneration++;pending=0;state();
-        Set<HotCandidate> visible=new LinkedHashSet<>();
-        for(FeedStore.Row row:rows)visible.addAll(row.entries);
-        ArticleSessionSnapshot.run(()->{
-            ArticleDiskCache disk=new ArticleDiskCache(activity);
-            String namespace=disk.namespace();boolean offline=cacheOffline();
-            Map<String,String> sessions=new HashMap<>();
-            for(HotCandidate row:visible)sessions.put(row.id,ArticleDiskCache.session(row.originalUrl));
-            work(()->{
-                long now=System.currentTimeMillis();
-                store.feedback(UUID.randomUUID().toString(),"BLOCK",scope,term+"@"+candidate.id,now,null,label,null);
-                Set<String> justAdded=Set.of(term);
-                for(HotCandidate row:visible){
-                    ArticleDiskCache.Hit hit=disk.read(row.originalUrl,namespace,sessions.get(row.id),offline,now);
-                    if(hit!=null)indexKeywordHits(row,hit.document,justAdded);
-                }
-                return TopicKeywords.active(store.activeFeedback(now));
-            },words->{
-                updateActiveKeywords(words);prepare(true,true);
-                listener.error("已在全部平台不推荐「"+label+"」");
-            });
-        });
-    }
-    private void updateActiveKeywords(Set<String> words){
-        if(!activeKeywords.equals(words)){activeKeywords=words;checkedVisibleKeywords.clear();}
-    }
-    private Set<String> indexKeywordHits(HotCandidate candidate,Document document,Set<String> words){
-        if(!ArticleVersion.matches(candidate.readerItem(),document))return Set.of();
-        Set<String> hits=TopicKeywords.matches(candidate,ArticleTopicText.from(document),words);
-        if(!hits.isEmpty())store.recordKeywordMatches(candidate,hits);
-        return hits;
     }
     void platformFeedback(Source source,boolean more){
         pausePreload();cancelRecommendation();feedGeneration++;pending=0;state();
@@ -798,12 +922,11 @@ final class DiscoveryController implements AutoCloseable {
     }
     void undo(String id){
         cancelRecommendation();feedGeneration++;pending=0;
-        work(()->{
-            long now=System.currentTimeMillis();store.undo(id,now);
-            return TopicKeywords.active(store.activeFeedback(now));
-        },words->{updateActiveKeywords(words);prepare(true);listener.error("已撤销这条反馈");});
+        work(()->store.undo(id,System.currentTimeMillis()),ignored->{
+            prepare(true);listener.error("已撤销这条反馈");
+        });
     }
-    void resetProfile(){cancelRecommendation();feedGeneration++;pending=0;work(()->{store.resetProfile();return null;},ignored->{updateActiveKeywords(Set.of());prepare(true);listener.error("已重置偏好");});}
+    void resetProfile(){cancelRecommendation();feedGeneration++;pending=0;work(()->{store.resetProfile();return null;},ignored->{prepare(true);listener.error("已重置偏好");});}
     void clearRecommendationCache(){
         storageSpace=null;
         pausePreload();
@@ -871,7 +994,7 @@ final class DiscoveryController implements AutoCloseable {
             for(HotCandidate member:accepted){ArticleProgressBinding.Scope scope=scopes.get(member.id);if(scope!=null&&scope.current())try{history.presented(member.id,scope.key,at,System.currentTimeMillis());}catch(RuntimeException ignored){/* Exposure facts remain committed if derivative body storage fails. */}}
         }catch(RuntimeException ignored){/* Fail open as unseen; never invent feedback or retry in the background. */}});
     }
-    void feedPage(boolean value){if(value&&!feedPage)cacheAction();feedPage=value;armPoolUpdate();if(!value){progressEpoch++;cancelExplicitRefresh();pausePreload();cancelRecommendation();}else viewport(viewport);}
+    void feedPage(boolean value){if(value&&!feedPage)cacheAction();feedPage=value;armPoolUpdate();if(!value){progressEpoch++;cancelExplicitRefresh();pausePreload();cancelRecommendation();}else{tryAdmission();if(admission!=null&&!admissionCommitting)restoreAdmission();viewport(viewport);}}
     private void cacheAction(){
         if(closed||!foreground)return;
         prefetchBudget.action(SystemClock.elapsedRealtime());watchCachePolicy();
@@ -880,8 +1003,15 @@ final class DiscoveryController implements AutoCloseable {
     private void armPrefetchExpiry(){main.removeCallbacks(expirePrefetch);main.postDelayed(expirePrefetch,prefetchBudget.remaining(SystemClock.elapsedRealtime()));}
     private List<FeedStore.Row> cacheRows(){
         List<FeedStore.Row> selected=new ArrayList<>(rows);Set<String> ids=new HashSet<>();for(FeedStore.Row row:rows)ids.add(row.eventId);
-        for(FeedStore.Row row:admissionPool())if(ids.add(row.eventId))selected.add(row);
-        for(FeedStore.Row row:reserve.future())if(ids.add(row.eventId))selected.add(row);
+        int limit=warmupLimit();
+        for(FeedStore.Row row:admissionPool()){
+            if(selected.size()>=limit)break;
+            if(ids.add(row.eventId))selected.add(row);
+        }
+        for(FeedStore.Row row:reserve.future()){
+            if(selected.size()>=limit)break;
+            if(ids.add(row.eventId))selected.add(row);
+        }
         return selected;
     }
     private void cacheAcceptedBatch(boolean force){
@@ -890,8 +1020,9 @@ final class DiscoveryController implements AutoCloseable {
     private void cacheBatchSnapshot(boolean force){
         if(!autoRefresh||closed||!foreground||!feedPage||(rows.isEmpty()&&admission==null)||ReaderStartup.pending())return;
         StringBuilder identity=new StringBuilder();Set<String> keep=new HashSet<>();List<Item> retainedItems=new ArrayList<>();
-        for(FeedStore.Row row:cacheRows()){Item item=row.candidate.readerItem();identity.append(item.source.name()).append('|').append(item.url).append('@').append(ArticleVersion.hash(item)).append('\n');keep.add(item.url);retainedItems.add(item);}
-        listener.prepareTopics(cacheRows());
+        List<FeedStore.Row> cacheRows=cacheRows();
+        for(FeedStore.Row row:cacheRows){Item item=row.candidate.readerItem();identity.append(item.source.name()).append('|').append(item.url).append('@').append(ArticleVersion.hash(item)).append('\n');keep.add(item.url);retainedItems.add(item);}
+        listener.prepareTopics(cacheRows);
         String key=HotCandidate.hash(identity.toString());if(!force&&key.equals(cacheBatchKey)){
             // Publishing releases the previous screen's disk pins even when
             // the prefetch window is unchanged. Prune without renewing its lease.
@@ -901,7 +1032,7 @@ final class DiscoveryController implements AutoCloseable {
         // Replanning must not restart a still-eligible slow acquisition on each
         // language/source callback. offer() cancels only bodies outside the new window.
         prefetchEpoch++;main.removeCallbacks(preparedImages);cancelPrefetchTick();imagePreloader.pause();
-        if(grant){prefetchBudget.reserve(SystemClock.elapsedRealtime(),FeedReserve.CAPACITY);watchCachePolicy();armPrefetchExpiry();}
+        if(grant){prefetchBudget.reserve(SystemClock.elapsedRealtime(),warmupLimit());watchCachePolicy();armPrefetchExpiry();}
         retainCachedBodies(retainedItems,keep,true);
         schedulePrefetchTick(0);
     }
@@ -932,17 +1063,6 @@ final class DiscoveryController implements AutoCloseable {
         if(closed||document.cachedSession==null||!document.cachedSession.equals(ArticleDiskCache.session(item.url))||!new ArticleDiskCache(activity).namespace().equals(document.cachedNamespace)||!item.url.equals(document.url))return;
         imagePreloader.prepared(item,document);main.removeCallbacks(preparedImages);main.post(preparedImages);
         HotCandidate prepared=preparedCandidate(item);
-        if(prepared!=null&&!activeKeywords.isEmpty()&&admission==null&&!explicitRefreshRunning
-                &&rows.stream().anyMatch(row->row.candidate.id.equals(prepared.id))
-                &&ArticleVersion.matches(item,document)
-                &&checkedVisibleKeywords.add(FeedReadiness.key(prepared)+"@"+document.cachedAt)){
-            Set<String> words=activeKeywords;
-            String text=ArticleTopicText.from(document);
-            work(()->{
-                Set<String> hits=TopicKeywords.matches(prepared,text,words);
-                return !hits.isEmpty()&&store.recordKeywordMatches(prepared,hits);
-            },changed->{if(changed&&admission==null&&!explicitRefreshRunning)prepare(true,true);});
-        }
         if(prepared!=null&&ArticleVersion.readableCached(item,document,System.currentTimeMillis(),cacheOffline())&&TopicBundle.initialReady(document)&&!document.filteredVideo&&!document.loginRequired&&!document.sourceUnavailable){
             String key=FeedReadiness.key(prepared),scope=bodyScope(prepared),verifyKey=key+"|"+scope;
             if(!readiness.ready(prepared,scope,System.currentTimeMillis(),cacheAge())&&verifying.add(verifyKey)){
@@ -1007,24 +1127,36 @@ final class DiscoveryController implements AutoCloseable {
         for(int n:cacheWindow.positions(rows.size(),viewport,visibleCount,SystemClock.elapsedRealtime()))
             current.add(rows.get(n).candidate.readerItem());
         int viewportSize=Math.min(Math.max(1,visibleCount),rows.size()-Math.min(viewport,Math.max(0,rows.size()-1)));
-        List<FeedStore.Row> planned=new ArrayList<>(admissionPool());
+        List<FeedStore.Row> admitting=admissionPool();
+        List<FeedStore.Row> planned=new ArrayList<>(admitting);
         planned.addAll(reserve.future());
         List<Item> future=new ArrayList<>();
         Set<String> seen=new HashSet<>();
-        for(FeedStore.Row row:planned)if(seen.add(row.eventId))future.add(row.candidate.readerItem());
-        int nextSize=Math.min(future.size(),FeedBatch.SIZE);
-        java.util.function.Predicate<Source> browser=source->SourceSession.usesWeb(activity,source);
+        int limit=warmupLimit();
+        int admittingCount=0;
+        for(int n=0;n<planned.size()&&future.size()+current.size()<limit;n++){
+            FeedStore.Row row=planned.get(n);
+            if(!seen.add(row.eventId))continue;
+            future.add(row.candidate.readerItem());
+            if(n<admitting.size())admittingCount++;
+        }
+        boolean urgent=refreshAdmission||firstScreenAdmissionStarted>=0;
+        int nextSize=urgent?Math.min(admittingCount,2*FeedBatch.SIZE):Math.min(future.size(),FeedBatch.SIZE);
+        java.util.function.Predicate<Item> browser=item->SourceSession.usesWeb(activity,item);
         List<Item> imageWindow=ArticleWarmupOrder.arrange(current,current.size(),Collections.emptyList(),future,browser);
-        List<Item> bodyWindow=ArticleWarmupOrder.arrange(current,refreshAdmission?0:viewportSize,
-                future.subList(0,nextSize),future.subList(nextSize,future.size()),browser);
+        List<Item> next=future.subList(0,nextSize);
+        List<Item> bodyWindow=ArticleWarmupOrder.arrange(current,urgent?0:viewportSize,
+                next,future.subList(nextSize,future.size()),browser);
+        List<Item> priority=urgent?new ArrayList<>(next):Collections.emptyList();
         int imagePriority=current.size();
         if(listener.preparesTopics()){
             imagePriority-=current.stream().filter(TopicPreparation::supports).count();
             imageWindow.removeIf(TopicPreparation::supports);
             bodyWindow.removeIf(TopicPreparation::supports);
+            if(urgent)priority.removeIf(TopicPreparation::supports);
         }
         imagePreloader.offer(imageWindow,imagePriority);
-        preloader.offer(bodyWindow,FeedReserve.CAPACITY,true);
+        preloader.offer(bodyWindow,limit,true,priority);
     }
     void memoryPressure(){cancelBodySupply();prefetchBudget.clear();stopCachePolicy();main.removeCallbacks(expirePrefetch);cancelRepair();suspendRecommendation("内存紧张，已暂停整理");}
     void suspendRecommendation(String reason){pausePreload();cancelRecommendation();lastRecommendation=SystemClock.elapsedRealtime();recommendationStatus(RecommendationState.Phase.PAUSED,reason);}

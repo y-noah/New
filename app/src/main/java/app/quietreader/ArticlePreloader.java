@@ -82,15 +82,22 @@ final class ArticlePreloader implements AutoCloseable {
         offer(candidates,limit,false);
     }
     void offer(List<Item> candidates,int limit,boolean immediate){
+        offer(candidates,limit,immediate,Collections.emptyList());
+    }
+    void offer(List<Item> candidates,int limit,boolean immediate,List<Item> urgent){
         if(closed||reserved||foreground!=null||retainedForeground)return;
         speculationAllowed=true;
         queue.clear();
         Set<String> seen=new HashSet<>();
         int bounded=Math.max(1,Math.min(app.quietreader.discovery.FeedReserve.CAPACITY,limit));
         for(Item item:candidates){if(seen.add(attemptKey(item)))queue.add(item);if(queue.size()==bounded)break;}
-        if(active!=null&&queue.stream().noneMatch(i->ArticleVersion.sameRequest(i,active)||wholeTopics&&i.url.equals(active.url)))cancelActive();
+        if(active!=null&&(queue.stream().noneMatch(this::keepsActive)
+                ||!urgent.isEmpty()&&urgent.stream().noneMatch(this::keepsActive)))cancelActive();
         if(policyWatch==null){policyWatch=new app.quietreader.ai.RecommendationPolicy.Watch(activity,reason->pause());policyWatch.start();}
         main.removeCallbacks(pump);main.postDelayed(pump,immediate?0:350);
+    }
+    private boolean keepsActive(Item item){
+        return ArticleVersion.sameRequest(item,active)||wholeTopics&&item.url.equals(active.url);
     }
     private final Runnable pump=this::next;
     private boolean cachedVersion(Item item,Document document){return ArticleVersion.readableCached(item,document,System.currentTimeMillis(),repo.offline());}
@@ -106,7 +113,7 @@ final class ArticlePreloader implements AutoCloseable {
         int remaining=Math.min(2,queue.size()+TiebaTopic.MAX_POSTS);long earliest=Long.MAX_VALUE;
         while(remaining-->0&&!queue.isEmpty()){
             Item item=queue.removeFirst();Attempt previous=attempted.get(attemptKey(item));
-            if(!item.source.readable()||!item.source.unifiedReading()||item.video||VideoPolicy.url(item.source,item.url)||!UrlPolicy.belongs(item.source,item.url)||item.url.equals(item.source.login)||item.url.equals(item.source.endpoint)||(!revalidateHidden&&repo.hiddenVideo(item)))continue;
+            if(item.video||VideoPolicy.url(item.source,item.url)||!UrlPolicy.belongs(item.source,item.url)||item.url.equals(item.source.login)||item.url.equals(item.source.endpoint)||(!revalidateHidden&&repo.hiddenVideo(item)))continue;
             ArticleSession session=new ArticleSession(activity,item);
             boolean refreshHidden=revalidateHidden&&repo.hiddenVideo(item);
             // A URL-only marker has no metadata version. Recheck the source instead of

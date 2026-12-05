@@ -10,16 +10,22 @@ public final class FeedReserve {
     private final LinkedHashSet<String> presented=new LinkedHashSet<>();
     private List<FeedStore.Row> future=Collections.emptyList();
     private String filter="all";
-    private PlatformPreference preference;
-    private long nextTurn;
-    public void nextTurn(long value){nextTurn=value;}
-    public void preference(PlatformPreference value){preference=value;}
+    private int futureLimit=CAPACITY-FeedBatch.SIZE;
+
+    public void configurePages(int pages){
+        int limit=RecommendationWindow.sizeForPages(pages)-FeedBatch.SIZE;
+        if(limit==futureLimit)return;
+        futureLimit=limit;
+        clear();
+        presented.clear();
+    }
     public void accepted(List<FeedStore.Row> visible){
         for(FeedStore.Row row:visible)for(HotCandidate member:row.entries)presented.add(member.id);
         while(presented.size()>2500)presented.remove(presented.iterator().next());
     }
     public void stage(List<FeedStore.Row> ordered,String selected){
-        if(!filter.equals(SourceFilter.normalize(selected)))clear();filter=SourceFilter.normalize(selected);
+        if(!filter.equals(SourceFilter.source(selected)))clear();filter=SourceFilter.source(selected);
+        if(futureLimit==0){clear();return;}
         List<FeedStore.Row> next=new ArrayList<>();Set<String> used=new HashSet<>(presented);
         List<FeedStore.Row> eligible=SourceFilter.apply(ordered,selected);
         Map<String,FeedStore.Row> available=new HashMap<>();for(FeedStore.Row row:eligible)available.put(row.eventId,row);
@@ -35,15 +41,15 @@ public final class FeedReserve {
 
         }
         next=FeedSourceBalance.spread(next);
-        future=Collections.unmodifiableList(new ArrayList<>(next.subList(0,Math.min(next.size(),FeedBatch.SIZE*ROUNDS))));
+        future=Collections.unmodifiableList(new ArrayList<>(next.subList(0,Math.min(next.size(),futureLimit))));
     }
     public List<FeedStore.Row> future(){return future;}
     public List<String> next(String selected){
-        if(!filter.equals(SourceFilter.normalize(selected)))return Collections.emptyList();
+        if(!filter.equals(SourceFilter.source(selected)))return Collections.emptyList();
         List<String> ids=new ArrayList<>();for(FeedStore.Row row:future){ids.add(row.eventId);if(ids.size()==FeedBatch.SIZE)break;}return ids;
     }
     public List<FeedStore.Row> plan(String selected){
-        return filter.equals(SourceFilter.normalize(selected))?new ArrayList<>(future):Collections.emptyList();
+        return filter.equals(SourceFilter.source(selected))?new ArrayList<>(future):Collections.emptyList();
     }
     /** Prepared bodies can advance within a source's slots without taking another source's share. */
     public static List<FeedStore.Row> preferReadyWithinSources(List<FeedStore.Row> plan,Set<String> ready){

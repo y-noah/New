@@ -1,9 +1,0 @@
-Media Topics NewsCodes
-Copyright International Press Telecommunications Council (IPTC).
-https://www.iptc.org/std/NewsCodes/treeview/mediatopic/mediatopic-zh-Hans.html
-Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
-
-Quiet Reader incorporates selected Simplified Chinese Media Topics
-labels, adapts selected wording, and applies its own matching rules.
-Source vocabulary identifiers are listed next to each mapped label
-in EditorialTopic.

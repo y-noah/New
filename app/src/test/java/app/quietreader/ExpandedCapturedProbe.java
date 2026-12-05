@@ -5,7 +5,7 @@ import static app.quietreader.Models.*;
 public final class ExpandedCapturedProbe {
  public static void main(String[] args)throws Exception{
   Path dir=Path.of(args[0]);
-  for(Source s:new Source[]{Source.BAIDU,Source.V2EX,Source.SSPAI,Source.BILIBILI,Source.XHS}){
+  for(Source s:new Source[]{Source.BAIDU,Source.V2EX,Source.SSPAI}){
    String raw=new String(Files.readAllBytes(dir.resolve(s==Source.V2EX?"v2ex-hot.html":s.name().toLowerCase(Locale.ROOT)+".txt")),java.nio.charset.StandardCharsets.UTF_8);List<Item> rows=SourceParser.list(s,raw);
    System.out.println(s+" count="+rows.size()+" title="+rows.get(0).title);
    if(rows.size()<5)throw new AssertionError(s+" unexpectedly short board");

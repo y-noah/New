@@ -28,10 +28,10 @@ final class BoardCommitProbe {
         AtomicInteger callbacks=new AtomicInteger();List<Item> rows=new ArrayList<>();String[] error={""};
         try{
             activity=test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_skip_fetch",true).putExtra("test_database",database).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));Activity owner=activity;
-            String row="<div><a href='https://www.douyin.com/hot/123456'><h3>合成热榜条目</h3></a><span>100万 热度</span></div>";
+            String row="<div><a href='https://tieba.baidu.com/hottopic/browse/hottopic?topic_id=99123&amp;topic_name=合成热榜条目'>合成热榜条目</a></div>";
             String html="<!doctype html><meta charset=utf-8><body>"+(hydration?"<div id='rows'></div><script>setTimeout(function(){document.getElementById('rows').innerHTML="+org.json.JSONObject.quote(row)+"},3000)</script>":row)+"<script async src='/__qr_stalled.js'></script></body>";
             test.runOnMainSync(()->{try{
-                board[0]=new DynamicBoard(owner,Source.DOUYIN,new Repository.Result<List<Item>>(){public void success(List<Item> value){rows.addAll(value);callbacks.incrementAndGet();done.countDown();}public void failure(String why){error[0]=why;callbacks.incrementAndGet();done.countDown();}});
+                board[0]=new DynamicBoard(owner,Source.TIEBA,new Repository.Result<List<Item>>(){public void success(List<Item> value){rows.addAll(value);callbacks.incrementAndGet();done.countDown();}public void failure(String why){error[0]=why;callbacks.incrementAndGet();done.countDown();}});
                 Field field=DynamicBoard.class.getDeclaredField("web");field.setAccessible(true);WebView web=(WebView)field.get(board[0]);WebViewClient delegate=web.getWebViewClient();
                 web.setWebViewClient(new WebViewClient(){
                     @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){

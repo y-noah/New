@@ -17,7 +17,6 @@ public final class SourceParser {
     private static final java.util.regex.Pattern HYBRID_IMAGE_OPEN=java.util.regex.Pattern.compile("!\\[\\]\\(\\s*$"),HYBRID_IMAGE_CLOSE=java.util.regex.Pattern.compile("^\\s*\\)");
     private SourceParser() {}
     public static List<Item> list(Source source,String raw) throws Exception {
-        if(!source.readable())throw new IllegalArgumentException("不支持此榜单来源");
         if(source==Source.INFOQ)return InfoqSource.list(raw);
         if(ChineseFinanceSources.supports(source))return ChineseFinanceSources.list(source,raw);
         if(source==Source.QBITAI||source==Source.LEIPHONE_AI)return AiChineseSources.list(source,raw);
@@ -110,8 +109,6 @@ public final class SourceParser {
         if(ChineseFinanceSources.supports(source))return ChineseFinanceSources.article(source,d,url);
         if(source==Source.HUPU){Document structured=HupuDiscussion.article(d,url);if(structured!=null)return structured;}
         if(source==Source.THEPAPER){d=ThepaperSource.articlePage(d,url);if(d==null){Document unavailable=new Document();unavailable.url=url;unavailable.sourceUnavailable=true;unavailable.notice="尚未取得澎湃文章正文，可在来源页检查访问状态";return unavailable;}}
-        if(source==Source.DOUYIN)return DouyinArticle.article(d,url);
-        if(source==Source.XHS)return XhsArticle.article(d,url);
         if(StructuredSources.supports(source))return StructuredSources.article(source,d,url);
         if(source==Source.CLS)d.select(".related-article-box,.related-article-content-box").remove();
         if(source==Source.WEIBO&&WeiboPost.accessGate(url,d))return WeiboPost.gateDocument(url);

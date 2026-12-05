@@ -62,19 +62,6 @@ public class ArticleCookiesTest {
         for(String other:new String[]{"https://www.zhihu.com/","https://www.zhihu.com/signin","https://www.zhihu.com.evil.test/question/123","https://other.zhihu.com/question/123"})
             assertNotEquals(other,ArticleCookies.fingerprint(other,"_xsrf=first"),ArticleCookies.fingerprint(other,"_xsrf=second"));
     }
-    @Test public void douyinActivityFlagDoesNotChangeAccountIdentity(){
-        for(String url:new String[]{"https://www.douyin.com/hot/123/title","https://www.douyin.com/video/456"}){
-            assertEquals(ArticleCookies.fingerprint(url,"sessionid=account; IsDouyinActive=false"),ArticleCookies.fingerprint(url,"sessionid=account; IsDouyinActive=true"));
-            assertEquals(ArticleCookies.fingerprint(url,null),ArticleCookies.fingerprint(url,"IsDouyinActive=true"));
-            assertEquals(ArticleCookies.fingerprint(url,"sessionid=account; stream_recommend_feed_params=first"),ArticleCookies.fingerprint(url,"sessionid=account; stream_recommend_feed_params=second; IsDouyinActive=true"));
-            for(String key:new String[]{"sessionid","sessionid_ss","passport_csrf_token","unknown_auth","unknown_field","__ac_nonce","__ac_signature","strategyABtestKey"})
-                assertNotEquals(key,ArticleCookies.fingerprint(url,key+"=before; IsDouyinActive=false"),ArticleCookies.fingerprint(url,key+"=after; IsDouyinActive=true"));
-        }
-    }
-    @Test public void activityExceptionIsLimitedToKnownDouyinContentPaths(){
-        for(String url:new String[]{"https://www.douyin.com/","https://www.douyin.com/hot","https://www.douyin.com/login","https://www.douyin.com/hot/123/title/extra","https://www.douyin.com.evil.test/hot/123","https://www.zhihu.com/question/1"})
-            assertNotEquals(url,ArticleCookies.fingerprint(url,"IsDouyinActive=false"),ArticleCookies.fingerprint(url,"IsDouyinActive=true"));
-    }
     @Test public void baiduSearchAccountIdentitySurvivesRequestContextRotation(){
         String url="https://www.baidu.com/s?wd=test";
         assertEquals(ArticleCookies.fingerprint(url,"BDUSS=account; H_PS_645EC=first"),ArticleCookies.fingerprint(url,"BDUSS=account; H_PS_645EC=second"));

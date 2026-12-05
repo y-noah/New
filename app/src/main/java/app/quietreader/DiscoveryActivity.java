@@ -59,7 +59,6 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     private boolean updateAvailable;
     private RecommendationState recommendationState=RecommendationState.INITIAL;
     private Source loginReturn;
-    private HotCandidate sourceReadCandidate;
     private String restoreAnchor;
     private int restorePosition,restoreOffset;
     private HotCandidate startupReadCandidate;
@@ -78,7 +77,6 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         boolean dark=Theme.dark(this);ink=Theme.ink(this);bg=Theme.background(this);accent=Theme.accent(this);
         muted=dark?0xffa5a9b3:0xff717680;paper=dark?0xff1b1d22:0xffffffff;line=dark?0xff2b2d33:0xffe9eaed;
         if(state!=null){page=state.getString("page","feed");restoreAnchor=state.getString("feedAnchor");restorePosition=state.getInt("feedPosition");restoreOffset=state.getInt("feedOffset");try{String source=state.getString("loginReturn");if(source!=null)loginReturn=Source.valueOf(source);}catch(Exception ignored){}}
-        if(state!=null)try{String candidate=state.getString("sourceReadCandidate");if(candidate!=null)sourceReadCandidate=HotCandidate.fromJson(new JSONObject(candidate));}catch(Exception ignored){}
         if(state!=null)sourcesReturnPage="settings".equals(state.getString("sourcesReturnPage"))?"settings":"feed";
         if(!"sources".equals(page)&&!"search".equals(page)&&!settingsPage())page="feed";
         layout();
@@ -227,12 +225,8 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         hideSearchKeyboard();
         if(ReaderStartup.failed()){new AlertDialog.Builder(this).setMessage("阅读器暂时未准备好，可以重试准备。当前列表会保留。").setNegativeButton("取消",null).setPositiveButton("重试准备",(dialog,which)->prepareReader(candidate,true)).show();return;}
         if(ReaderStartup.pending()){prepareReader(candidate,false);return;}
-        openingReader=true;long openedAt=android.os.SystemClock.elapsedRealtime();String preparedToken=prepared==null?null:PreparedTopicHandoff.offer(selected,prepared);remember();String prefetchPlan=controller.readerPrefetchPlan(candidate);String handoff=!candidate.source.unifiedReading()?null:controller.handoff(candidate.readerItem());controller.stop();
-        if(!candidate.source.unifiedReading()){
-            sourceReadCandidate=candidate;LoginActivity.pendingDocument=null;
-            startActivityForResult(new Intent(this,LoginActivity.class).putExtra("source",candidate.source.name()).putExtra("url",candidate.originalUrl).putExtra("reader_item",candidate.readerItem().json().toString()).putExtra("browse",true).putExtra("reader_import",true).putExtra("return_to_discovery",true),202);
-        }
-        else try{startActivity(new Intent(this,MainActivity.class).putExtra("discovery_item",candidate.readerItem().json().toString()).putExtra("discovery_candidate",candidate.json().toString()).putExtra("reader_prefetch_plan",prefetchPlan).putExtra("test_database",getIntent().getStringExtra("test_database")).putExtra("article_handoff",handoff).putExtra("prepared_topic",preparedToken).putExtra("reader_open_started",openedAt).putExtra("direct_reader",true));}
+        openingReader=true;long openedAt=android.os.SystemClock.elapsedRealtime();String preparedToken=prepared==null?null:PreparedTopicHandoff.offer(selected,prepared);remember();String prefetchPlan=controller.readerPrefetchPlan(candidate);String handoff=controller.handoff(candidate.readerItem());controller.stop();
+        try{startActivity(new Intent(this,MainActivity.class).putExtra("discovery_item",candidate.readerItem().json().toString()).putExtra("discovery_candidate",candidate.json().toString()).putExtra("reader_prefetch_plan",prefetchPlan).putExtra("test_database",getIntent().getStringExtra("test_database")).putExtra("article_handoff",handoff).putExtra("prepared_topic",preparedToken).putExtra("reader_open_started",openedAt).putExtra("direct_reader",true));}
         catch(RuntimeException failure){ArticleHandoff.cancel(handoff);throw failure;}
     }
     private void sourceMenu(Source source){
@@ -255,142 +249,40 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     }
     private void cardMenu(FeedStore.Row row){
         HotCandidate candidate=row.candidate;
-        List<String> labels=new ArrayList<>(Arrays.asList("不感兴趣","多看类似内容","这个话题看够了",
+        List<String> labels=new ArrayList<>(Arrays.asList("多看类似内容","这个话题看够了",
             "关注相关内容","屏蔽这个事件",candidate.source.label+"的平台推荐偏好","排序说明"));
         if(row.entries.size()>1){labels.add("查看各来源");labels.add("分开显示这些来源");}
         AlertDialog.Builder menu=new AlertDialog.Builder(this);
-        ContentCategory category=ContentCategory.feedbackCategory(candidate);
-        List<EditorialTopic> topics=EditorialTopic.classify(candidate,"");
-        List<String> metadata=new ArrayList<>();
-        metadata.add(candidate.source.label);
-        for(EditorialTopic topic:topics.subList(0,Math.min(topics.size(),2)))metadata.add(topic.label);
-        if(topics.isEmpty()&&category.specific())metadata.add(category.label);
         LinearLayout heading=column();
         heading.setPadding(dp(24),dp(20),dp(24),dp(8));
         TextView title=text(candidate.title,18,ink);
         title.setMaxLines(3);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         heading.addView(title);
-        TextView label=text(String.join(" · ",metadata),13,muted);
+        TextView label=text(candidate.source.label,13,muted);
         label.setPadding(0,dp(6),0,0);
         heading.addView(label);
         menu.setCustomTitle(heading);
         menu.setItems(labels.toArray(new String[0]),(dialog,index)->{
             remember();
             switch(index){
-                case 0:disinterestMenu(row);break;
-                case 1:controller.feedback(row,"MORE");break;
-                case 2:controller.feedback(row,"ENOUGH");break;
-                case 3:followEditor(candidate.title);break;
-                case 4:controller.feedback(row,"BLOCK");break;
-                case 5:new AlertDialog.Builder(this).setTitle(candidate.source.label+"的推荐偏好")
+                case 0:controller.feedback(row,"MORE");break;
+                case 1:controller.feedback(row,"ENOUGH");break;
+                case 2:followEditor(candidate.title);break;
+                case 3:controller.feedback(row,"BLOCK");break;
+                case 4:new AlertDialog.Builder(this).setTitle(candidate.source.label+"的推荐偏好")
                     .setItems(new String[]{"多推荐这个平台","少推荐这个平台"},
                         (preference,choice)->controller.platformFeedback(candidate.source,choice==0)).show();break;
-                case 6:new AlertDialog.Builder(this).setTitle("当前阅读顺序").setMessage(row.reason)
+                case 5:new AlertDialog.Builder(this).setTitle("当前阅读顺序").setMessage(row.reason)
                     .setPositiveButton("知道了",null).show();break;
-                case 7:groupSources(row);break;
-                case 8:controller.separate(row);break;
+                case 6:groupSources(row);break;
+                case 7:controller.separate(row);break;
             }
         }).show();
     }
-    private AlertDialog topicFeedbackDialog;
-    private void disinterestMenu(FeedStore.Row row){
-        if(row.entries.size()==1){showDisinterest(row.candidate);return;}
-        String[] labels=row.entries.stream().map(item->item.source.label+" · "+item.title).toArray(String[]::new);
-        new AlertDialog.Builder(this).setTitle("选择反馈针对的来源")
-            .setItems(labels,(dialog,index)->showDisinterest(row.entries.get(index)))
-            .setNegativeButton("取消",null).show();
-    }
-    private void showDisinterest(HotCandidate candidate){
-        ContentCategory category=ContentCategory.feedbackCategory(candidate);
-        List<Runnable> actions=new ArrayList<>();
-        ArrayAdapter<String> labels=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1);
-        LinearLayout heading=column();
-        heading.setPadding(dp(24),dp(20),dp(24),dp(8));
-        heading.addView(text("不感兴趣 · 全部平台",18,ink));
-        TextView article=text(candidate.title,15,ink);
-        article.setMaxLines(2);article.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        article.setPadding(0,dp(7),0,dp(4));heading.addView(article);
-        List<EditorialTopic> initialTopics=EditorialTopic.classify(candidate,"");
-        TextView state=text(initialTopics.isEmpty()?"正在按原文匹配细分标签…"
-                :"已按标题和摘要匹配标签 · 全部平台生效",13,muted);
-        state.setPadding(0,dp(5),0,0);heading.addView(state);
-
-        java.util.function.Consumer<List<EditorialTopic>> update=topics->{
-            List<String> rows=new ArrayList<>();
-            actions.clear();
-            for(EditorialTopic topic:topics.subList(0,Math.min(topics.size(),6))){
-                rows.add("不推荐「"+topic.label+"」");
-                actions.add(()->controller.excludeEditorialTopic(candidate,topic));
-            }
-            rows.add("输入关键词");
-            actions.add(()->enterKeyword(candidate));
-            if(topics.isEmpty()&&category.specific()){
-                rows.add("不推荐「"+category.label+"」类别");
-                actions.add(()->excludeCategory(candidate,category));
-            }
-            rows.add("选择其他分类");
-            actions.add(()->chooseDisinterestCategory(candidate,category));
-            rows.add("仅隐藏这篇内容");
-            actions.add(()->controller.excludeContent("article",candidate.id,candidate.title,candidate.source));
-            labels.setNotifyOnChange(false);labels.clear();labels.addAll(rows);labels.notifyDataSetChanged();
-        };
-        update.accept(initialTopics);
-        AlertDialog dialog=new AlertDialog.Builder(this).setCustomTitle(heading)
-            .setAdapter(labels,(picker,index)->actions.get(index).run()).setNegativeButton("取消",null).create();
-        ArticleTopicLookup lookup=new ArticleTopicLookup(this,candidate,(topics,fromBody)->{
-            if(!dialog.isShowing())return;
-            if(topics.isEmpty()&&!initialTopics.isEmpty())return;
-            state.setText(topics.isEmpty()?"可选其他细类，或输入关键词"
-                    :fromBody?"已按标题和原文匹配标签 · 全部平台生效":"已按标题和摘要匹配标签 · 全部平台生效");
-            update.accept(topics);
-        });
-        controller.interacting(true);
-        dialog.setOnDismissListener(ignored->{
-            lookup.close();controller.interacting(false);
-            if(topicFeedbackDialog==dialog)topicFeedbackDialog=null;
-        });
-        topicFeedbackDialog=dialog;
-        dialog.show();
-        lookup.start();
-    }
-    private void enterKeyword(HotCandidate candidate){
-        EditText input=new EditText(this);
-        input.setSingleLine(true);input.setHint("如「固态电池」");
-        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(36)});
-        LinearLayout container=column();container.setPadding(dp(24),0,dp(24),0);container.addView(input);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("输入全局过滤关键词")
-            .setMessage("包含这个词的标题、摘要或已读取正文会从推荐中移除。")
-            .setView(container).setNegativeButton("返回",(picker,index)->showDisinterest(candidate))
-            .setPositiveButton("不推荐",null).create();
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            String term=TopicKeywords.displayTerm(input.getText().toString());
-            if(term.isEmpty()){input.setError("请输入 2–24 个字的具体词语");return;}
-            dialog.dismiss();controller.excludeKeyword(candidate,term);
-        });
-    }
-    private void chooseDisinterestCategory(HotCandidate candidate,ContentCategory current){
-        List<ContentCategory> topics=new ArrayList<>(ContentCategory.topics());
-        if(current.specific()){topics.remove(current.parent());topics.add(0,current.parent());}
-        String[] labels=topics.stream().map(category->category.label).toArray(String[]::new);
-        new AlertDialog.Builder(this).setTitle("选择文章所属大类").setItems(labels,(dialog,index)->{
-            ContentCategory parent=topics.get(index);
-            List<ContentCategory> choices=parent.subtopics();
-            String[] fine=new String[choices.size()+1];
-            for(int n=0;n<choices.size();n++)fine[n]=choices.get(n).label;
-            fine[choices.size()]="不推荐整个「"+parent.label+"」大类";
-            new AlertDialog.Builder(this).setTitle(parent.label+" · 选择细类").setItems(fine,
-                    (picker,selection)->excludeCategory(candidate,selection==choices.size()?parent:choices.get(selection)))
-                .setNegativeButton("返回",(picker,selection)->chooseDisinterestCategory(candidate,current)).show();
-        }).setNegativeButton("返回",(dialog,index)->showDisinterest(candidate)).show();
-    }
-    private void excludeCategory(HotCandidate candidate,ContentCategory category){
-        controller.excludeContent("category",category.name()+"@"+candidate.id,category.label,null);
-    }
     private void groupSources(FeedStore.Row row){String[] labels=new String[row.entries.size()];for(int n=0;n<labels.length;n++)labels[n]=row.entries.get(n).source.label+" · "+row.entries.get(n).title;new AlertDialog.Builder(this).setTitle("选择阅读来源").setItems(labels,(dialog,n)->open(row.entries.get(n))).setNegativeButton("关闭",null).show();}
     private boolean settingsPage(){return Arrays.asList("settings","preferences","storage","advanced").contains(page);}
-    private String[] settingsEntries(){switch(page){case "preferences":return new String[]{"从热门话题选择兴趣","添加关注内容","反馈记录 / 撤销","阅读行为弱参考","重置偏好"};case "storage":return new String[]{"本机数据占用","清理阅读缓存","清理推荐缓存"};case "advanced":return new String[]{"本机推荐状态","本轮推荐评价","阅读顺序","筛选来源"};default:return new String[]{"阅读外观","阅读偏好","内容来源","缓存与存储","高级与诊断"};}}
+    private String[] settingsEntries(){switch(page){case "preferences":return new String[]{"从热门话题选择兴趣","添加关注内容","反馈记录 / 撤销","阅读行为弱参考","重置偏好"};case "storage":return new String[]{"本机数据占用","清理阅读缓存","清理推荐缓存"};case "advanced":return new String[]{"本机推荐状态","本轮推荐评价","阅读顺序","筛选来源"};default:return new String[]{"阅读外观","阅读偏好","内容来源","缓存与存储","高级与诊断","推荐页数与总量"};}}
     private void preferences(){show("settings");}
     private void settingAction(int index){
         if("preferences".equals(page)){preferenceAction(index);return;}
@@ -402,7 +294,22 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
             case 2:sourcesReturnPage="settings";show("sources");break;
             case 3:storageOptions();break;
             case 4:advancedOptions();break;
+            case 5:recommendationWindowOptions();break;
         }
+    }
+    private void recommendationWindowOptions(){
+        int minimum=RecommendationWindow.MIN_PAGES;
+        String[] options=new String[RecommendationWindow.MAX_PAGES-minimum+1];
+        for(int n=0;n<options.length;n++){
+            int pages=n+minimum;
+            options[n]=pages+" 页 · "+RecommendationWindow.sizeForPages(pages)+" 条";
+        }
+        int[] selection={controller.recommendationPages()-minimum};
+        new AlertDialog.Builder(this).setTitle("推荐页数与总量")
+            .setSingleChoiceItems(options,selection[0],(dialog,index)->selection[0]=index)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("保存",(dialog,which)->controller.setRecommendationPages(selection[0]+minimum))
+            .show();
     }
     private void preferenceOptions(){show("preferences");}
     private void preferenceAction(int index){
@@ -467,14 +374,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     private String feedbackLabel(JSONObject row){
         String action=row.optString("action");
         String label="OPEN".equals(action)?"打开正文 · 平台弱参考":"QUICK_EXIT".equals(action)?"快速退出 · 弱参考":"READ".equals(action)?"近期阅读 · 弱参考":"SAVED".equals(action)?"历史收藏 · 弱参考":"MORE".equals(action)?"多看":"LESS".equals(action)?"少看":"ENOUGH".equals(action)?"看够了":"BLOCK".equals(action)?"已屏蔽":"SEPARATE".equals(action)?"分开显示":"FOLLOW".equals(action)?(row.isNull("expires")?"长期关注":"关注至 "+time(row.optLong("expires"))):action;
-        switch(row.optString("scope")){
-            case "article":return "仅隐藏这篇";
-            case "keyword":return "全部平台 · 不推荐关键词";
-            case "editorial_topic":return "全部平台 · 不推荐细分标签";
-            case "category":return "不推荐内容类别";
-            case "source_category":return "仅在此平台不推荐此类";
-            default:return (feedbackKind(row)==2?"平台偏好 · ":"")+label;
-        }
+        return (feedbackKind(row)==2?"平台偏好 · ":"")+label;
     }
     private void feedbackHistory(JSONArray history,int filter){
         if(isFinishing()||isDestroyed())return;
@@ -486,7 +386,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         for(int n=0;n<labels.length;n++){JSONObject row=selected.get(n);String text=app.quietreader.discovery.HotCandidate.clean(row.optString("sample"),81);boolean clipped=text.codePointCount(0,text.length())>80;labels[n]=feedbackLabel(row)+" · "+app.quietreader.discovery.HotCandidate.clean(text,80)+(clipped?"…":"");}
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("反馈记录 · "+FEEDBACK_FILTERS[filter]+"（"+selected.size()+"）")
             .setNegativeButton("关闭",null).setNeutralButton("筛选",(d,w)->new AlertDialog.Builder(this).setTitle("筛选反馈记录").setSingleChoiceItems(FEEDBACK_FILTERS,filter,(picker,n)->{picker.dismiss();feedbackHistory(history,n);}).setNegativeButton("返回记录",(picker,n)->feedbackHistory(history,filter)).show());
-        if(selected.isEmpty())dialog.setMessage(history.length()==0?"在话题卡片菜单中选择多看、少看或看够了，可在这里查看并撤销。":"暂无这类反馈，可切换筛选查看其他记录。");
+        if(selected.isEmpty())dialog.setMessage(history.length()==0?"长按新闻卡片记录反馈，可在这里查看并撤销。":"暂无这类反馈，可切换筛选查看其他记录。");
         else dialog.setItems(labels,(d,n)->feedbackDetails(history,filter,selected.get(n)));
         dialog.show();
     }
@@ -522,6 +422,9 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         list.getViewTreeObserver().addOnPreDrawListener(refreshDraw);
         searchHandler.postDelayed(finish,1500);
         list.invalidate();
+    }
+    @Override public void nativeShellReady(){
+        nativeFeedReady=true;readerAfterNativeDraw();
     }
     @Override public void feed(List<FeedStore.Row> rows,int position,int offset,boolean newest){
         pauseExposure();feedIdentities=new HashSet<>();for(FeedStore.Row row:rows)feedIdentities.add(row.eventId);
@@ -564,49 +467,31 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     // Inner settings/source pages still return within the current activity.
     private void back(){if("sources".equals(page))show(sourcesReturnPage);else if(settingsPage()&&!"settings".equals(page))show("settings");else if(!"feed".equals(page))show("feed");else finishAffinity();}
     @Override public void onBackPressed(){back();}
-    @Override protected void onResume(){super.onResume();adapter.notifyDataSetChanged();exposureForeground=true;startupForeground=true;openingReader=false;if(topicPreparation!=null){planTopics();publishPreparedTopics();topicPreparation.resume();}if(!ReaderStartup.pending()){java.lang.ref.WeakReference<DiscoveryActivity> ownerRef=new java.lang.ref.WeakReference<>(this);ReaderStartup.defer(getApplicationContext(),()->{DiscoveryActivity owner=ownerRef.get();if(owner!=null&&!owner.isDestroyed()&&owner.controller!=null)owner.controller.readerReady();});}readerAfterNativeDraw();if(trialEvaluation!=null)trialEvaluation.foreground();if(controller!=null){controller.feedPage("feed".equals(page));if(loginReturn!=null){Repository cache=new Repository(this);cache.invalidateArticles();cache.close();}controller.start();if(loginReturn!=null){Source source=loginReturn;loginReturn=null;controller.refresh(Collections.singletonList(source));}}if(list!=null)list.post(reportExposure);if("search".equals(page))searchPool();}
+    @Override protected void onResume(){super.onResume();adapter.notifyDataSetChanged();exposureForeground=true;startupForeground=true;openingReader=false;if(topicPreparation!=null){planTopics();publishPreparedTopics();topicPreparation.resume();}if(!ReaderStartup.pending()){java.lang.ref.WeakReference<DiscoveryActivity> ownerRef=new java.lang.ref.WeakReference<>(this);ReaderStartup.defer(getApplicationContext(),()->{DiscoveryActivity owner=ownerRef.get();if(owner!=null&&!owner.isDestroyed()&&owner.controller!=null)owner.controller.readerReady();});}readerAfterNativeDraw();if(trialEvaluation!=null)trialEvaluation.foreground();if(controller!=null){controller.feedPage("feed".equals(page));controller.start();if(loginReturn!=null){Source source=loginReturn;loginReturn=null;controller.refresh(Collections.singletonList(source));}}if(list!=null)list.post(reportExposure);if("search".equals(page))searchPool();}
     @Override protected void onPostResume(){super.onPostResume();updateRefreshAnimation();}
     @Override protected void onPause(){exposureForeground=false;updateRefreshAnimation();pauseExposure();super.onPause();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);updateRefreshAnimation();if(focused)sampleExposure();else pauseExposure();}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);if(request==TrialExportUi.REQUEST){if(trialEvaluation!=null)trialEvaluation.exportResult(result,data);return;}if(request==301){recreate();return;}
-        if(request!=202)return;
-        HotCandidate candidate=sourceReadCandidate;sourceReadCandidate=null;
-        Document doc=LoginActivity.pendingDocument;LoginActivity.pendingDocument=null;
-        if(result!=RESULT_OK||data==null||candidate==null||!candidate.source.name().equals(data.getStringExtra("source"))||doc==null||!UrlPolicy.belongs(candidate.source,doc.url))doc=null;
-        Repository cache=new Repository(this);boolean imported;
-        try{imported=cache.importBrowserSnapshot(doc);}finally{cache.close();}
-        if(!imported){if(result==RESULT_OK)error("来源状态已变化，请重新打开内容后读取");return;}
-        boolean same=ArticleVersion.matches(candidate.readerItem(),doc);
-        Item item=same?candidate.readerItem():new Item(candidate.source,doc.title,doc.url,"");
-        Intent reader=new Intent(this,MainActivity.class).putExtra("discovery_item",item.json().toString()).putExtra("test_database",getIntent().getStringExtra("test_database")).putExtra("direct_reader",true).putExtra("imported_source_url",item.url);
-        if(same)reader.putExtra("discovery_candidate",candidate.json().toString());
-        controller.stop();startActivity(reader);
     }
     private void cancelStartupRead(){startupReadEpoch++;startupReadCandidate=null;startupReadWaiting=false;}
-    @Override protected void onStop(){if(topicFeedbackDialog!=null)topicFeedbackDialog.dismiss();if(topicPreparation!=null)topicPreparation.pause();searchHandler.removeCallbacks(runSearch);if(controller!=null)controller.cancelSearch();clearRefreshDraw();startupForeground=false;readerDrawQueued=false;if(list!=null){list.removeCallbacks(releaseReaderStartup);if(readerDraw!=null){list.getViewTreeObserver().removeOnPreDrawListener(readerDraw);readerDraw=null;}}cancelStartupRead();if(trialEvaluation!=null)trialEvaluation.pause();remember();if(controller!=null)controller.stop();super.onStop();}
-    @Override protected void onSaveInstanceState(Bundle out){remember();out.putString("page",page);out.putString("searchQuery",searchInput.getText().toString());if(controller!=null)out.putString("sourceFilter",controller.sourceFilter());out.putString("sourcesReturnPage",sourcesReturnPage);out.putInt("feedPosition",feedPosition);out.putInt("feedOffset",feedOffset);out.putString("feedAnchor",feedPosition<feed.size()?feed.get(feedPosition).eventId:"");if(loginReturn!=null)out.putString("loginReturn",loginReturn.name());if(sourceReadCandidate!=null)out.putString("sourceReadCandidate",sourceReadCandidate.json().toString());if(setupDialog!=null&&setupDialog.isShowing()&&setupCandidates!=null){Bundle setup=new Bundle();JSONArray candidates=new JSONArray();for(HotCandidate candidate:setupCandidates)candidates.put(candidate.json());setup.putString("candidates",candidates.toString());setup.putString("choices",new JSONObject(setupChoices).toString());setup.putInt("scroll",setupScroll.getScrollY());out.putBundle("interestSetup",setup);}if(trialEvaluation!=null){trialEvaluation.saveExport(out);if(trialEvaluation.activeSession()!=null)out.putString("trialSession",trialEvaluation.activeSession());}super.onSaveInstanceState(out);}
-    @Override protected void onDestroy(){if(topicFeedbackDialog!=null)topicFeedbackDialog.dismiss();if(topicPreparation!=null)topicPreparation.close();searchHandler.removeCallbacks(confirmEmpty);searchHandler.removeCallbacks(runSearch);clearRefreshDraw();pauseExposure();if(list!=null&&list.getViewTreeObserver().isAlive())list.getViewTreeObserver().removeOnGlobalLayoutListener(exposureLayout);if(trialEvaluation!=null)trialEvaluation.close();if(setupDialog!=null)setupDialog.dismiss();if(recommendationDialog!=null)recommendationDialog.dismiss();if(controller!=null)controller.close();super.onDestroy();}
+    @Override protected void onStop(){if(topicPreparation!=null)topicPreparation.pause();searchHandler.removeCallbacks(runSearch);if(controller!=null)controller.cancelSearch();clearRefreshDraw();startupForeground=false;readerDrawQueued=false;if(list!=null){list.removeCallbacks(releaseReaderStartup);if(readerDraw!=null){list.getViewTreeObserver().removeOnPreDrawListener(readerDraw);readerDraw=null;}}cancelStartupRead();if(trialEvaluation!=null)trialEvaluation.pause();remember();if(controller!=null)controller.stop();super.onStop();}
+    @Override protected void onSaveInstanceState(Bundle out){remember();out.putString("page",page);out.putString("searchQuery",searchInput.getText().toString());if(controller!=null)out.putString("sourceFilter",controller.sourceFilter());out.putString("sourcesReturnPage",sourcesReturnPage);out.putInt("feedPosition",feedPosition);out.putInt("feedOffset",feedOffset);out.putString("feedAnchor",feedPosition<feed.size()?feed.get(feedPosition).eventId:"");if(loginReturn!=null)out.putString("loginReturn",loginReturn.name());if(setupDialog!=null&&setupDialog.isShowing()&&setupCandidates!=null){Bundle setup=new Bundle();JSONArray candidates=new JSONArray();for(HotCandidate candidate:setupCandidates)candidates.put(candidate.json());setup.putString("candidates",candidates.toString());setup.putString("choices",new JSONObject(setupChoices).toString());setup.putInt("scroll",setupScroll.getScrollY());out.putBundle("interestSetup",setup);}if(trialEvaluation!=null){trialEvaluation.saveExport(out);if(trialEvaluation.activeSession()!=null)out.putString("trialSession",trialEvaluation.activeSession());}super.onSaveInstanceState(out);}
+    @Override protected void onDestroy(){if(topicPreparation!=null)topicPreparation.close();searchHandler.removeCallbacks(confirmEmpty);searchHandler.removeCallbacks(runSearch);clearRefreshDraw();pauseExposure();if(list!=null&&list.getViewTreeObserver().isAlive())list.getViewTreeObserver().removeOnGlobalLayoutListener(exposureLayout);if(trialEvaluation!=null)trialEvaluation.close();if(setupDialog!=null)setupDialog.dismiss();if(recommendationDialog!=null)recommendationDialog.dismiss();if(controller!=null)controller.close();super.onDestroy();}
     @Override public int feedCapacity(List<FeedStore.Row> candidates){return Math.min(FeedBatch.SIZE,candidates.size());}
     private final class Card extends LinearLayout {
-        final TextView title,summary,meta,menu;final LinearLayout body;
-        Card(){super(DiscoveryActivity.this);setOrientation(HORIZONTAL);setBaselineAligned(false);setGravity(Gravity.TOP);setPadding(dp(12),dp(10),dp(4),dp(6));
-            body=column();addView(body,new LayoutParams(0,-2,1));
+        final TextView title,summary,meta;final LinearLayout body;
+        Card(){super(DiscoveryActivity.this);setOrientation(HORIZONTAL);setBaselineAligned(false);setGravity(Gravity.TOP);setPadding(dp(12),dp(10),dp(12),dp(6));
+            body=column();addView(body,new LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
             title=text("",16,ink);title.setLineSpacing(dp(3),1);title.setTypeface(null,Typeface.BOLD);body.addView(title);
             summary=text("",12,muted);summary.setMaxLines(1);summary.setEllipsize(android.text.TextUtils.TruncateAt.END);summary.setPadding(0,dp(6),0,0);body.addView(summary);
-            meta=text("",11,muted);meta.setPadding(0,dp(4),0,0);body.addView(meta);menu=button("",()->{});menu.setMinHeight(0);menu.setPadding(0,0,0,0);android.graphics.drawable.Drawable more=getDrawable(R.drawable.ic_more_horiz).mutate();more.setTint(accent);more.setBounds(0,0,dp(20),dp(20));menu.setCompoundDrawables(more,null,null,null);LayoutParams menuLayout=new LayoutParams(dp(48),dp(24));menuLayout.gravity=Gravity.BOTTOM;addView(menu,menuLayout);
-        }
-        @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
-            super.onLayout(changed,left,top,right,bottom);
-            android.graphics.Rect hit=new android.graphics.Rect();menu.getHitRect(hit);
-            hit.top=Math.max(0,hit.bottom-dp(48));hit.bottom=Math.min(getHeight(),hit.top+dp(48));
-            setTouchDelegate(new android.view.TouchDelegate(hit,menu));
+            meta=text("",11,muted);meta.setPadding(0,dp(4),0,0);body.addView(meta);
         }
         void bind(FeedStore.Row row,int index){
             content(row,index);
             HotCandidate candidate=row.candidate;
             setBackground(surface(paper));
-            setOnClickListener(v->open(candidate));setOnLongClickListener(v->{cardMenu(row);return true;});menu.setContentDescription("话题选项："+candidate.title);menu.setOnClickListener(v->cardMenu(row));
+            setOnClickListener(v->open(candidate));setOnLongClickListener(v->{cardMenu(row);return true;});
         }
         void content(FeedStore.Row row,int index){
             HotCandidate candidate=row.candidate;boolean seen=readHistory.seen(candidate);title.setText(candidate.title);title.setTextSize(15);title.setTextColor(seen?muted:ink);

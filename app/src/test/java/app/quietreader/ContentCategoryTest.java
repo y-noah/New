@@ -27,28 +27,6 @@ public class ContentCategoryTest {
         assertEquals(ContentCategory.OTHER,ContentCategory.of(Source.ZHIHU,"对齐Lab"));
         assertEquals(ContentCategory.OTHER,ContentCategory.of(Source.V2EX,"有戏"));
     }
-    private HotCandidate news(Source source,String title,String summary,String tag){
-        return new HotCandidate(source,"https://news.example.org/"+HotCandidate.hash(title),title,summary,
-                "",false,1,null,1,ContentLanguage.Body.UNKNOWN,tag);
-    }
-    @Test public void articlesFromTheSameSourceGetTheirOwnFineTopics(){
-        assertEquals(ContentCategory.STOCKS,ContentCategory.feedbackCategory(news(Source.CLS,"A股收盘，科技板块上涨","","")));
-        assertEquals(ContentCategory.MONETARY_POLICY,ContentCategory.feedbackCategory(news(Source.CLS,"央行降息，人民币汇率波动","","")));
-        assertEquals(ContentCategory.REAL_ESTATE,ContentCategory.feedbackCategory(news(Source.CLS,"杭州房贷利率调整","","")));
-        assertEquals(ContentCategory.FINANCE,ContentCategory.feedbackCategory(news(Source.CLS,"本周盘点","","")));
-        assertEquals(ContentCategory.SPACE,ContentCategory.feedbackCategory(news(Source.ZHIHU,"各国返回舱的大小","","")));
-        assertEquals(ContentCategory.RELATIONSHIPS,ContentCategory.feedbackCategory(news(Source.ZHIHU,"过年相亲是什么体验？","","")));
-        assertEquals(ContentCategory.AI,ContentCategory.feedbackCategory(news(Source.ZHIHU,"本地使用大语言模型需要什么配置？","","")));
-    }
-    @Test public void reliableSourceLabelOrExplicitSummaryCanRefineAnUnclearTitle(){
-        assertEquals(ContentCategory.EDUCATION,ContentCategory.feedbackCategory(news(Source.THEPAPER,"发布最新细则","","教育家")));
-        assertEquals(ContentCategory.BOOKS,ContentCategory.feedbackCategory(news(Source.V2EX,"新一轮交流","","node:books")));
-        assertEquals(ContentCategory.MONETARY_POLICY,ContentCategory.feedbackCategory(news(Source.WEIBO,"最新数据发布","央行公布人民币汇率最新数据","")));
-        assertEquals(ContentCategory.OTHER,ContentCategory.feedbackCategory(news(Source.WEIBO,"最新数据发布","央行降息与家常菜今天都上了热搜","")));
-        assertEquals(ContentCategory.OTHER,ContentCategory.feedbackCategory(news(Source.ZHIHU,"今天想做点什么","","node:books")));
-        assertEquals(ContentCategory.SCIENCE,ContentCategory.SPACE.parent());
-        assertTrue(ContentCategory.SCIENCE.subtopics().contains(ContentCategory.SPACE));
-    }
     private String row(int id,String node){return "<div class='cell item'><span class='item_title'><a href='/t/"+id+"'>中文科技话题</a></span>"+node+"</div>";}
     @Test public void onlyExplicitTrustedNodeIsPreserved()throws Exception{
         List<Item> items=SourceParser.list(Source.V2EX,"<div id='Main'>"+row(1,"<a class='node' href='/go/programmer'>程序员</a>")+row(2,"<a class='node' href='https://evil.test/go/programmer'>程序员</a>")+row(3,"")+"</div>");
@@ -64,15 +42,5 @@ public class ContentCategoryTest {
         assertEquals(ContentCategory.CULTURE,ContentCategory.of(HotCandidate.fromJson(tagged.json())));
         assertEquals(tagged.textHash,plain.textHash);assertEquals(tagged.modelText(),plain.modelText());assertEquals("node:books",tagged.readerItem().sourceTag);
         assertEquals(ContentCategory.OTHER,ContentCategory.of(plain));
-    }
-    @Test public void sourceAndCategoryMustMatchTheSameOriginalEntry(){
-        HotCandidate tech=new HotCandidate(Source.V2EX,"https://www.v2ex.com/t/1","中文话题","","",false,1,null,1,ContentLanguage.Body.UNKNOWN,"node:python");
-        HotCandidate unknown=new HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/1","中文话题","","",false,1,null,1);
-        List<FeedStore.Row> rows=Collections.singletonList(new FeedStore.Row("event",unknown,"原顺序",Arrays.asList(unknown,tech)));
-        assertTrue(SourceFilter.apply(rows,"ZHIHU|TECH").isEmpty());
-        assertSame(tech,SourceFilter.apply(rows,"all|TECH").get(0).candidate);
-        assertSame(unknown,SourceFilter.apply(rows,"ZHIHU|OTHER").get(0).candidate);
-        assertEquals("V2EX|CULTURE",SourceFilter.combine("V2EX",ContentCategory.CULTURE));
-        assertEquals("V2EX",SourceFilter.normalize("V2EX|INVALID"));
     }
 }

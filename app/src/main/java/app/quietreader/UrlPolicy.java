@@ -36,9 +36,6 @@ public final class UrlPolicy {
             case SSPAI:return domain(h,"sspai.com");
             case BAIDU:return domain(h,"baidu.com")&&!h.equals("tieba.baidu.com")&&!h.equals("passport.baidu.com")&&!h.equals("wappass.baidu.com");
             case TIEBA:return h.equals("tieba.baidu.com");
-            case BILIBILI:return domain(h,"bilibili.com");
-            case DOUYIN:return domain(h,"douyin.com")||h.equals("sso.douyin.com");
-            case XHS:return domain(h,"xiaohongshu.com");
             default: return false;
         }
     }

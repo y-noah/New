@@ -55,10 +55,10 @@ public final class DynamicReader {
     }
     private DynamicReader(Activity activity,Item item,Repository.Result<Document> cb,int sessionRetries,boolean explicitReading,long inheritedDeadline,long inheritedStart) {
         this.owner=activity;this.sessionRetries=sessionRetries;this.explicitReading=explicitReading;
-        // Douyin hydration and Tieba's topic -> JS-rendered post plus one initial
+        // Tieba's topic -> JS-rendered post plus one initial
         // session reacquisition can exceed 22s in observed public reads. Only an
         // explicit read receives this budget; speculation keeps its original limit.
-        boolean slowForeground=explicitReading&&(item.source==Source.DOUYIN||item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url));
+        boolean slowForeground=explicitReading&&item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url);
         attemptLimit=slowForeground?28:14;
         long now=android.os.SystemClock.elapsedRealtime();
         startedAt=inheritedStart>0?inheritedStart:now;
@@ -152,7 +152,7 @@ public final class DynamicReader {
         if(replacement!=null){replacement.promote();return;}
         if(ended||explicitReading||android.os.SystemClock.elapsedRealtime()>=deadlineAt)return;
         explicitReading=true;lastSnapshot="";
-        if(item.source==Source.DOUYIN||item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url)){
+        if(item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url)){
             attemptLimit=28;deadlineAt=startedAt+40000;
             handler.removeCallbacks(deadline);
             handler.postDelayed(deadline,Math.max(0,deadlineAt-android.os.SystemClock.elapsedRealtime()));
@@ -252,9 +252,6 @@ public final class DynamicReader {
     private boolean expectedSource(String url) {
         if(!UrlPolicy.belongs(item.source,url))return false;
         if(item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url))return topicPostUrl.isEmpty()?TiebaTopic.id(url)==TiebaTopic.id(item.url):DiscussionPages.samePage(Source.TIEBA,topicPostUrl,url);
-        if(item.source==Source.BILIBILI)return BilibiliArticle.sameVideo(item.url,url);
-        if(item.source==Source.DOUYIN)return DouyinArticle.sameContent(item.url,url);
-        if(item.source==Source.XHS)return XhsArticle.sameNote(item.url,url);
         if(DiscussionPages.supports(item.source,item.url))return DiscussionPages.samePage(item.source,item.url,url);
         if(UrlPolicy.sameForumPost(item.source,item.url,item.url))
             return UrlPolicy.sameForumPost(item.source,item.url,url);

@@ -35,7 +35,7 @@ public final class Repository {
     private static final android.util.LruCache<String,Long> articleTimes=new android.util.LruCache<>(512);
     private static final android.util.LruCache<String,String> articleSessions=new android.util.LruCache<>(512);
     public Document cachedArticle(Item i){return cachedArticle(i,null);}
-    Document cachedArticle(Item i,ArticleSession captured){if(!i.source.readable())return null;String session=captured==null?ArticleDiskCache.session(i.url):captured.cookieFingerprint(i.url);synchronized(Repository.class){
+    Document cachedArticle(Item i,ArticleSession captured){String session=captured==null?ArticleDiskCache.session(i.url):captured.cookieFingerprint(i.url);synchronized(Repository.class){
         String key=ArticleCacheKey.of(i);Long at=articleTimes.get(key);long age=at==null?-1:System.currentTimeMillis()-at;
         if(!session.equals(articleSessions.get(key))||age<0||age>ArticleDiskCache.MAX_AGE){articles.remove(key);articleTimes.remove(key);articleSessions.remove(key);return null;}CachedDocument entry=articles.get(key);if(entry==null)return null;if(!ArticleSession.contentCurrent(entry.document)||!TiebaReplyRelations.canReuse(entry.document,offline())||!HupuDiscussion.canReuse(entry.document,offline())){articles.remove(key);articleTimes.remove(key);articleSessions.remove(key);return null;}if(!ArticleVersion.selected(i,entry.document))return null;Document result=entry.document;CachedDocument whole=articles.get(i.url);if(!i.selectedTopicPost.isEmpty()&&whole!=null){Document focused=TopicBundle.focus(whole.document,i.selectedTopicPost);if(focused!=null)result=focused;}return result;
     }}
@@ -68,7 +68,7 @@ public final class Repository {
         if(item.source.webReading())return false;
         return item.video||VideoPolicy.url(item.source,item.url)||(!(item.source==Source.WEIBO&&VideoPolicy.weiboTopic(item.url))&&System.currentTimeMillis()-context.getSharedPreferences("video-filter",0).getLong(VideoPolicy.key(item),0)<7L*24*60*60*1000);
     }
-    public List<Item> visibleItems(List<Item> items){List<Item> result=new java.util.ArrayList<>();for(Item item:items)if(item.source.readable()&&!hiddenVideo(item))result.add(item);return result;}
+    public List<Item> visibleItems(List<Item> items){List<Item> result=new java.util.ArrayList<>();for(Item item:items)if(!hiddenVideo(item))result.add(item);return result;}
     /** A later, session-valid text acquisition may retire an unversioned URL marker. */
     void reconcileVideo(Item item,Document doc){
         if(item.video||VideoPolicy.url(item.source,item.url)||!item.url.equals(doc.url)||!doc.hasContent()||doc.loginRequired||doc.sourceUnavailable||BodyVideoEvidence.classify(item.source,doc))return;
@@ -93,19 +93,6 @@ public final class Repository {
         try{List<Item> rows=Models.fromJson(new JSONArray(boards.getString(item.source.name(),"[]")));rows.removeIf(row->VideoPolicy.key(row).equals(VideoPolicy.key(item)));boards.edit().putString(item.source.name(),Models.toJson(rows).toString()).apply();}catch(Exception ignored){}
     }
     public void invalidateArticles(){synchronized(Repository.class){articleEpoch++;articles.evictAll();articleTimes.evictAll();articleSessions.evictAll();disk.invalidate();}}
-    /** Login return invalidates all earlier bodies but may carry its fresh,
-     * session-checked DOM across that one invalidation. Never assigns metadata. */
-    boolean importSourceRead(Document doc){synchronized(Repository.class){
-        long age=doc==null?-1:System.currentTimeMillis()-doc.cachedAt;
-        boolean valid=doc!=null&&doc.canPresent()&&ArticleSession.contentCurrent(doc)&&age>=0&&age<=10*60_000
-            &&ArticleDiskCache.session(doc.url).equals(doc.cachedSession)&&disk.namespace().equals(doc.cachedNamespace);
-        invalidateArticles();
-        if(!valid)return false;
-        // Namespace changes here solely because this method invalidated the old
-        // cache after checking the actual source acquisition. Keep time/session/hash.
-        doc.cachedNamespace=disk.namespace();
-        return cacheArticle(doc,articleEpoch,doc.cachedSession);
-    }}
     /** A manually selected browser snapshot is already session-bound. Preserve
      * unrelated prefetches; account changes remain isolated by each URL's cookies. */
     boolean importBrowserSnapshot(Document doc){synchronized(Repository.class){
@@ -156,9 +143,11 @@ public final class Repository {
         android.content.SharedPreferences.Editor boardEdit=boards.edit(),videoEdit=videos.edit();
         // Keep every supported source namespace, including platforms available through the source menu.
         java.util.Set<String> names=new java.util.HashSet<>();
-        for(Source source:Source.values())if(source.readable())names.add(source.name());
+        for(Source source:Source.values())names.add(source.name());
         for(String key:boards.getAll().keySet()){
-            String name=key.contains("_")?key.substring(0,key.indexOf('_')):key;
+            String name=key;
+            if(key.endsWith("_endpoint"))name=key.substring(0,key.length()-"_endpoint".length());
+            else if(key.endsWith("_time"))name=key.substring(0,key.length()-"_time".length());
             if(!names.contains(name))boardEdit.remove(key);
         }
         for(String key:videos.getAll().keySet()){
@@ -166,21 +155,28 @@ public final class Repository {
             if(!names.contains(name))videoEdit.remove(key);
         }
         boardEdit.apply();videoEdit.apply();
-        context.getSharedPreferences("source-session",0).edit().remove("tieba-desktop").apply();
+        android.content.SharedPreferences sessions=context.getSharedPreferences("source-session",0);
+        android.content.SharedPreferences.Editor sessionEdit=sessions.edit().remove("tieba-desktop");
+        for(String key:sessions.getAll().keySet()){
+            if(!key.endsWith("-desktop")&&!key.endsWith("-web"))continue;
+            String name=key.substring(0,key.lastIndexOf('-'));
+            if(!names.contains(name))sessionEdit.remove(key);
+        }
+        sessionEdit.apply();
+        RetiredReaderData.clean(context);
     }
     private boolean validBoardCache(Source s) {
         String endpoint=context.getSharedPreferences("boards",0).getString(s.name()+"_endpoint","");
-        return s.readable()&&(s.endpoint.equals(endpoint)||s==Source.WEIBO&&WeiboBoard.compatibleCache(endpoint));
+        return s.endpoint.equals(endpoint)||s==Source.WEIBO&&WeiboBoard.compatibleCache(endpoint);
     }
     public long cachedAt(Source s) { return validBoardCache(s)?context.getSharedPreferences("boards",0).getLong(s.name()+"_time",0):0; }
-    public void cache(Source s,List<Item> items) {if(!s.readable())return;android.content.SharedPreferences.Editor edit=context.getSharedPreferences("boards",0).edit().putString(s.name(),Models.toJson(visibleItems(items)).toString()).putString(s.name()+"_endpoint",s.endpoint).putLong(s.name()+"_time",System.currentTimeMillis());edit.apply();}
+    public void cache(Source s,List<Item> items) {android.content.SharedPreferences.Editor edit=context.getSharedPreferences("boards",0).edit().putString(s.name(),Models.toJson(visibleItems(items)).toString()).putString(s.name()+"_endpoint",s.endpoint).putLong(s.name()+"_time",System.currentTimeMillis());edit.apply();}
     public List<Item> cached(Source s) {
         if(!validBoardCache(s))return java.util.Collections.emptyList();
         try { return visibleItems(Models.fromJson(new JSONArray(context.getSharedPreferences("boards",0).getString(s.name(),"[]")))); }
         catch(Exception e) { return java.util.Collections.emptyList(); }
     }
     public void board(Source s,Result<List<Item>> cb) {
-        if(!s.readable()){cb.failure("此平台已移除");return;}
         String cookie=CookieManager.getInstance().getCookie(s.endpoint);
         String legacyCookie=s==Source.WEIBO?CookieManager.getInstance().getCookie(WeiboBoard.LEGACY):null;
         String userAgent=SourceSession.userAgent(context,s);
@@ -199,7 +195,6 @@ public final class Repository {
     }
     public void articleForReading(Item item,Result<Document> cb){article(item,cb,true);}
     private void article(Item item,Result<Document> cb,boolean explicitReading){
-        if(!item.source.readable()){cb.failure("此平台已移除");return;}
         CookieManager manager=CookieManager.getInstance();
         String cookie=manager.getCookie(item.url),searchPeer=WeiboPost.searchPeer(item.url);
         String peerCookie=searchPeer.isEmpty()?null:manager.getCookie(searchPeer);

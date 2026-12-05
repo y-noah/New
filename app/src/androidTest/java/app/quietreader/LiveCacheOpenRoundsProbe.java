@@ -215,7 +215,7 @@ final class LiveCacheOpenRoundsProbe {
                     ||(test.getTargetContext().getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0
                     ||!strict&&!Build.HARDWARE.equals("ranchu"))throw new IllegalStateException("Isolated debuggable target required");
             ui(()->repo=new Repository(test.getTargetContext()));List<HotCandidate> pool=new ArrayList<>();long observed=System.currentTimeMillis();
-            List<Source> sources=strict?HotSourceCatalog.TEXT_HOT:List.of(Source.ZHIHU,Source.WEIBO,Source.HUPU,Source.CLS,Source.V2EX,Source.ITHOME,Source.THEPAPER,Source.BBC,Source.BAIDU,Source.SOLIDOT,Source.INFOQ);
+            List<Source> sources=strict?HotSourceCatalog.HOT:List.of(Source.ZHIHU,Source.WEIBO,Source.HUPU,Source.CLS,Source.V2EX,Source.ITHOME,Source.THEPAPER,Source.BBC,Source.BAIDU,Source.SOLIDOT,Source.INFOQ);
             for(Source source:sources){
                 List<Item> items=new ArrayList<>();CountDownLatch done=new CountDownLatch(1);String[] error={""};
                 ui(()->repo.board(source,new Repository.Result<List<Item>>(){public void success(List<Item> value){items.addAll(value);done.countDown();}public void failure(String message){error[0]=message;done.countDown();}}));

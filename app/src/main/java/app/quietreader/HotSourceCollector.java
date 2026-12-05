@@ -18,7 +18,7 @@ public final class HotSourceCollector implements AutoCloseable {
         default void onBrowserStarting(Source source){}
     }
     interface Request {void close();}
-    interface Transport {Request start(Source source,boolean browser,Repository.Result<List<Item>> result);boolean offline();default boolean browserBoard(Source source){return false;}default boolean browserFallback(Source source){return false;}}
+    interface Transport {Request start(Source source,boolean browser,Repository.Result<List<Item>> result);boolean offline();default boolean browserFallback(Source source){return false;}}
     private static final class Job {
         final Source source;final boolean browser;
         volatile boolean cancelled;volatile long revision=-1;
@@ -35,7 +35,6 @@ public final class HotSourceCollector implements AutoCloseable {
     private boolean closed,running;
     public HotSourceCollector(Activity activity,FeedStore store,ExecutorService storage,Listener listener){
         this(store,storage,listener,new Transport(){
-            public boolean browserBoard(Source source){return source==Source.BILIBILI||source==Source.DOUYIN;}
             public boolean browserFallback(Source source){return source==Source.V2EX;}
             public Request start(Source source,boolean browser,Repository.Result<List<Item>> result){
                 if(browser){
@@ -55,7 +54,7 @@ public final class HotSourceCollector implements AutoCloseable {
     private static void ui(){if(Looper.myLooper()!=Looper.getMainLooper())throw new IllegalStateException("Source collector needs main thread");}
     public void refresh(Collection<Source> sources){
         ui();if(closed)return;cancel();running=true;
-        for(Source source:new LinkedHashSet<>(sources))if(HotSourceCatalog.eligible(source))pending.add(new Job(source,transport.browserBoard(source)));
+        for(Source source:new LinkedHashSet<>(sources))if(HotSourceCatalog.eligible(source))pending.add(new Job(source,false));
         drain();
     }
     private boolean current(Job job){return !closed&&!job.cancelled&&jobs.get(job.source)==job;}

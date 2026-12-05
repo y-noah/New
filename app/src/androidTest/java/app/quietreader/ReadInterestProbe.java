@@ -18,9 +18,9 @@ final class ReadInterestProbe {
                 check.accept("READ".equals(feedback.getJSONObject(0).getString("action"))&&new SemanticOrder.Profile(feedback).samples.get(0).read,"read event feeds the weaker semantic sample type");
                 store.undo(id,103);check.accept(!store.recordRead(item,104)&&store.activeFeedback(105).length()==0,"undo cannot silently revive on reopening the same version");
                 HotCandidate changed=new HotCandidate(item.source,item.originalUrl,"更新的合成标题","摘要更新","",false,1,null,1);
-                store.recordRead(changed,106);store.feedback("explicit","MORE","sample","explicit",107,null,item.modelText());app.quietreader.discovery.LegacySavedFixture.save(store,item.id,item,108);
+                store.recordRead(changed,106);store.feedback("explicit","MORE","sample","explicit",107,null,item.modelText());
                 store.readLearningEnabled(false,109);
-                check.accept(store.activeFeedback(110).length()==1&&app.quietreader.discovery.LegacySavedFixture.saved(store).size()==1&&!store.recordRead(item,111),"disabling retracts reading samples while preserving explicit interest and saved item");
+                check.accept(store.activeFeedback(110).length()==1&&!store.recordRead(item,111),"disabling retracts reading samples while preserving explicit interest");
                 store.readLearningEnabled(true,120);
                 HotCandidate later=new HotCandidate(item.source,item.originalUrl,"新一版合成标题","摘要","",false,1,null,1);
                 check.accept(!store.recordRead(later,119)&&store.recordRead(later,121),"queued evidence before the toggle cutoff cannot reappear after re-enabling");
@@ -29,7 +29,7 @@ final class ReadInterestProbe {
                 check.accept(store.activeFeedback(132).toString().contains("QUICK_EXIT"),"quick exit persists as distinct reversible weak evidence");
                 store.readLearningEnabled(false,133);
                 check.accept(!store.activeFeedback(134).toString().contains("QUICK_EXIT")&&!store.recordQuickExit(changed,135),"disabling learning retracts and rejects quick-exit evidence");
-                store.resetProfile();check.accept(!store.recordRead(later,122)&&app.quietreader.discovery.LegacySavedFixture.saved(store).size()==1,"profile reset rejects queued older reads and preserves saved metadata");
+                store.resetProfile();check.accept(!store.recordRead(later,122),"profile reset rejects queued older reads");
                 store.readLearningEnabled(false,System.currentTimeMillis());
             }
             try(FeedStore reopened=new FeedStore(context,database)){check.accept(!reopened.readLearningEnabled(),"reading learning off setting persists after reopening database");}

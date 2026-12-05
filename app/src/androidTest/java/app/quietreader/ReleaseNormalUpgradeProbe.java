@@ -33,15 +33,16 @@ final class ReleaseNormalUpgradeProbe {
     private void launch(String name){activity=test.startActivitySync(new Intent().setClassName(context().getPackageName(),name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));test.waitForIdleSync();}
     private boolean visible(String label){boolean[] result={false};ui(()->{View found=find(activity.getWindow().getDecorView(),label);result[0]=found!=null&&found.isShown();});return result[0];}
     private void waitVisible(String label)throws Exception{long until=SystemClock.elapsedRealtime()+10000;while(SystemClock.elapsedRealtime()<until){if(visible(label))return;Thread.sleep(50);}throw new IllegalStateException("Missing upgrade UI: "+label);}
-    private void waitLegacyImport()throws Exception{
+    private void waitForUpgrade()throws Exception{
         long until=SystemClock.elapsedRealtime()+10000;
         while(SystemClock.elapsedRealtime()<until){
-            if(context().getDatabasePath(DATABASE).exists())try(SQLiteDatabase db=SQLiteDatabase.openDatabase(context().getDatabasePath(DATABASE).getPath(),null,SQLiteDatabase.OPEN_READONLY);Cursor c=db.rawQuery("SELECT value FROM meta WHERE key='legacy_saved_imported'",null)){
-                if(c.moveToFirst()&&c.getInt(0)==1)return;
+            if(context().getDatabasePath(DATABASE).exists())try(SQLiteDatabase db=SQLiteDatabase.openDatabase(context().getDatabasePath(DATABASE).getPath(),null,SQLiteDatabase.OPEN_READONLY);Cursor c=db.rawQuery("PRAGMA user_version",null)){
+                if(c.moveToFirst()&&c.getInt(0)>=(beforeUpgrade?6:16)
+                        &&(beforeUpgrade||!context().getSharedPreferences("MainActivity",0).contains("saved")))return;
             }catch(android.database.sqlite.SQLiteException preparing){}
             Thread.sleep(50);
         }
-        throw new IllegalStateException("Legacy migration did not commit");
+        throw new IllegalStateException("Upgrade cleanup did not finish");
     }
     private static JSONObject item(String source,String title,String url)throws Exception{return new JSONObject().put("source",source).put("title",title).put("url",url).put("detail","合成升级收藏").put("video",false);}
     private void seed()throws Exception{
@@ -74,6 +75,7 @@ final class ReleaseNormalUpgradeProbe {
         verifyPreferences();
     }
     private void verifyPreferences()throws Exception{
+        if(seed||originalVerify||beforeUpgrade||renewExpiredCookie){
         String expected=marker().getString("canonical_saved",marker().getString("saved","")),actual=context().getSharedPreferences("MainActivity",0).getString("saved","");
         if(originalVerify&&!marker().contains("canonical_saved")){
             // The retained v46 binary predates Item.snippet. Preserve the actual
@@ -86,6 +88,7 @@ final class ReleaseNormalUpgradeProbe {
         }
         if(!expected.equals(actual))report.append("syntheticSavedExpected=").append(expected).append("\nsyntheticSavedActual=").append(actual).append('\n');
         check(expected.equals(actual),"legacy saved JSON remains byte-for-byte unchanged");
+        }else check(!context().getSharedPreferences("MainActivity",0).contains("saved"),"obsolete saved preference is removed");
         check(context().getSharedPreferences("MainActivity",0).getInt("font",0)==23&&context().getSharedPreferences("appearance",0).getInt("mode",0)==2&&context().getSharedPreferences("appearance",0).getInt("spacing",0)==2,"reader font and appearance preferences remain intact");
         check(context().getSharedPreferences("source-session",0).getBoolean("ZHIHU-desktop",false)&&context().getSharedPreferences("source-session",0).getBoolean("V2EX-web",false),"legacy source session-mode preferences remain intact");
         check(marker().getString("history","").equals(context().getSharedPreferences("reading-history",0).getString(marker().getString("url",""),"")),"old reading position and expanded-section metadata remain intact");
@@ -95,28 +98,21 @@ final class ReleaseNormalUpgradeProbe {
         if(!marker().contains("nonce"))throw new IllegalStateException("Original v46 fixture is missing");
         launch("app.quietreader.DiscoveryActivity");waitVisible("设置");
         check(!visible("稍后读"),"current compact home keeps the removed read-later entry absent");
-        waitLegacyImport();
+        waitForUpgrade();
         verifyPreferences();
         try(SQLiteDatabase db=SQLiteDatabase.openDatabase(context().getDatabasePath(DATABASE).getPath(),null,SQLiteDatabase.OPEN_READONLY)){
-            int expectedSchema=beforeUpgrade?6:9;
+            int expectedSchema=beforeUpgrade?6:16;
             check(db.getVersion()==expectedSchema,"recommendation schema "+db.getVersion()+" matches "+expectedSchema+(beforeUpgrade?" before upgrade":" after upgrade"));
-            try(Cursor c=db.rawQuery("SELECT COUNT(*),COUNT(DISTINCT id) FROM saved",null)){c.moveToFirst();check(c.getInt(0)==2&&c.getInt(1)==2,"legacy migration retains exactly two distinct saved articles without requiring a removed UI");}
-            JSONArray expected=new JSONArray(marker().getString("canonical_saved",marker().getString("saved","[]")));Set<String> matched=new HashSet<>();boolean preserved=true;
-            try(Cursor c=db.rawQuery("SELECT payload FROM saved",null)){while(c.moveToNext()){
-                JSONObject actual=new JSONObject(c.getString(0));JSONObject original=null;
-                for(int n=0;n<expected.length();n++)if(expected.getJSONObject(n).getString("url").equals(actual.getString("url")))original=expected.getJSONObject(n);
-                if(original==null){preserved=false;continue;}
-                preserved&=matched.add(original.getString("url"))&&original.getString("source").equals(actual.getString("source"))&&original.getString("title").equals(actual.getString("title"))&&original.getString("detail").equals(actual.getString("heat"))&&original.getBoolean("video")==actual.getBoolean("video");
-            }}
-            check(preserved&&matched.size()==expected.length(),"retained saved payloads preserve each original URL source title detail and video flag");
-            try(Cursor c=db.rawQuery("SELECT value FROM meta WHERE key='legacy_saved_imported'",null)){check(c.moveToFirst()&&c.getInt(0)==1,"production legacy-import completion marker is committed");}
+            try(Cursor c=db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='saved'",null)){
+                check(c.moveToFirst()==beforeUpgrade,"obsolete saved storage exists only on the old version");
+            }
         }
     }
     void run(){
         try{
             if(!context().getPackageName().equals("app.quietreader")||!Build.HARDWARE.equals("ranchu")||!Build.PRODUCT.startsWith("sdk_gphone")||Build.VERSION.SDK_INT!=36)throw new IllegalStateException("Dedicated API36 emulator and normal package required");
             ApplicationInfo info=context().getApplicationInfo();check((info.flags&ApplicationInfo.FLAG_DEBUGGABLE)==0,"actual normal-package target is non-debuggable");
-            PackageInfo pkg=context().getPackageManager().getPackageInfo(context().getPackageName(),0);check((seed?pkg.getLongVersionCode()==46:pkg.getLongVersionCode()==47||pkg.getLongVersionCode()==48||pkg.getLongVersionCode()==49||pkg.getLongVersionCode()==50||pkg.getLongVersionCode()==51)&&info.targetSdkVersion==(seed?35:36),"expected original v46, retained v47/v48/v49 or current v50/v51 and target SDK are installed");
+            PackageInfo pkg=context().getPackageManager().getPackageInfo(context().getPackageName(),0);check((seed?pkg.getLongVersionCode()==46:(beforeUpgrade?pkg.getLongVersionCode()>=47:pkg.getLongVersionCode()>=86))&&info.targetSdkVersion==(seed?35:36),"expected original, intermediate or current binary and target SDK are installed");
             if(renewExpiredCookie)renewExpiredCookie();else if(originalVerify){if(!marker().contains("nonce"))throw new IllegalStateException("Original fixture missing");verifyPreferences();}else if(seed)seed();else verify();
         }catch(Throwable error){failures++;report.append("ERROR ").append(error.getClass().getSimpleName()).append(':').append(error.getMessage()).append('\n');}
         finally{if(activity!=null){ui(activity::finish);test.waitForIdleSync();}}

@@ -27,15 +27,10 @@ public final class Models {
         NYT("纽约时报中文网", "每日热门", "https://cn.nytimes.com/async/mostviewed/all/?lang=zh-hans", "https://cn.nytimes.com/"),
         BAIDU("百度", "热搜", "https://top.baidu.com/board?tab=realtime", "https://www.baidu.com/"),
         TIEBA("贴吧", "热议", TiebaHotBoard.ENDPOINT, "https://tieba.baidu.com/"),
-        SSPAI("少数派", "首页文章·非全站热榜", "https://sspai.com/", "https://sspai.com/"),
-        DOUYIN("抖音", "热榜", "https://www.douyin.com/hot", "https://www.douyin.com/"),
-        BILIBILI("B站", "综合排行榜", "https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all", "https://www.bilibili.com/"),
-        XHS("小红书", "发现页点赞·非全站热榜", "https://www.xiaohongshu.com/explore", "https://www.xiaohongshu.com/explore");
+        SSPAI("少数派", "首页文章·非全站热榜", "https://sspai.com/", "https://sspai.com/");
         public boolean visible() { return this==ZHIHU||this==V2EX||this==CLS||this==HUPU||this==WEIBO; }
-        public boolean readable(){return true;}
-        public boolean webReading(){return this==BAIDU||this==TIEBA||this==DOUYIN||this==BILIBILI||this==XHS;}
-        public boolean unifiedReading(){return !webReading()||StructuredSources.supports(this);}
-        public String boardPage(){return this==HK01_FINANCE?login:this==INFOQ?"https://www.infoq.cn/":this==NYT?"https://cn.nytimes.com/":this==THEPAPER?"https://www.thepaper.cn/":this==TIEBA?"https://tieba.baidu.com/":this==V2EX?"https://www.v2ex.com/?tab=hot":this==BILIBILI?"https://www.bilibili.com/v/popular/rank/all":this==WEIBO?"https://s.weibo.com/top/summary":endpoint;}
+        public boolean webReading(){return this==BAIDU||this==TIEBA;}
+        public String boardPage(){return this==HK01_FINANCE?login:this==INFOQ?"https://www.infoq.cn/":this==NYT?"https://cn.nytimes.com/":this==THEPAPER?"https://www.thepaper.cn/":this==TIEBA?"https://tieba.baidu.com/":this==V2EX?"https://www.v2ex.com/?tab=hot":this==WEIBO?"https://s.weibo.com/top/summary":endpoint;}
         public static Source[] displayOrder(){return new Source[]{ZHIHU,WEIBO,HUPU,CLS,V2EX};}
         public final String label, category, endpoint, login;
         Source(String label, String category, String endpoint, String login) {

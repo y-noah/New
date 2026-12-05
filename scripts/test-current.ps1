@@ -1,7 +1,7 @@
-param([ValidateSet('fiveSourceUi','answerPagingUi','dynamicReadingUi','userJourneyRepairUi','loginSessionUi','loginWindowUi','browsingExperienceUi','expandedBrowsingUi','mobileLayoutUi','weiboBoardUi')][string]$Suite='fiveSourceUi',[string]$GradleInit='')
+param([ValidateSet('fiveSourceUi','answerPagingUi','dynamicReadingUi','userJourneyRepairUi','loginSessionUi','loginWindowUi','browsingExperienceUi','expandedBrowsingUi','weiboBoardUi')][string]$Suite='fiveSourceUi',[string]$GradleInit='')
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path $PSScriptRoot -Parent
-$runner=@{fiveSourceUi='FiveSourceInstrumentation';answerPagingUi='AnswerPagingInstrumentation';dynamicReadingUi='DynamicReadingInstrumentation';userJourneyRepairUi='UserJourneyRepairInstrumentation';loginSessionUi='LoginSessionInstrumentation';loginWindowUi='LoginWindowInstrumentation';browsingExperienceUi='BrowsingExperienceInstrumentation';expandedBrowsingUi='ExpandedBrowsingInstrumentation';mobileLayoutUi='MobileLayoutInstrumentation';weiboBoardUi='WeiboBoardInstrumentation'}[$Suite]
+$runner=@{fiveSourceUi='FiveSourceInstrumentation';answerPagingUi='AnswerPagingInstrumentation';dynamicReadingUi='DynamicReadingInstrumentation';userJourneyRepairUi='UserJourneyRepairInstrumentation';loginSessionUi='LoginSessionInstrumentation';loginWindowUi='LoginWindowInstrumentation';browsingExperienceUi='BrowsingExperienceInstrumentation';expandedBrowsingUi='ExpandedBrowsingInstrumentation';weiboBoardUi='WeiboBoardInstrumentation'}[$Suite]
 $tasks=@('assembleDebug','assembleDebugAndroidTest',"-P$Suite")
 if($GradleInit){$tasks=@('-I',$GradleInit)+$tasks}
 & "$PSScriptRoot/build.ps1" -Tasks $tasks

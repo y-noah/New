@@ -3,9 +3,10 @@ package app.quietreader.ai;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.*;
+import java.util.Collections;
+import java.util.Set;
 
-/** Bounded cleanup of explicitly marked private installations. Keeps one rollback revision. */
+/** Bounded cleanup of explicitly marked private installations. Keeps only APK-approved rollback revisions. */
 public final class ModelRevisions {
     private ModelRevisions(){}
     public static void prune(File parent,String current)throws IOException{
@@ -16,17 +17,11 @@ public final class ModelRevisions {
         File root=parent.getCanonicalFile(),active=new File(root,current);
         if(!marked(active,"ready",current))return;
         File[] children=root.listFiles();if(children==null)return;
-        List<File> ready=new ArrayList<>(),incomplete=new ArrayList<>();
         for(File dir:children){
             interrupted();String name=dir.getName();
             if(name.equals(current)||approved.contains(name)||!name.matches("[0-9a-f]{64}")||!dir.isDirectory()||Files.isSymbolicLink(dir.toPath())||!dir.getCanonicalFile().getParentFile().equals(root))continue;
-            if(marked(dir,"ready",name))ready.add(dir);
-            else if(marked(dir,"installing",name))incomplete.add(dir);
+            if(marked(dir,"ready",name)||marked(dir,"installing",name))remove(dir,root,0);
         }
-        ready.sort(Comparator.comparingLong((File dir)->new File(dir,"ready").lastModified()).reversed().thenComparing(File::getName));
-        // The newest complete predecessor remains available for a compatible rollback.
-        for(int n=1;n<ready.size();n++)remove(ready.get(n),root,0);
-        for(File dir:incomplete)remove(dir,root,0);
     }
     private static boolean marked(File dir,String marker,String revision)throws IOException{
         File file=new File(dir,marker);

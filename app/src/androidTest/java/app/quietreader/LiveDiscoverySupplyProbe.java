@@ -55,7 +55,7 @@ final class LiveDiscoverySupplyProbe {
             List<FeedStore.Row> actual=new ArrayList<>(rows());
             report.append("actualCards=").append(actual.size()).append('\n');
             check(actual.size()>=100,"actual default-source collection supplies at least 100 grouped text cards");
-            check(actual.stream().allMatch(row->!row.candidate.video&&HotSourceCatalog.TEXT_HOT.contains(row.candidate.source)&&ContentLanguage.eligible(row.candidate.title,row.candidate.snippet,row.candidate.bodyLanguage)),"every displayed primary entry meets default text/language eligibility");
+            check(actual.stream().allMatch(row->!row.candidate.video&&HotSourceCatalog.HOT.contains(row.candidate.source)&&ContentLanguage.eligible(row.candidate.title,row.candidate.snippet,row.candidate.bodyLanguage)),"every displayed primary entry meets default text/language eligibility");
             Set<String> identities=new HashSet<>();for(FeedStore.Row row:actual)identities.add(row.eventId);
             check(identities.size()==actual.size(),"production grouping produces no repeated card identity");
             check(onUi(()->list().getAdapter().getCount()<actual.size()),"real candidate pool uses incremental native card rendering");

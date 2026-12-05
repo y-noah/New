@@ -1,4 +1,4 @@
-param([switch]$Offline,[switch]$BundleModels,[switch]$IsolatedInstall,[ValidateSet('models','store','back','mobile','reader')][string]$Target='models')
+param([switch]$Offline,[switch]$BundleModels,[switch]$IsolatedInstall,[ValidateSet('models','store','back','reader')][string]$Target='models')
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 # Use the existing short shared tool path to avoid the Windows AAPT2 path limit.
@@ -9,7 +9,7 @@ $env:ANDROID_USER_HOME=Join-Path $toolRoot 'android-user'
 $env:ANDROID_AVD_HOME=Join-Path $toolRoot 'avd'
 $env:GRADLE_USER_HOME=Join-Path $toolRoot 'gradle-cache'
 $env:Path="$env:JAVA_HOME/bin;"+$env:Path
-$runner=if($Target -eq 'reader'){'-PbrowsingExperienceUi'}elseif($Target -eq 'mobile'){'-PmobileLayoutUi'}elseif($Target -eq 'store'){'-PdiscoveryStoreUi'}elseif($Target -eq 'back'){'-PsystemBackUi'}else{'-PlocalAiUi'}
+$runner=if($Target -eq 'reader'){'-PbrowsingExperienceUi'}elseif($Target -eq 'store'){'-PdiscoveryStoreUi'}elseif($Target -eq 'back'){'-PsystemBackUi'}else{'-PlocalAiUi'}
 $nativeRoot='C:/Users/10197/Documents/Codex/quiet-reader-native'
 $nativeSource=Join-Path $nativeRoot 'sources/sentencepiece-31646a467d2051eb904e0b45de3a73e91fe1c1e3'
 if(!(Test-Path -LiteralPath (Join-Path $nativeSource 'CMakeLists.txt'))){throw 'Run prepare_native.py with the short native root before building'}

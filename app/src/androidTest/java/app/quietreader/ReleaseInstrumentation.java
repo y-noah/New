@@ -79,47 +79,5 @@ public final class ReleaseInstrumentation extends Instrumentation {
             check(h.getScrollX()>0&&v.getScrollY()>0,"release center button moves both axes");
         });shot("03-release-source-window");
         ui(home::finish);
-        home=startActivitySync(new Intent().setClassName("app.quietreader","app.quietreader.LoginActivity").putExtra("source","BILIBILI").putExtra("url","https://www.bilibili.com/").putExtra("browse",true).putExtra("board",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        ui(()->{View root=home.getWindow().getDecorView();check(find(root,"登录滑窗")!=null&&find(root,"返回热榜")!=null,"release source browser has login and return controls");check(find(root,"窗口居中")==null&&find(root,"读取当前页")==null,"release browser has no duplicate extraction/window controls");android.webkit.WebView w=web(root);check(w!=null&&w.getSettings().supportZoom(),"release browser can zoom independently");w.stopLoading();});
-
-        ui(()->{
-            android.webkit.WebView w=web(home.getWindow().getDecorView());android.webkit.WebViewClient original=w.getWebViewClient();
-            w.setWebViewClient(new android.webkit.WebViewClient(){
-                @Override public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebView view,android.webkit.WebResourceRequest r){
-                    String html="<html><head><meta name=viewport content='width=1280'><style>body{min-width:1100px}#mirror-vdcon{width:1100px}.left-container{width:800px}</style></head><body><div id=app><div id=mirror-vdcon><div class=left-container><div id=viewbox_report><h1>Release mobile video title</h1></div><div id=playerWrap><video></video></div></div></div></div></body></html>";
-                    return new android.webkit.WebResourceResponse("text/html","UTF-8",new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
-                }
-                @Override public void onPageFinished(android.webkit.WebView view,String url){original.onPageFinished(view,url);}
-            });w.loadUrl("https://www.bilibili.com/video/BV123abc/");
-        });Thread.sleep(1300);
-        java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);String[] layout={""};
-        ui(()->web(home.getWindow().getDecorView()).evaluateJavascript("document.documentElement.dataset.qrMobile==='BILIBILI'&&innerWidth<500&&document.querySelector('#playerWrap').getBoundingClientRect().right<=innerWidth+1",value->{layout[0]=value;done.countDown();}));
-        check(done.await(5,java.util.concurrent.TimeUnit.SECONDS)&&"true".equals(layout[0]),"minified release actually reflows source content");
-        shot("04-release-mobile-video");
-        ui(home::finish);
-        home=startActivitySync(new Intent().setClassName("app.quietreader","app.quietreader.LoginActivity").putExtra("source","DOUYIN").putExtra("url","https://www.douyin.com/hot/12345").putExtra("browse",true).putExtra("board",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        ui(()->{
-            android.webkit.WebView w=web(home.getWindow().getDecorView());w.stopLoading();android.webkit.WebViewClient original=w.getWebViewClient();
-            w.setWebViewClient(new android.webkit.WebViewClient(){
-                @Override public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebView view,android.webkit.WebResourceRequest r){
-                    String html="""
-                        <html><head><meta name=viewport content='width=1280'></head><body><div id=root><div class=leftContainer><div class=video-detail-container></div></div></div><script>
-                        window.__pace_f=[[1,'7:'+JSON.stringify([null,null,null,{aweme:{statusCode:0,detail:{awemeId:'123',desc:'Release public video',video:{playAddr:[{src:'https://v11-weba.douyinvod.com/fixture.mp4'}]},status:{privateStatus:0}}},comment:{statusCode:0,comments:[{cid:'1',text:'Release comment',user:{nickname:'Reader'}}],cursor:20,hasMore:false}}])]];
-                        </script></body></html>
-                        """;
-                    return new android.webkit.WebResourceResponse("text/html","UTF-8",new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
-                }
-                @Override public void onPageFinished(android.webkit.WebView view,String url){original.onPageFinished(view,url);}
-            });w.loadUrl("https://www.douyin.com/hot/12345");
-        });Thread.sleep(3000);
-        check(js("!!document.querySelector('#qr-douyin-reader h1')&&document.querySelectorAll('.qr-douyin-comment').length===1").equals("true"),"minified release renders independent Douyin video and comments");
-        js("history.replaceState({},'', '/video/123');document.getElementById('root').replaceChildren()");Thread.sleep(350);
-        check(js("document.querySelectorAll('#qr-douyin-reader').length===1").equals("true"),"minified release survives source canonical route rebuild");
-        ui(()->find(home.getWindow().getDecorView(),"原网页").performClick());
-        check(js("!document.querySelector('#qr-douyin-reader')").equals("true"),"minified release original-page toggle cleans reader");
-        ui(()->find(home.getWindow().getDecorView(),"手机排版").performClick());Thread.sleep(400);
-        check(js("!!document.querySelector('#qr-douyin-reader')").equals("true"),"minified release mobile toggle restores reader");
-        shot("05-release-douyin-reader");
-
     }catch(Throwable error){failures++;report.append("ERROR ").append(error).append('\n');}finally{try{if(home!=null)ui(home::finish);report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');try(FileOutputStream out=new FileOutputStream(new File(output,"report.txt"))){out.write(report.toString().getBytes(StandardCharsets.UTF_8));}}catch(Exception error){failures++;}result.putString("stream",report+"\nOutput: "+output);finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);}}
 }

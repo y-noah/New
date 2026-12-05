@@ -45,7 +45,6 @@ public class SourceSessionTest {
             video.unsupportedVideo=false;video.videoTopic=true;assertTrue(source.name(),SourceSession.nativeDocumentReady(source,video));
             video.videoTopic=false;video.filteredVideos=1;assertTrue(source.name(),SourceSession.nativeDocumentReady(source,video));
         }
-        for(Source source:new Source[]{Source.DOUYIN,Source.XHS,Source.BILIBILI}){Document restricted=new Document();restricted.sourceUnavailable=true;assertTrue(source.name(),SourceSession.nativeDocumentReady(source,restricted));}
     }
     @Test public void pastLoginDoesNotForceStaticSourcesToRunABrowserForEveryArticle(){
         for(Source source:new Source[]{Source.BAIDU,Source.CLS,Source.SSPAI,Source.IFANR,Source.ITHOME,Source.THEPAPER,Source.BBC,Source.NYT,Source.HUPU,Source.V2EX}){
@@ -54,6 +53,6 @@ public class SourceSessionTest {
             assertFalse(SourceSession.nativeDocumentReady(source,new Document()));
         }
         assertTrue(SourceSession.requiresWeb(Source.ZHIHU,false));assertTrue(SourceSession.requiresWeb(Source.ZHIHU,true));
-        for(Source source:new Source[]{Source.WEIBO,Source.TIEBA,Source.XHS,Source.DOUYIN})assertTrue(SourceSession.requiresWeb(source,true));
+        for(Source source:new Source[]{Source.WEIBO,Source.TIEBA})assertTrue(SourceSession.requiresWeb(source,true));
     }
 }

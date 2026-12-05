@@ -14,17 +14,17 @@ final class SourceBalanceStoreProbe {
     void run(){String name="test-source-balance-"+UUID.randomUUID()+".db";
         try{
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
-                store.enable(Source.BILIBILI,true);store.enable(Source.DOUYIN,false);store.enable(Source.WEIBO,false);
-                store.getWritableDatabase().delete("sources","id=?",new String[]{"NYT"});store.getWritableDatabase().setVersion(10);
+                store.enable(Source.TIEBA,true);store.enable(Source.HUPU,false);store.enable(Source.WEIBO,false);
+                store.getWritableDatabase().delete("sources","id=?",new String[]{"NYT"});store.getWritableDatabase().execSQL("DROP TABLE recommendation_window");store.getWritableDatabase().setVersion(10);
             }
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
-                check(store.getWritableDatabase().getVersion()==14&&store.sourceState(Source.NYT).getBoolean("enabled"),"schema10 upgrades with new Chinese source");
-                check(!store.sourceState(Source.WEIBO).getBoolean("enabled")&&!store.sourceState(Source.DOUYIN).getBoolean("enabled")&&store.sourceState(Source.BILIBILI).getBoolean("enabled"),"upgrade preserves all previous source choices");
-                long now=System.currentTimeMillis();HotCandidate video=new HotCandidate(Source.BILIBILI,"https://www.bilibili.com/video/BV1234567890","中文视频主题","","",true,1,null,now);
-                store.ensureCandidatePolicy();long revision=store.beginRefresh(Source.BILIBILI);store.upsertSnapshot(Source.BILIBILI,revision,List.of(video),now);
-                check(store.currentCandidate(video)&&CandidateOrder.arrange(store.candidates(5000,0),new JSONArray(),false).size()==1,"enabled video source passes candidate and snapshot eligibility");
-                store.enable(Source.BILIBILI,false);check(!store.currentCandidate(video)&&store.candidates(5000,0).isEmpty(),"disabling video source removes it immediately");
-                FeedStore.Row first=new FeedStore.Row(video.id,video,"");long initial=store.balanceTurn();
+                check(store.getWritableDatabase().getVersion()==16&&store.sourceState(Source.NYT).getBoolean("enabled"),"schema10 upgrades with new Chinese source");
+                check(!store.sourceState(Source.WEIBO).getBoolean("enabled")&&!store.sourceState(Source.HUPU).getBoolean("enabled")&&store.sourceState(Source.TIEBA).getBoolean("enabled"),"upgrade preserves all previous source choices");
+                long now=System.currentTimeMillis();HotCandidate topic=new HotCandidate(Source.TIEBA,"https://tieba.baidu.com/p/1234567890","中文文字主题","","",false,1,null,now);
+                store.ensureCandidatePolicy();long revision=store.beginRefresh(Source.TIEBA);store.upsertSnapshot(Source.TIEBA,revision,List.of(topic),now);
+                check(store.currentCandidate(topic)&&CandidateOrder.arrange(store.candidates(5000,0),new JSONArray(),false).size()==1,"enabled text source passes candidate and snapshot eligibility");
+                store.enable(Source.TIEBA,false);check(!store.currentCandidate(topic)&&store.candidates(5000,0).isEmpty(),"disabling text source removes it immediately");
+                FeedStore.Row first=new FeedStore.Row(topic.id,topic,"");long initial=store.balanceTurn();
                 store.recordPresentation(List.of(first),now,true);check(store.balanceTurn()==initial+1,"actual balanced presentation advances allocation turn");
                 store.recordPresentation(List.of(first),now+1,true);check(store.balanceTurn()==initial+1,"body refresh or repeated publication cannot spend another allocation turn");
                 HotCandidate another=new HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/123","另一条中文主题","","",false,1,null,now);

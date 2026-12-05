@@ -55,28 +55,6 @@ public class ChineseFinanceSourcesTest {
         assertTrue(aa.hasContent());
     }
 
-    @Test public void eachExclusionUsesOnlyTheSelectedScope() throws Exception {
-        HotCandidate a=card(Source.AASTOCKS,AA,"美股收盘上涨","STOCKS");
-        HotCandidate b=card(Source.HK01_FINANCE,HK01,"上证行情播报","STOCKS");
-        HotCandidate c=card(Source.HK01_FINANCE,HK01_PROPERTY,"内地楼市交易情况","REAL_ESTATE");
-        HotCandidate unknown=card(Source.WEIBO,"https://s.weibo.com/weibo?q=unknown","今天发来新的消息","");
-        List<HotCandidate> candidates=List.of(a,b,c,unknown);
-        assertEquals(List.of(b.id,c.id,unknown.id).stream().sorted().toList(),accepted(candidates,"article",a.id));
-        assertEquals(List.of(c.id,unknown.id).stream().sorted().toList(),accepted(candidates,"category","STOCKS"));
-        assertEquals(List.of(a.id,c.id,unknown.id).stream().sorted().toList(),accepted(candidates,"source_category","HK01_FINANCE/STOCKS"));
-    }
-
-    @Test public void manualClassHidesTheSelectedUnknownArticleAndOnlyMatchingFutureClasses() throws Exception {
-        HotCandidate unknown=card(Source.WEIBO,"https://s.weibo.com/weibo?q=unknown","今天发来新的消息","");
-        HotCandidate stock=card(Source.AASTOCKS,AA,"上证指数收盘上涨","STOCKS");
-        HotCandidate date=card(Source.WEIBO,"https://s.weibo.com/weibo?q=dating","父母安排了新的相亲活动","");
-        HotCandidate other=card(Source.WEIBO,"https://s.weibo.com/weibo?q=traffic","城区公交线路有调整","");
-        List<HotCandidate> candidates=List.of(unknown,stock,date,other);
-        assertEquals(ContentCategory.RELATIONSHIPS,ContentCategory.feedbackCategory(date));
-        assertEquals(List.of(other.id,stock.id).stream().sorted().toList(),accepted(candidates,"category","RELATIONSHIPS@"+unknown.id));
-        assertEquals(List.of(unknown.id,other.id,date.id).stream().sorted().toList(),accepted(candidates,"category","FINANCE"));
-    }
-
     private static JSONObject hkItem(String url,String title,int reactions) throws Exception {
         JSONObject article=new JSONObject().put("canonicalUrl",url).put("title",title)
             .put("mainCategoryId",396).put("isSponsored",0).put("contentType","article")
@@ -84,12 +62,4 @@ public class ChineseFinanceSourcesTest {
         return new JSONObject().put("data",article);
     }
 
-    private static HotCandidate card(Source source,String url,String title,String category){
-        return new HotCandidate(source,url,title,"","",false,1,null,1,ContentLanguage.Body.UNKNOWN,category);
-    }
-
-    private static List<String> accepted(List<HotCandidate> cards,String scope,String target) throws Exception {
-        JSONArray feedback=new JSONArray().put(new JSONObject().put("scope",scope).put("target",target).put("action","BLOCK"));
-        return CandidateOrder.forModels(cards,feedback).stream().map(row->row.candidate.id).sorted().collect(Collectors.toList());
-    }
 }

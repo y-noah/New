@@ -40,14 +40,13 @@ final class HotSourceCollectorProbe {
         String database="test-collector-"+UUID.randomUUID()+".db";
         store=new FeedStore(instrumentation.getTargetContext(),database);
         try{
-            check.accept(db(()->{for(Source source:HotSourceCatalog.TEXT_HOT)if(!store.sourceState(source).getBoolean("enabled"))return false;return true;}),"fresh install enables text-oriented popular feeds without platform score bonuses");
+            check.accept(db(()->{for(Source source:HotSourceCatalog.HOT)if(!store.sourceState(source).getBoolean("enabled"))return false;return true;}),"fresh install enables text-oriented popular feeds without platform score bonuses");
             db(()->{long r=store.beginRefresh(Source.ZHIHU);store.upsertSnapshot(Source.ZHIHU,r,Collections.singletonList(new HotCandidate(Source.ZHIHU,Source.ZHIHU.boardPage(),"保留旧话题","","",false,1,null,100)),100);return null;});
             ui(()->collector=new HotSourceCollector(store,storage,new HotSourceCollector.Listener(){
                 public void onSourceChanged(Source source){if(cancelOnNotification.getAndSet(false))collector.cancel();}
                 public void onFinished(){finished.incrementAndGet();}
                 public void onStorageFailure(){errors.incrementAndGet();}
             },new HotSourceCollector.Transport(){
-                public boolean browserBoard(Source source){return source==Source.BILIBILI||source==Source.DOUYIN;}
                 public HotSourceCollector.Request start(Source source,boolean browser,Repository.Result<List<Item>> result){
                     Fetch f=new Fetch(source,browser,result);calls.add(f);if(cancelOnStart.getAndSet(false))collector.cancel();peak=Math.max(peak,(int)calls.stream().filter(x->!x.closed).count());return ()->f.closed=true;
                 }
@@ -91,20 +90,9 @@ final class HotSourceCollectorProbe {
             check.accept(browser.browser&&calls.stream().filter(x->!x.closed).count()==1,"explicit eligible browser retry is single and isolated");
             ui(()->collector.cancel());db(()->null);check.accept(browser.closed,"entering reader cancels browser work");
 
-            int optionalCalls=calls.size(),optionalFinished=finished.get();
-            check.accept(!db(()->store.sourceState(Source.DOUYIN).getBoolean("enabled"))&&!db(()->store.sourceState(Source.BILIBILI).getBoolean("enabled")),"fresh install leaves video-centric boards disabled");
-            ui(()->collector.refresh(Arrays.asList(Source.BILIBILI,Source.DOUYIN)));await(()->finished.get()==optionalFinished+1);
-            check.accept(calls.size()==optionalCalls,"disabled optional boards create no transport or browser work");
-            db(()->{store.enable(Source.BILIBILI,true);store.enable(Source.DOUYIN,true);return null;});
             db(()->{store.close();store=new FeedStore(instrumentation.getTargetContext(),database);return null;});
-            check.accept(db(()->store.sourceState(Source.BILIBILI).getBoolean("enabled")&&store.sourceState(Source.DOUYIN).getBoolean("enabled")&&!store.sourceState(Source.HUPU).getBoolean("enabled")),"reopening preserves explicit optional opt-ins and text source opt-outs");
-            int mixed=calls.size(),mixedFinished=finished.get();
-            ui(()->collector.refresh(Arrays.asList(Source.BILIBILI,Source.DOUYIN,Source.WEIBO)));await(()->calls.size()==mixed+2);
-            check.accept(calls.get(mixed).source==Source.BILIBILI&&calls.get(mixed).browser&&calls.get(mixed+1).source==Source.WEIBO&&!calls.get(mixed+1).browser,"automatic browser source remains serial while native source uses another slot");
-            ui(()->calls.get(mixed).result.success(rows(Source.BILIBILI,"综合热门合成标题")));await(()->calls.size()==mixed+3);
-            Fetch secondBrowser=calls.get(mixed+2);
-            check.accept(secondBrowser.source==Source.DOUYIN&&secondBrowser.browser&&calls.get(mixed).closed&&calls.stream().filter(x->x.browser&&!x.closed).count()==1,"second browser begins only after first source releases its WebView slot");
-            ui(()->{calls.get(mixed+1).result.success(rows(Source.WEIBO,"微博热门合成标题"));secondBrowser.result.success(rows(Source.DOUYIN,"抖音热榜合成标题"));});await(()->finished.get()==mixedFinished+1);
+            check.accept(!db(()->store.sourceState(Source.HUPU).getBoolean("enabled")),
+                    "reopening preserves disabled text sources");
 
             int reentrantBefore=calls.size();cancelOnNotification.set(true);
             ui(()->collector.refresh(Collections.singletonList(Source.CLS)));await(()->!cancelOnNotification.get());db(()->null);instrumentation.waitForIdleSync();

@@ -18,6 +18,25 @@ final class ReadHistoryStressProbe {
         check(selected.size()<=RecommendationWindow.SIZE,"rebuild keeps the recommendation window bounded");
         return store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"cold","all",FeedSourceBalance.spread(selected));
     }
+    private void retainsOldReadFacts(String database,ArticleReadHistory history,long now){
+        HotCandidate old=new HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/99009100",
+                "长期保留的已读原文","","",false,1,null,now);
+        HotCandidate fresh=new HotCandidate(Source.THEPAPER,"https://www.thepaper.cn/newsDetail_forward_99009101",
+                "同一个事件的新来源","","",false,1,null,now);
+        history.mark(old,now-181L*86400000);
+        check(history.seen(old),"read facts remain effective beyond the former 180-day limit");
+        var log=test.getTargetContext().getSharedPreferences("article-reads-"+HotCandidate.hash(database),0);
+        var edit=log.edit();
+        for(int n=0;n<5005;n++)edit.putLong("test-history-"+n,now);
+        check(edit.commit(),"large isolated history writes successfully");
+        HotCandidate another=new HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/99009102",
+                "追加的另一条文章","","",false,2,null,now);
+        history.mark(another,now);
+        check(history.seen(old)&&log.getLong("test-history-0",0)==now,
+                "marking another item does not evict old records above 5000");
+        FeedStore.Row grouped=new FeedStore.Row("group",fresh,"",List.of(fresh,old));
+        check(history.unread(List.of(grouped)).isEmpty(),"read grouped articles cannot return with a different representative");
+    }
     void run(){String database="test-ui-read-stress-"+UUID.randomUUID()+".db";long start=SystemClock.elapsedRealtime();
         try{
             if(!test.getTargetContext().getPackageName().equals("app.quietreader.discoveryprobe")||!Build.HARDWARE.equals("ranchu"))throw new IllegalStateException("emulator only");
@@ -58,6 +77,7 @@ final class ReadHistoryStressProbe {
                 maxMs=Math.max(maxMs,SystemClock.elapsedRealtime()-began);
                 if(round%20==19){Bundle progress=new Bundle();progress.putString("stream","mixed-source rounds="+(round+1)+" failures="+failures+"\n");test.sendStatus(0,progress);}
             }
+            retainsOldReadFacts(database,history,now);
             report.append("rounds=120 sourceCount=6 originalCandidates=505 readOriginals=").append(consumed.size()).append(" elapsedMs=").append(SystemClock.elapsedRealtime()-start).append(" maxRoundMs=").append(maxMs).append('\n');
         }catch(Throwable e){failures++;report.append(android.util.Log.getStackTraceString(e));}
         finally{test.getTargetContext().deleteDatabase(database);test.getTargetContext().deleteSharedPreferences("article-reads-"+HotCandidate.hash(database));}

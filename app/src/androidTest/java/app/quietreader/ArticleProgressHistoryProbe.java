@@ -19,17 +19,17 @@ final class ArticleProgressHistoryProbe {
     private String prose(int seed){Random random=new Random(seed);StringBuilder text=new StringBuilder();for(int n=0;n<300;n++)text.append((char)(0x4e00+random.nextInt(3000)));return text.toString();}
     private Document document(long now,boolean update){Document doc=new Document();doc.url=URL;doc.cachedAt=now-(update?1000:6000);doc.sourceModifiedAt=now-(update?2000:8000);doc.sourceUpdateEvidence=ArticleUpdateEvidence.VERSION;Section section=new Section("body","正文",false);for(int n=0;n<6;n++)section.blocks.add(new Block("text",prose(n)));if(update){section.blocks.add(new Block("text","【更新】"+prose(90)));section.blocks.add(new Block("text",prose(91)));}doc.sections.add(section);return doc;}
     private Snapshot body(long now,boolean update){return capture(Source.ITHOME,document(now,update),SCOPE,now);}
-    void run(){String name="test-progress-history-"+UUID.randomUUID()+".db";long now=System.currentTimeMillis(),shown=now-5000;Snapshot old=body(now,false),fresh=body(now,true);long active=0;
+    void run(){String name="test-progress-history-"+UUID.randomUUID()+".db";long now=System.currentTimeMillis(),shown=now-5000;Snapshot old=body(now,false),fresh=body(now,true);long active=0;HotCandidate exposureCandidate=new HotCandidate(Source.ITHOME,URL,"进展存储合成中文话题","","",false,1,null,now);
         try{
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
-                HotCandidate candidate=new HotCandidate(Source.ITHOME,URL,"进展存储合成中文话题","","",false,1,null,now);store.upsertSnapshot(Source.ITHOME,store.beginRefresh(Source.ITHOME),List.of(candidate),now);
-                active=store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"cold","all",List.of(new FeedStore.Row("shown",candidate,"")));store.activateSnapshot(active);store.recordExposed(active,List.of("shown"),shown);
-                store.getWritableDatabase().execSQL("DROP TABLE article_progress");store.getWritableDatabase().setVersion(8);
+                store.upsertSnapshot(Source.ITHOME,store.beginRefresh(Source.ITHOME),List.of(exposureCandidate),now);
+                active=store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"cold","all",List.of(new FeedStore.Row("shown",exposureCandidate,"")));store.activateSnapshot(active);store.recordExposed(active,List.of("shown"),shown);
+                store.getWritableDatabase().execSQL("DROP TABLE article_progress");store.getWritableDatabase().execSQL("DROP TABLE presentations");store.getWritableDatabase().execSQL("DROP TABLE recommendation_window");store.getWritableDatabase().setVersion(8);
             }
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
                 SQLiteDatabase db=store.getWritableDatabase();ArticleProgressHistory history=new ArticleProgressHistory(db);long source=store.version("sources"),profile=store.version("profile");
-                check(db.getVersion()==14&&number(db,"SELECT COUNT(*) FROM article_progress")==0,"actual synthetic schema8 upgrades to12 with empty body progress table");
-                check(store.activeSnapshot()==active&&store.readSnapshot(active,10,0).size()==1&&store.recentExposure(store.readSnapshot(active,10,0),now).get("shown").shownAt==shown,"upgrade preserves accepted list and actual exposure facts");
+                check(db.getVersion()==16&&number(db,"SELECT COUNT(*) FROM article_progress")==0,"actual synthetic schema8 upgrades to 16 with empty body progress table");
+                check(store.activeSnapshot()==0&&store.readSnapshot(active,10,0).isEmpty()&&store.recentExposure(List.of(new FeedStore.Row("shown",exposureCandidate,"")),now).get("shown").shownAt==shown,"upgrade retires the accepted snapshot but retains actual exposure facts");
                 history.observe(old,now);history.observe(fresh,now);check(history.progress(old.identity,SCOPE,shown,now)==0,"fetching old then new bodies without presentation never fabricates a baseline");
                 db.delete("article_progress",null,null);history.observe(old,now);history.presented(old.identity,SCOPE,shown,now);history.observe(fresh,now);
                 check(history.progress(old.identity,SCOPE,shown,now)==fresh.modifiedAt,"actual presentation plus later substantial marked body yields persisted progress");

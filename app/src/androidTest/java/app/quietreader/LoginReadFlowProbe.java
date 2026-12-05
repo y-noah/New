@@ -74,7 +74,7 @@ final class LoginReadFlowProbe {
                 if(login==null)throw new IllegalStateException("Login Activity missing");LoginActivity page=login;
                 AtomicInteger requests=new AtomicInteger();CountDownLatch loaded=new CountDownLatch(1);String target=scenario.equals("navigated")?url.replace("/123","/456"):url;
                 ui(()->{
-                    check(!((Boolean)field(page,"browse"))&&readButton(page.getWindow().getDecorView())!=null,scenario+": unified source offers source snapshot import in sliding login window");
+                    check(readButton(page.getWindow().getDecorView())!=null,scenario+": unified source offers source snapshot import in sliding login window");
                     check(((Item)field(page,"requestedItem")).snippet.equals(candidate.snippet),scenario+": original metadata is passed before navigation");
                     WebView web=(WebView)field(page,"web");web.stopLoading();WebViewClient delegate=web.getWebViewClient();
                     web.setWebViewClient(new WebViewClient(){
@@ -151,13 +151,14 @@ final class LoginReadFlowProbe {
         try{
             ui(()->{
                 repo[0]=new Repository(test.getTargetContext());oldSession[0]=new ArticleSession(test.getTargetContext(),item);
-                Document other=new Document();other.url=url.replace("/123","/456");other.blocks.add(new Block("text","旧会话其他正文"));repo[0].cacheArticle(other);
+                Document other=new Document();other.url=url.replace("/123","/456");other.blocks.add(new Block("text","其他正文"));repo[0].cacheArticle(other);
+                Item otherItem=new Item(Source.ZHIHU,"其他正文",other.url,"");
                 Document doc=new Document();doc.url=url;doc.blocks.add(new Block("text","来源主动读取后缓存应可从磁盘恢复的正文。".repeat(20)));new ArticleSession(test.getTargetContext(),item).stamp(doc);acquired[0]=doc.cachedAt;metadata[0]=doc.metadataHash;String oldNamespace=doc.cachedNamespace;
-                check(repo[0].importSourceRead(doc),"fresh source import survives cache invalidation");imported[0]=doc;
-                check(doc.cachedAt==acquired[0]&&doc.metadataHash.equals(metadata[0])&&!doc.cachedNamespace.equals(oldNamespace),"import preserves actual acquisition time and metadata while transferring namespace");
-                check(repo[0].cachedArticle(new Item(Source.ZHIHU,"其他正文",other.url,""))==null,"login import invalidates unrelated old cached bodies");
-                Document late=new Document();late.url=url;check(!oldSession[0].stamp(late),"source import invalidates earlier in-flight sessions");
-                repo[0].cacheArticle(other);check(repo[0].cachedArticle(new Item(Source.ZHIHU,"其他正文",other.url,""))==null,"old namespace cannot be republished after import");
+                check(repo[0].importBrowserSnapshot(doc),"fresh browser snapshot imports into its current session");imported[0]=doc;
+                check(doc.cachedAt==acquired[0]&&doc.metadataHash.equals(metadata[0])&&doc.cachedNamespace.equals(oldNamespace),"import preserves acquisition time, metadata, and cache namespace");
+                check(repo[0].cachedArticle(otherItem)!=null,"import keeps an unrelated warm body");
+                check(!repo[0].importBrowserSnapshot(null)&&repo[0].cachedArticle(otherItem)!=null,"closing the source page without a snapshot keeps unrelated warm bodies");
+                check(oldSession[0].current(),"import preserves existing sessions when their cookies have not changed");
             });
             Field f=ArticleDiskCache.class.getDeclaredField("writer");f.setAccessible(true);((ExecutorService)f.get(null)).submit(()->{}).get(5,TimeUnit.SECONDS);
             ui(()->{repo[0].releaseArticleMemory();repo[0].restoreArticle(item,doc->{restored[0]=doc;loaded.countDown();});});
@@ -175,7 +176,12 @@ final class LoginReadFlowProbe {
                 if(reason.equals("unknown"))doc.cachedSession=null;
                 if(reason.equals("future"))doc.cachedAt=System.currentTimeMillis()+60_000;
                 if(reason.equals("expired"))doc.cachedAt=System.currentTimeMillis()-11*60_000;
-                check(!repo.importSourceRead(doc)&&repo.cachedArticle(item)==null,"source handoff rejects "+reason+" snapshot");
+                Document valid=new Document();valid.url=url;valid.blocks.add(new Block("text","当前会话缓存正文"));
+                new ArticleSession(test.getTargetContext(),item).stamp(valid);repo.cacheArticle(valid);
+                check(!repo.importBrowserSnapshot(doc),"source handoff rejects "+reason+" snapshot");
+                Document retained=repo.cachedArticle(item);
+                check(retained!=null&&retained.blocks.stream().anyMatch(block->block.value.equals("当前会话缓存正文")),
+                        "rejected "+reason+" snapshot does not replace valid cached content");
                 check(hash.equals(doc.metadataHash),"rejected handoff never relabels acquisition metadata: "+reason);
             }
         }finally{CookieManager.getInstance().setCookie(url,"qr_import_fixture=; Max-Age=0; Path=/; Secure");repo.close();}

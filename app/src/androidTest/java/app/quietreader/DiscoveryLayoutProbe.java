@@ -58,9 +58,10 @@ final class DiscoveryLayoutProbe {
     }
     private void measureCard(LinearLayout wrapper,int width,String name){
         wrapper.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));wrapper.layout(0,0,width,wrapper.getMeasuredHeight());
-        LinearLayout card=(LinearLayout)wrapper.getChildAt(0),body=(LinearLayout)card.getChildAt(0);View title=body.getChildAt(0),menu=card.getChildAt(1);
+        LinearLayout card=(LinearLayout)wrapper.getChildAt(0),body=(LinearLayout)card.getChildAt(0);View title=body.getChildAt(0);
         check(body.getTop()+title.getTop()==card.getPaddingTop(),name+" title begins at card padding without a blank top area");
-        check(card.getHeight()<=Math.max(body.getHeight(),menu.getHeight())+card.getPaddingTop()+card.getPaddingBottom()+1,name+" height follows actual content and menu touch target");
+        check(card.getChildCount()==1&&body.getWidth()==card.getWidth()-card.getPaddingLeft()-card.getPaddingRight(),name+" has no separate options column");
+        check(card.getHeight()<=body.getHeight()+card.getPaddingTop()+card.getPaddingBottom()+1,name+" height follows actual content");
     }
     private void accessibilityClick(String label)throws Exception{
         test.runOnMainSync(()->{
@@ -133,21 +134,20 @@ final class DiscoveryLayoutProbe {
             test.waitForIdleSync();Thread.sleep(500);
             test.runOnMainSync(()->{ListView view=list(activity.getWindow().getDecorView());check(view.getLastVisiblePosition()==FeedBatch.SIZE-1,"last topic is reachable in the finite batch");check(view.getCount()==FeedBatch.SIZE&&find(view,"查看更多话题")==null,"scrolling to the end does not append the remaining source pool");view.setSelectionFromTop(0,0);});test.waitForIdleSync();
             accessibilityClick("设置");inspect("settings");
-            test.runOnMainSync(()->{ListView menu=list(activity.getWindow().getDecorView());check(menu.getCount()==5&&menu.getChildCount()==5,"all five grouped settings entries fit the actual viewport");List<TextView> labels=new ArrayList<>();texts(activity.getWindow().getDecorView(),labels);check(labels.stream().noneMatch(v->"设置".contentEquals(v.getText())),"settings does not repeat a visible settings title");});
+            test.runOnMainSync(()->{ListView menu=list(activity.getWindow().getDecorView());check(menu.getCount()==6,"settings lists its six supported destinations");List<TextView> labels=new ArrayList<>();texts(activity.getWindow().getDecorView(),labels);check(labels.stream().noneMatch(v->"设置".contentEquals(v.getText())),"settings does not repeat a visible settings title");});
             accessibilityClick("返回");interestLayout();
             test.runOnMainSync(()->{ListView list=list(activity.getWindow().getDecorView());check(list!=null&&list.getChildCount()>0,"actual cached candidate cards are rendered");list.scrollListBy(Math.round(150*activity.getResources().getDisplayMetrics().density));});
             test.waitForIdleSync();Thread.sleep(200);
-            for(int attempt=0;attempt<8;attempt++){
-                boolean[] reachable={false};test.runOnMainSync(()->{
-                    List<TextView> labels=new ArrayList<>();texts(activity.getWindow().getDecorView(),labels);float density=activity.getResources().getDisplayMetrics().density;
-                    for(TextView value:labels)if(value.getContentDescription()!=null&&value.getContentDescription().toString().startsWith("话题选项：")){android.graphics.Rect rect=new android.graphics.Rect();if(value.getGlobalVisibleRect(rect)&&rect.width()>=48*density-1&&rect.height()>=24*density-1&&((View)value.getParent()).getTouchDelegate()!=null)reachable[0]=true;}
-                    if(!reachable[0])list(activity.getWindow().getDecorView()).scrollListBy(Math.round(48*density));
-                });
-                if(reachable[0])break;test.waitForIdleSync();Thread.sleep(100);
-            }
-            test.runOnMainSync(()->{List<TextView> values=new ArrayList<>();texts(activity.getWindow().getDecorView(),values);boolean accessible=false;float density=activity.getResources().getDisplayMetrics().density;
-                for(TextView value:values)if(value.getContentDescription()!=null&&value.getContentDescription().toString().startsWith("话题选项：")){android.graphics.Rect rect=new android.graphics.Rect();if(value.getGlobalVisibleRect(rect)&&rect.width()>=48*density-1&&rect.height()>=24*density-1&&((View)value.getParent()).getTouchDelegate()!=null)accessible=true;}
-                check(accessible,"compact long-card menu and its expanded touch delegate remain reachable after scrolling");});
+            test.runOnMainSync(()->{
+                ListView feed=list(activity.getWindow().getDecorView());
+                List<TextView> labels=new ArrayList<>();
+                texts(feed,labels);
+                check(labels.stream().noneMatch(v->String.valueOf(v.getContentDescription()).startsWith("话题选项：")),
+                        "news cards have no separate options control");
+                check(feed.getChildCount()>0&&feed.getChildAt(0) instanceof ViewGroup
+                        &&((ViewGroup)feed.getChildAt(0)).getChildAt(0).isLongClickable(),
+                        "remaining card actions are available from the card itself");
+            });
             inspect("feed-scrolled");
             test.runOnMainSync(()->check(navigation(activity.getWindow().getDecorView(),"来源")==null,"home has no independent source-management navigation"));
             sourceSettings();inspect("sources");

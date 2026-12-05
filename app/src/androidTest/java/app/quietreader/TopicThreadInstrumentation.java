@@ -76,7 +76,7 @@ public final class TopicThreadInstrumentation extends Instrumentation {
         check(fetched.size()==9,"each body is acquired once across all three windows");ui(()->queue[0].close());
     }
     private String viewText(View view){StringBuilder text=new StringBuilder();if(view instanceof android.widget.TextView)text.append(((android.widget.TextView)view).getText());if(view instanceof android.view.ViewGroup)for(int n=0;n<((android.view.ViewGroup)view).getChildCount();n++)text.append(viewText(((android.view.ViewGroup)view).getChildAt(n)));return text.toString();}
-    private View find(View view,String label){if(label.contentEquals(view.getContentDescription()==null?"":view.getContentDescription()))return view;if(view instanceof android.view.ViewGroup)for(int n=0;n<((android.view.ViewGroup)view).getChildCount();n++){View found=find(((android.view.ViewGroup)view).getChildAt(n),label);if(found!=null)return found;}return null;}
+    private View find(View view,String label){if(label.contentEquals(view.getContentDescription()==null?"":view.getContentDescription())||view instanceof android.widget.TextView&&label.contentEquals(((android.widget.TextView)view).getText()))return view;if(view instanceof android.view.ViewGroup)for(int n=0;n<((android.view.ViewGroup)view).getChildCount();n++){View found=find(((android.view.ViewGroup)view).getChildAt(n),label);if(found!=null)return found;}return null;}
     @Override public void onStart(){
         if("true".equals(arguments.getString("image_failure"))){new ReaderImageFailureProbe(this).run();return;}
         if("true".equals(arguments.getString("source_transitions"))){new SourceQuotaTransitionProbe(this).run();return;}
@@ -84,7 +84,6 @@ public final class TopicThreadInstrumentation extends Instrumentation {
         if("true".equals(arguments.getString("finite_platforms"))){new FiniteRecommendationProbe(this,true).run();return;}
         if("true".equals(arguments.getString("finite_recommendations"))){new FiniteRecommendationProbe(this).run();return;}
         if("true".equals(arguments.getString("session_recovery"))){new SessionRecoveryProbe(this).run();return;}
-        if("true".equals(arguments.getString("interest_pool"))){new InterestMembershipProbe(this).run();return;}
         if("true".equals(arguments.getString("online_cache"))){new OfflineTopicCacheProbe(this,false).run();return;}
         if("true".equals(arguments.getString("batch_cache"))){new BatchCacheRetentionProbe(this).run();return;}
         if("true".equals(arguments.getString("offline_cache"))){new OfflineTopicCacheProbe(this).run();return;}
@@ -142,11 +141,12 @@ public final class TopicThreadInstrumentation extends Instrumentation {
             try{
                 ui(()->{
                     View root=discovery.getWindow().getDecorView();
-                    View menu=find(root,"话题选项："+item.title+" 新版");
+                    View title=find(root,item.title+" 新版");
                     Item uncached=new Item(Source.TIEBA,item.title+" 新版","https://tieba.baidu.com/hottopic/browse/hottopic?topic_id=999991074","");
-                    check(menu!=null&&viewText(root).contains("刷新后的可读条目"),"both refreshed titles are bound in the visible list");
+                    check(title!=null&&viewText(root).contains("刷新后的可读条目"),"both refreshed titles are bound in the visible list");
                     check(preparation.ready(uncached)==null,"the refreshed topic has no prepared handoff");
-                    if(menu!=null)((View)menu.getParent()).performClick();
+                    while(title!=null&&!title.isClickable())title=(View)title.getParent();
+                    if(title!=null)title.performClick();
                 });
                 check(uncachedReader.getHits()==1,"tapping an unfinished home topic opens the reader once");
             }finally{removeMonitor(uncachedReader);}

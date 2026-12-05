@@ -32,13 +32,9 @@ public class FeedSourceBalanceTest {
         assertEquals(15,count(FeedBatch.first(FeedSourceBalance.arrange(rows)),Source.BAIDU));
         assertEquals(rows,FeedSourceBalance.arrange(rows));
     }
-    @Test public void everyReserveRoundIsBalancedAndOptInStillFiltersTextSourceVideos(){
+    @Test public void everyReserveRoundIsBalancedAndVideoTopicsAreExcluded(){
         FeedReserve reserve=new FeedReserve();reserve.stage(pool(),"all");
         for(int start=0;start<45;start+=15)for(Source s:List.of(Source.BAIDU,Source.WEIBO,Source.ZHIHU)){long share=count(reserve.future().subList(start,start+15),s);assertTrue(share==5);}
-        HotCandidate video=new HotCandidate(Source.BILIBILI,"https://www.bilibili.com/video/BV1234567890","中文视频","","",true,1,null,1000);
-        assertFalse(HotSourceCatalog.defaultEnabled(Source.BILIBILI));assertTrue(HotSourceCatalog.contentEligible(video));
-        assertEquals(1,CandidateOrder.arrange(List.of(video),new JSONArray(),false).size());
-        assertTrue(new FeedReadiness().complete(List.of(new FeedStore.Row(video.id,video,"")),c->"",1000));
         HotCandidate other=new HotCandidate(Source.WEIBO,"https://weibo.com/123","中文视频","","",true,1,null,1000);
         assertFalse(HotSourceCatalog.contentEligible(other));
     }

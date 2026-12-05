@@ -16,7 +16,7 @@ public class ReaderMediaTest {
     }
     @Test public void playerSourcesMustBeExplicitFilesOnTheirKnownSourceDomains(){
         for(String media:new String[]{"http://cdn.sspai.com/clip.mp4","https://sspai.com.evil.example/x.mp4","https://evil.example/clip.mp4","https://u@sspai.com/x.mp4","https://sspai.com:8443/x.mp4","https://sspai.com/manifest.m3u8","https://sspai.com/api/play","file:///x.mp4","data:video/mp4;base64,x","blob:https://sspai.com/id"})assertFalse(media,ReaderMedia.allowed(PAGE,media));
-        assertFalse(ReaderMedia.allowed("https://www.bilibili.com/video/BV123",MEDIA));assertTrue(ReaderMedia.allowed(PAGE,MEDIA));assertTrue(ReaderMedia.allowed(PAGE,"https://cdn.sspai.net/clip.webm"));
+        assertFalse(ReaderMedia.allowed("https://unrelated.example/video/123",MEDIA));assertTrue(ReaderMedia.allowed(PAGE,MEDIA));assertTrue(ReaderMedia.allowed(PAGE,"https://cdn.sspai.net/clip.webm"));
     }
     @Test public void recommendationsAndQuotedPlayersCannotBecomeTheCurrentAttachment(){
         Document doc=parse("<p>正文</p><aside><video src='"+MEDIA+"'></video></aside><blockquote><video src='"+MEDIA+"'></video></blockquote><div class=recommend><video src='"+MEDIA+"'></video></div>");assertEquals("",doc.videoUrl);

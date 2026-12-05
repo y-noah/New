@@ -32,8 +32,8 @@ final class PresentationStoreProbe {
                 SQLiteDatabase raw=store.getWritableDatabase();raw.execSQL("DROP TABLE presentations");raw.execSQL("DROP TABLE recommendation_window");raw.setVersion(9);
             }
             try(FeedStore upgraded=new FeedStore(test.getTargetContext(),database)){
-                check(upgraded.getWritableDatabase().getVersion()==14&&count(upgraded.getWritableDatabase(),"presentations")==0&&count(upgraded.getWritableDatabase(),"recommendation_window")==0,"v9 to v12 adds delivery storage without destructive recreation");
-                check(upgraded.candidates(200,0).size()==60&&upgraded.profile(now).getLong("version")==profile,"migration preserves source candidates and profile version");check(upgraded.activeSnapshot()>0&&upgraded.readSnapshot(upgraded.activeSnapshot(),15,0).size()==15,"migration preserves the previous visible snapshot");
+                check(upgraded.getWritableDatabase().getVersion()==16&&count(upgraded.getWritableDatabase(),"presentations")==0&&count(upgraded.getWritableDatabase(),"recommendation_window")==0,"v9 to v16 adds delivery storage without destructive recreation");
+                check(upgraded.candidates(200,0).size()==60&&upgraded.activeFeedback(now).length()==0,"migration preserves source candidates and active feedback");check(upgraded.activeSnapshot()==0,"migration invalidates the previous visible snapshot");
                 // The earlier disabled-source case deliberately invalidated the
                 // old snapshot; seed a current v11 ranking before testing resume.
                 upgraded.activateSnapshot(upgraded.commitRanking(upgraded.version("sources"),upgraded.profile(now).getLong("version"),now,"cold","all",pool));
@@ -41,25 +41,51 @@ final class PresentationStoreProbe {
                 SQLiteDatabase raw=upgraded.getWritableDatabase();raw.execSQL("DROP TABLE recommendation_window");raw.setVersion(11);
             }
             try(FeedStore upgraded=new FeedStore(test.getTargetContext(),database)){
-                check(upgraded.getWritableDatabase().getVersion()==14&&count(upgraded.getWritableDatabase(),"recommendation_window")==0,"v11 installed-version upgrade creates the recommendation window");
-                check(count(upgraded.getWritableDatabase(),"presentations")==15&&upgraded.candidates(200,0).size()==60&&upgraded.profile(now).getLong("version")==profile,"v11 upgrade preserves delivery history, candidates and preference version");
-                long next=upgraded.presentationSnapshot(upgraded.activeSnapshot(),"all",Collections.emptyList(),now+4);
+                check(upgraded.getWritableDatabase().getVersion()==16&&count(upgraded.getWritableDatabase(),"recommendation_window")==0,"v11 installed-version upgrade creates the recommendation window");
+                check(count(upgraded.getWritableDatabase(),"presentations")==15&&upgraded.candidates(200,0).size()==60&&upgraded.activeFeedback(now).length()==0,"v11 upgrade preserves delivery history, candidates and active feedback");
+                long currentProfile=upgraded.profile(now).getLong("version");
+                long rebuiltSnapshot=upgraded.commitRanking(upgraded.version("sources"),currentProfile,now+4,"cold","all",pool);
+                long next=upgraded.presentationSnapshot(rebuiltSnapshot,"all",Collections.emptyList(),now+4);
                 check(next>0&&upgraded.readSnapshot(next,15,0).get(0).eventId.equals(pool.get(15).eventId),"v11 upgrade resumes after previously delivered content rather than replaying it");
                 upgraded.recordPresentation(pool,now+5);
+                upgraded.recordPresentation(pool.subList(1,10),now+6);
+                FeedStore.Row read=pool.get(10),failed=pool.get(11),rejected=pool.get(12).withInterestBand(2);
+                new ArticleReadHistory(test.getTargetContext(),database).mark(read.candidate,now+6);
+                Set<String> deferred=Set.of(failed.candidate.id);
                 List<FeedStore.Row> rebuilt=new ArrayList<>(pool.subList(1,60));
-                FeedStore.Row arrival=rows(6000,1,now+6).get(0);
+                rebuilt.set(11,rejected);
+                FeedStore.Row arrival=rows(6000,1,now+7).get(0);
                 rebuilt.add(arrival);
-                long rebuiltId=upgraded.commitRanking(upgraded.version("sources"),profile,now+6,"cold","all",rebuilt);
-                FeedStore.RefreshFallback fresh=upgraded.advanceOrRecycle(rebuiltId,"all",now+6);
-                check(!fresh.replayed&&upgraded.readSnapshot(fresh.snapshot,60,0).stream().map(row->row.eventId).toList().equals(List.of(arrival.eventId)),
-                    "stale exhaustion cannot replay older cards when rebuild discovers a new title");
-                check(upgraded.unpresented(rebuilt,now+6).size()==1,"the new arrival does not reset previous delivery history");
-                upgraded.recordPresentation(List.of(arrival),now+7);
-                FeedStore.RefreshFallback replay=upgraded.advanceOrRecycle(rebuiltId,"all",now+8);
-                check(replay.replayed&&upgraded.readSnapshot(replay.snapshot,60,0).size()==60,"fully exhausted unread selection can still be replayed");
+                long rebuiltId=upgraded.commitRanking(upgraded.version("sources"),currentProfile,now+7,"cold","all",rebuilt);
+                FeedStore.RefreshFallback fresh=upgraded.advanceOrRecycle(rebuiltId,"all",now+7,deferred);
+                List<FeedStore.Row> refilled=upgraded.readSnapshot(fresh.snapshot,60,0);
+                List<String> ids=refilled.stream().map(row->row.eventId).toList();
+                List<String> expected=new ArrayList<>();
+                expected.add(arrival.eventId);
+                for(int n=13;n<27;n++)expected.add(pool.get(n).eventId);
+                check(fresh.replayed&&ids.size()==57&&ids.subList(0,15).equals(expected),
+                    "tail begins with the unseen article, refills from the least recently delivered, and retains the full eligible window");
+                check(Collections.disjoint(ids,Set.of(read.eventId,failed.eventId,rejected.eventId))
+                            &&upgraded.unpresented(refilled,now+7).size()==refilled.size(),
+                    "refill excludes read, deferred and rejected bodies and resets the delivery rotation");
+                upgraded.recordPresentation(refilled,now+8);
+                FeedStore.RefreshFallback replay=upgraded.advanceOrRecycle(rebuiltId,"all",now+9,deferred);
+                check(replay.replayed&&upgraded.readSnapshot(replay.snapshot,60,0).size()==57,
+                    "fully exhausted unread selection can still be replayed");
+                upgraded.recordPresentation(List.of(pool.get(1)),now+10);
+                FeedStore.Row newStory=rows(6001,1,now+11).get(0);
+                List<FeedStore.Row> scarce=List.of(pool.get(1),newStory,read,failed,rejected);
+                long scarceId=upgraded.commitRanking(upgraded.version("sources"),currentProfile,now+11,"newest","all",scarce);
+                FeedStore.RefreshFallback sparse=upgraded.advanceOrRecycle(scarceId,"all",now+11,deferred);
+                check(sparse.replayed&&upgraded.readSnapshot(sparse.snapshot,60,0).stream().map(row->row.eventId).toList()
+                        .equals(List.of(newStory.eventId,pool.get(1).eventId)),
+                    "a genuinely sparse newest window keeps its unseen prefix without inventing or reviving rows");
             }
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error));}
-        finally{test.getTargetContext().deleteDatabase(database);}
+        finally{
+            test.getTargetContext().deleteDatabase(database);
+            test.getTargetContext().deleteSharedPreferences("article-reads-"+HotCandidate.hash(database));
+        }
         report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');Bundle result=new Bundle();result.putString("stream",report.toString());test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
     }
 }

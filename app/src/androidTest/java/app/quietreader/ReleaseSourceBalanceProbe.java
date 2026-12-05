@@ -43,7 +43,7 @@ final class ReleaseSourceBalanceProbe {
                 check(distinct.size()>=3,"first five cards interleave available platforms");
                 check(counts.length()>=3&&counts.optInt("BAIDU")<=2&&counts.optInt("WEIBO")<=2,"actual first15 respects source LESS and has at least three sources");Thread.sleep(600);
             }
-            check(scalar("SELECT COUNT(*) FROM sources WHERE id IN ('BILIBILI','DOUYIN') AND enabled=1")==0,"both user-disabled video sources remain off");
+            check(scalar("SELECT COUNT(*) FROM sources WHERE id IN ('DOUYIN','XHS','BILIBILI')")==0,"discontinued sources have no database switches");
             String url="https://cn.nytimes.com/china/20261030/china-communist-party-purges/";
             JSONObject item=new JSONObject().put("source","NYT").put("url",url).put("title","习近平清洗行动继续：中共宣布33名高官被开除党籍").put("detail","").put("video",false);
             reader=test.startActivitySync(new Intent().setClassName("app.quietreader","app.quietreader.MainActivity").putExtra("direct_reader",true).putExtra("discovery_item",item.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
