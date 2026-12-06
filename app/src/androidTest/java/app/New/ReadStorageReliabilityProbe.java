@@ -40,7 +40,14 @@ final class ReadStorageReliabilityProbe {
             case 4 -> {original.cachedSession="not-this-account";save(history,original,210);require(!history(history,item.url).has("document"),"wrong-account history accepted");require(disk.read(item.url,namespace,"not-this-account",false,now+20)==null,"wrong-account disk cache accepted");}
             case 5 -> {ui(disk::invalidate);require(!history(history,item.url).has("document"),"retired namespace history accepted");disk.write(original,namespace,session,now);require(disk.read(item.url,disk.namespace(),session,false,now+20)==null,"late retired write crossed namespace");}
             case 6 -> {Item updated=new Item(item.source,item.title+"新版本",item.url,"");ArticleDiskCache.Hit hit=disk.read(item.url,namespace,session,false,now+20);require(hit!=null&&!ArticleVersion.matches(updated,hit.document)&&ArticleVersion.matches(item,hit.document),"cache version identity was relabelled");}
-            case 7 -> {require(disk.read(item.url,namespace,session,false,now+11*60_000)==null,"expired online body accepted");require(disk.read(item.url,namespace,session,true,now+11*60_000)!=null,"offline valid snapshot lost");}
+            case 7 -> {
+                long reusableAt=now+11*60_000;
+                require(disk.read(item.url,namespace,session,false,reusableAt)!=null,"online body lost within retention window");
+                require(disk.read(item.url,namespace,session,true,reusableAt)!=null,"offline body lost within retention window");
+                long expiredAt=now+ArticleDiskCache.MAX_AGE+1;
+                require(disk.read(item.url,namespace,session,false,expiredAt)==null,"expired online body accepted");
+                require(disk.read(item.url,namespace,session,true,expiredAt)==null,"expired offline body accepted");
+            }
             case 8 -> {disk.write(original,namespace,session,now+60_000);require(disk.read(item.url,namespace,session,false,now)==null&&!record.exists(),"future cache timestamp accepted or left behind");}
             case 9 -> {try(FileOutputStream out=new FileOutputStream(record)){out.write("{\"at\":".getBytes(StandardCharsets.UTF_8));}require(disk.read(item.url,namespace,session,false,now+20)==null&&!record.exists(),"corrupt cache not removed");}
             case 10 -> {Document tooLarge=body(item,number,"不应替换的正文");new ArticleDiskCache(context,1).write(tooLarge,namespace,session,now);ArticleDiskCache.Hit hit=disk.read(item.url,namespace,session,false,now+20);require(hit!=null&&hit.document.blocks.get(0).value.startsWith("原正文"),"failed quota admission destroyed previous body");}

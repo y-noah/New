@@ -2,6 +2,17 @@ package app.New;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class ArticleCookiesTest {
+    @Test public void hupuThumbnailNavigationKeepsThreadSessionAndOtherCookieBoundaries(){
+        String thread="https://bbs.hupu.com/123456.html";
+        String first="auth=account; .thumbcache_0123456789abcdef0123456789abcdef=one";
+        String next=first.replace("=one","=two");
+        assertEquals(ArticleCookies.fingerprint(thread,first),ArticleCookies.fingerprint(thread,next));
+        assertEquals(ArticleCookies.fingerprint(thread,first),ArticleCookies.fingerprint(thread,"auth=account"));
+        assertNotEquals(ArticleCookies.fingerprint(thread,first),ArticleCookies.fingerprint(thread,next.replace("account","other")));
+        assertNotEquals(ArticleCookies.fingerprint(thread,next+"; .thumbcache_custom=one"),ArticleCookies.fingerprint(thread,next+"; .thumbcache_custom=two"));
+        assertNotEquals(ArticleCookies.fingerprint("https://bbs.hupu.com/",first),ArticleCookies.fingerprint("https://bbs.hupu.com/",next));
+        assertNotEquals(ArticleCookies.fingerprint("https://bbs.hupu.com.evil.example/123456.html",first),ArticleCookies.fingerprint("https://bbs.hupu.com.evil.example/123456.html",next));
+    }
     @Test public void weiboSearchCacheTracksBothHostsWithoutSharingCookieHeaders(){
         String desktop="https://s.weibo.com/weibo?q=demo",mobile="https://m.weibo.cn/search";
         assertEquals(mobile,WeiboPost.searchPeer(desktop));

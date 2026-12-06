@@ -14,6 +14,15 @@ final class ArticleCookies {
     }
     static String identity(String url,String raw){
         if(raw==null)raw="";
+        if("bbs.hupu.com".equals(UrlPolicy.host(url))&&!HupuDiscussion.threadId(url).isEmpty()){
+            List<String> fields=new ArrayList<>();
+            for(String field:raw.split(";")){
+                String value=field.trim();
+                // The forum rotates this per-thumbnail cache marker while the thread loads.
+                if(!value.isEmpty()&&!cookieName(value).matches("^\\.thumbcache_[0-9a-fA-F]{32}$"))fields.add(value);
+            }
+            return String.join("; ",fields);
+        }
         if(VideoPolicy.weiboTopic(url)&&"m.weibo.cn".equals(UrlPolicy.host(url))){
             List<String> fields=new ArrayList<>();
             for(String field:raw.split(";")){

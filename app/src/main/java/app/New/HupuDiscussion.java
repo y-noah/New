@@ -12,7 +12,9 @@ final class HupuDiscussion {
     static final int BODY_REVISION=4;
     static final String PAGE_NOTICE="仅展示来源当前页已提供的主帖与回复；热门回复与普通回复按来源顺序整理，相同回复只保留一次，不代表全部讨论。";
     static boolean canReuse(Document doc,boolean offline){return offline||!UrlPolicy.belongs(Source.HUPU,doc.sourceUrl())||doc.hupuBodyRevision==BODY_REVISION;}
+    private static final String ACCESS_DENIED="虎扑暂未开放这条帖子，可打开来源页确认权限。";
     private HupuDiscussion(){}
+    static boolean accessDenied(Document doc){return doc.sourceUnavailable&&ACCESS_DENIED.equals(doc.notice);}
     static String threadId(String url){
         if(!UrlPolicy.belongs(Source.HUPU,url))return "";
         try{java.util.regex.Matcher m=java.util.regex.Pattern.compile("^/([1-9][0-9]*)(?:-[1-9][0-9]{0,5})?\\.html$").matcher(new URI(url).getPath());return m.matches()?m.group(1):"";}catch(Exception ignored){return "";}
@@ -26,7 +28,15 @@ final class HupuDiscussion {
         Document out=new Document();out.url=url;
         try{
             String id=threadId(url);if(id.isEmpty()||state.data().length()>4*1024*1024)throw new IllegalArgumentException();
-            JSONObject props=new JSONObject(state.data()).getJSONObject("props").getJSONObject("pageProps"),detail=props.getJSONObject("detail"),thread=detail.getJSONObject("thread"),replies=detail.getJSONObject("replies");
+            JSONObject stateObject=new JSONObject(state.data());
+            JSONObject props=stateObject.getJSONObject("props").getJSONObject("pageProps");
+            JSONObject error=props.optJSONObject("detailErrorInfo"),query=stateObject.optJSONObject("query");
+            String requested=query==null?"":query.optString("tid");
+            if(error!=null&&error.optInt("code")==4046&&page(url)==1
+                    &&(id.equals(requested)||(id+".html").equals(requested))){
+                out.sourceUnavailable=true;out.notice=ACCESS_DENIED;return out;
+            }
+            JSONObject detail=props.getJSONObject("detail"),thread=detail.getJSONObject("thread"),replies=detail.getJSONObject("replies");
             if(!id.equals(thread.optString("tid"))||!UrlPolicy.sameForumPost(Source.HUPU,url,UrlPolicy.normalize(url,thread.optString("url")))||replies.optInt("current",-1)!=page(url))throw new IllegalArgumentException();
             boolean restricted=!"ALL_SEE".equals(detail.optString("visibleRange"))||!"ALL_SEE".equals(thread.optString("visibleRange"));
             int status=thread.optInt("status",-1);

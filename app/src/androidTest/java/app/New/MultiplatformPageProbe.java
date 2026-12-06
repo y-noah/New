@@ -105,7 +105,7 @@ final class MultiplatformPageProbe {
     }
 
     private static boolean gated(Source source){
-        return source==Source.WEIBO||source==Source.ZHIHU||source==Source.TIEBA;
+        return source==Source.WEIBO||source==Source.ZHIHU||source==Source.TIEBA||source==Source.HUPU;
     }
 
     void run(){

@@ -6,6 +6,19 @@ import static org.junit.Assert.*;
 import static app.New.Models.*;
 
 public class HupuDiscussionTest {
+    @Test public void knownAccessDeniedOnlyAppliesToTheRequestedThread()throws Exception{
+        JSONObject unavailable=new JSONObject().put("detailErrorInfo",new JSONObject().put("code",4046));
+        JSONObject next=new JSONObject().put("props",new JSONObject().put("pageProps",unavailable))
+                .put("query",new JSONObject().put("tid","123.html"));
+        String html="<script id='__NEXT_DATA__' type='application/json'>"+next+"</script>";
+        Document blocked=SourceParser.article(Source.HUPU,html,URL);
+        assertTrue(HupuDiscussion.accessDenied(blocked));
+        assertFalse(blocked.hasContent());
+        assertTrue(SourceSession.nativeDocumentReady(Source.HUPU,blocked));
+        Document mismatch=SourceParser.article(Source.HUPU,html,"https://bbs.hupu.com/124.html");
+        assertFalse(HupuDiscussion.accessDenied(mismatch));
+        assertFalse(SourceSession.nativeDocumentReady(Source.HUPU,mismatch));
+    }
     @Test public void emptyPublicMainStillKeepsIdentityMatchedDiscussion()throws Exception{
         JSONObject value=state(1);detail(value).getJSONObject("thread").put("content","<p></p>");
         Document doc=SourceParser.article(Source.HUPU,html(value),URL);

@@ -164,7 +164,7 @@ final class DiscoveryController implements AutoCloseable {
                 ||readiness.hasFailure(candidate,now)&&readiness.failed(candidate,bodyScope(candidate),now))return false;
         if(source==Source.ZHIHU)return SourceSession.authenticatedZhihu(candidate.originalUrl);
         if(source==Source.WEIBO)return SourceSession.authenticatedWeibo(candidate.originalUrl);
-        return source!=Source.TIEBA&&!SourceSession.usesWeb(activity,candidate.readerItem());
+        return source!=Source.TIEBA&&source!=Source.HUPU&&!SourceSession.usesWeb(activity,candidate.readerItem());
     }
     private void fillOnDemand(List<FeedStore.Row> target,List<FeedStore.Row> pool,int goal,
             long now,Set<String> onDemand){
@@ -1068,6 +1068,14 @@ final class DiscoveryController implements AutoCloseable {
             if(item.source!=Source.ZHIHU)continue;
             if(SourceSession.authenticatedZhihu(item.url)&&bodyWindow.remove(item))bodyWindow.add(0,item);
             break;
+        }
+        // Hupu can list a topic after the origin has stopped serving it.
+        // Prepare one verified body early so temporary failures do not crowd this platform out.
+        for(Item item:next){
+            if(item.source==Source.HUPU&&bodyWindow.remove(item)){
+                bodyWindow.add(0,item);
+                break;
+            }
         }
         int imagePriority=current.size();
         if(listener.preparesTopics()){

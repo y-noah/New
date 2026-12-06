@@ -4,14 +4,6 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ArticleFailureTest {
-    @Test public void foregroundMayReacquireWeiboSearchAfterSessionChanges(){
-        Models.Item topic=new Models.Item(Models.Source.WEIBO,"热搜","https://m.weibo.cn/search?containerid=test","");
-        Models.Item post=new Models.Item(Models.Source.WEIBO,"微博","https://m.weibo.cn/detail/123","");
-        assertTrue(ArticleFailure.session().canReacquireWeibo(topic));
-        assertFalse(ArticleFailure.session().canReacquireWeibo(post));
-        assertFalse(ArticleFailure.http("登出",403,0).canReacquireWeibo(topic));
-    }
-
     @Test public void nytNativeTransportFailureReportsUnreachableSourceWithoutBrowserRetry(){
         ArticleFailure timeout=ArticleFailure.from(new java.net.SocketTimeoutException());
         assertFalse(timeout.mayFallbackFromNative(Models.Source.NYT));

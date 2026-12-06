@@ -69,7 +69,7 @@ final class SourceSession {
         if(document.loginRequired)return false;
         // Hupu may hydrate the authenticated response after the server-rendered
         // shell. Try the existing shared WebView before presenting its login gate.
-        if(source==Source.HUPU&&document.sourceUnavailable)return false;
+        if(source==Source.HUPU&&document.sourceUnavailable)return HupuDiscussion.accessDenied(document);
         // A parser's missing article state is not a successfully acquired body.
         // The existing foreground caller tries its browser once; browser results
         // are rendered directly and never fed back into this native decision.

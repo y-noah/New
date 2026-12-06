@@ -351,8 +351,9 @@ public final class MainActivity extends Activity {
                 if(request!=generation)return;
                 if(!retriedReaderSession&&readingResumed&&!isFinishing()&&!isDestroyed()
                         &&readerCacheEpoch==Repository.articleCacheEpoch()
-                        &&failure.canReacquireWeibo(item)){
+                        &&failure.kind==ArticleFailure.Kind.SESSION_CHANGED){
                     retriedReaderSession=true;
+                    android.util.Log.d("NewReaderOpen","fresh session retry source="+item.source.name());
                     closeDynamic();
                     loadArticleAfterCache(item,request);
                     return;
