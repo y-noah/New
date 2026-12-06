@@ -84,14 +84,6 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
         if("feed-startup-no-stacks".equals(restartPhase)){new FeedStartupProbe(this,false).run();return;}
         if("recommendation-pages".equals(restartPhase)){new RecommendationPagesProbe(this).run();return;}
         if("refresh-full-page".equals(restartPhase)){new RefreshFullPageProbe(this).run();return;}
-        if("retired-data-upgrade".equals(restartPhase)){
-            try{SourceExpansionProbe.retiredDataUpgrade(this,this::check);}
-            catch(Exception error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}
-            report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');
-            Bundle result=new Bundle();result.putString("stream",report.toString());
-            finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);return;
-        }
-        if("repository-migration".equals(restartPhase)){new RepositoryMigrationProbe(this).run();return;}
         if("reader-native-cancel".equals(restartPhase)||"reader-native-explicit".equals(restartPhase)){new ReaderNativeFrameProbe(this,"reader-native-cancel".equals(restartPhase)).run();return;}
         if("reserve-feed-cold-lifecycle".equals(restartPhase)){new ReserveFeedProbe(this,false,true).run();return;}
         if("reserve-feed-failure".equals(restartPhase)){new ReserveFeedProbe(this,true).run();return;}
@@ -310,17 +302,10 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
                 for(int n=0;n<5;n++)store.commitRanking(store.version("sources"),store.version("profile"),230+n,"cold","all",Arrays.asList(new FeedStore.Row("new-event-"+n,first,"")));
                 check(store.activeSnapshot()==snapshot&&store.readSnapshot(snapshot,50,0).size()==1,"pending feed updates cannot evict the snapshot being read");
                 try(android.database.Cursor count=store.getWritableDatabase().rawQuery("SELECT COUNT(*) FROM snapshots",null)){count.moveToFirst();check(count.getInt(0)<=3,"pinned feed and pending updates remain within three snapshots");}
-                // Construct the original v1 layout, then exercise the real helper upgrade.
-                store.getWritableDatabase().execSQL("ALTER TABLE sources DROP COLUMN retry_at");
-                store.getWritableDatabase().execSQL("ALTER TABLE sources DROP COLUMN failures");
-                store.getWritableDatabase().execSQL("DELETE FROM meta WHERE key='profile_time'");
-                store.getWritableDatabase().execSQL("DROP TABLE reranks");
-                store.getWritableDatabase().execSQL("ALTER TABLE feedback DROP COLUMN source");
-                store.getWritableDatabase().execSQL("DROP TABLE feed_exposure");store.getWritableDatabase().execSQL("DROP TABLE article_progress");store.getWritableDatabase().execSQL("DROP TABLE presentations");store.getWritableDatabase().execSQL("DROP TABLE recommendation_window");store.getWritableDatabase().setVersion(1);
             }
             try(FeedStore store=new FeedStore(getTargetContext(),database)){
-                check(store.getWritableDatabase().getVersion()==16&&store.sourceState(Models.Source.ZHIHU).getLong("retryAt")==0,"v1 database upgrades retry, expiry, rerank cache and source provenance without destructive reset");
-                check(store.candidates(100,0).size()==1&&store.readSnapshot(snapshot,50,0).isEmpty(),"v16 upgrade preserves live candidates and invalidates old frozen feed");
+                check(store.getWritableDatabase().getVersion()==16&&store.sourceState(Models.Source.ZHIHU).getLong("retryAt")==0,"current schema opens with retry, expiry, rerank cache and source provenance");
+                check(store.candidates(100,0).size()==1&&store.readSnapshot(snapshot,50,0).size()==1,"reopening preserves live candidates and the active frozen feed");
                 store.clearDerivedCache();
                 check(store.candidates(100,0).isEmpty()&&store.latestSnapshot()==0,"clear derived cache removes candidates and snapshots");
                 check(store.sourceState(Models.Source.ZHIHU).getLong("lastSuccessAt")==0,"cache clear cannot advertise absent content as fresh");
@@ -348,7 +333,7 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
                 long beforePolicy=store.version("sources");store.ensureCandidatePolicy();long afterPolicy=store.version("sources");store.ensureCandidatePolicy();
                 check(afterPolicy==beforePolicy+1&&store.version("sources")==afterPolicy,"new candidate language policy invalidates old snapshots exactly once");
             }
-            cacheUpgradeProbe(database+"-v2",first);
+            rerankCacheProbe(database+"-reranks",first);
             cacheSpaceProbe(database+"-space",first);
             try(FeedStore language=new FeedStore(getTargetContext(),database+"-language")){
                 long request=language.beginRefresh(Models.Source.ZHIHU);language.upsertSnapshot(Models.Source.ZHIHU,request,Collections.singletonList(first),100);
@@ -435,15 +420,14 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
         }finally{getTargetContext().deleteDatabase(database);}
     }
     private static long databaseBytes(File file){return file.length()+new File(file.getPath()+"-wal").length()+new File(file.getPath()+"-shm").length();}
-    private void cacheUpgradeProbe(String database,HotCandidate candidate)throws Exception{
+    private void rerankCacheProbe(String database,HotCandidate candidate)throws Exception{
         try{
             try(FeedStore store=new FeedStore(getTargetContext(),database)){
                 store.feedback("keep","MORE","sample",candidate.id,2,null,candidate.modelText());
                 float[] unit=new float[512];unit[0]=1;store.putVector("keep","model","tokenizer",unit,3);
-                store.getWritableDatabase().execSQL("DROP TABLE reranks");store.getWritableDatabase().execSQL("ALTER TABLE feedback DROP COLUMN source");store.getWritableDatabase().execSQL("DROP TABLE feed_exposure");store.getWritableDatabase().execSQL("DROP TABLE article_progress");store.getWritableDatabase().execSQL("DROP TABLE presentations");store.getWritableDatabase().execSQL("DROP TABLE recommendation_window");store.getWritableDatabase().setVersion(2);
             }
             try(FeedStore store=new FeedStore(getTargetContext(),database)){
-                check(store.getWritableDatabase().getVersion()==16&&store.activeFeedback(10).length()==1&&store.vector(FeedStore.vectorKey("keep","model","tokenizer"),10)!=null,"v2 upgrade creates rerank cache/provenance and preserves explicit feedback and vectors");
+                check(store.getWritableDatabase().getVersion()==16&&store.activeFeedback(10).length()==1&&store.vector(FeedStore.vectorKey("keep","model","tokenizer"),10)!=null,"reopening preserves explicit feedback and vectors");
                 store.putRerank("valid",-1.25f,10);check(Float.valueOf(-1.25f).equals(store.rerank("valid",20)),"finite negative rerank score round trips");
                 boolean rejected=false;try{store.putRerank("nan",Float.NaN,20);}catch(IllegalArgumentException expected){rejected=true;}check(rejected&&store.rerank("nan",21)==null,"nonfinite rerank write is rejected");
                 store.getWritableDatabase().execSQL("UPDATE reranks SET logit='broken' WHERE key='valid'");check(store.rerank("valid",22)==null,"corrupt text score is not silently interpreted as zero");

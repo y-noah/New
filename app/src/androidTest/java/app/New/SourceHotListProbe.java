@@ -63,9 +63,11 @@ final class SourceHotListProbe {
             click("设置");click("内容来源");
             await(()->find(root(),"进入知乎热榜")!=null,"source settings show an explicit Zhihu entry");
             test.setInTouchMode(false);
+            await(()->!list(root()).isInTouchMode(),"source settings receive keyboard navigation mode");
             ui(()->{
                 View entry=find(root(),"进入知乎热榜");
-                check(entry.isFocusable()&&entry.requestFocus(),"source entry can be focused by keyboard");
+                check(list(root()).getDescendantFocusability()==ViewGroup.FOCUS_AFTER_DESCENDANTS
+                        &&entry.isFocusable()&&entry.requestFocus(),"source entry can be focused by keyboard");
             });
             test.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
             await(()->find(root(),"知乎热榜")!=null&&listed(19,cached.title),"source page shows all 19 Zhihu rows in site rank order");
@@ -75,7 +77,8 @@ final class SourceHotListProbe {
                 check(find(tail,zhihu.get(18).title)!=null,"row 19 is bindable beyond the home limit");
                 check(hasPrefix(root(),"已读 · 知乎"),"source row reuses the normal read marker");
                 View card=((ViewGroup)list.getChildAt(0)).getChildAt(0);
-                check(card.isFocusable(),"article card can be focused by keyboard");
+                check(list.getDescendantFocusability()==ViewGroup.FOCUS_AFTER_DESCENDANTS
+                        &&card.isFocusable(),"article card can be focused by keyboard");
             });
             await(()->!ReaderStartup.pending()&&!ReaderStartup.deferred()&&!ReaderStartup.failed(),"reader startup is ready");
             String marker="隔离的共享阅读缓存正文，平台热榜应直接复用这段内容。";

@@ -9,7 +9,7 @@ import app.New.discovery.*;
 import java.util.*;
 import static app.New.Models.*;
 
-/** Actual SQLite migration, transaction and cleanup. Synthetic identities, no phone/accounts. */
+/** Actual SQLite transactions and cleanup. Synthetic identities, no phone/accounts. */
 final class ExposureHistoryProbe {
     private final Instrumentation test;private int checks,failures;private final StringBuilder report=new StringBuilder();
     ExposureHistoryProbe(Instrumentation test){this.test=test;}
@@ -22,14 +22,11 @@ final class ExposureHistoryProbe {
                 store.upsertSnapshot(Source.THEPAPER,store.beginRefresh(Source.THEPAPER),List.of(a,b,c),now);
                 store.feedback("preserve-feedback","MORE","sample",a.id,now,null,a.modelText());store.putRerank("preserve-model",.75f,now);
                 snapshot=store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"cold","all",rows);store.activateSnapshot(snapshot);
-                SQLiteDatabase db=store.getWritableDatabase();db.execSQL("DROP TABLE feed_exposure");db.execSQL("DROP TABLE article_progress");db.execSQL("DROP TABLE presentations");db.execSQL("DROP TABLE recommendation_window");db.setVersion(7);
             }
             try(FeedStore store=new FeedStore(context,name)){
                 SQLiteDatabase db=store.getWritableDatabase();long profile=store.version("profile"),sources=store.version("sources");
-                check(db.getVersion()==16&&scalar(db,"SELECT COUNT(*) FROM feed_exposure")==0,"synthetic schema7 upgrades to 16 with empty exposure history");
-                check(store.activeSnapshot()==0&&store.readSnapshot(snapshot,20,0).isEmpty()&&store.activeFeedback(now).length()==1&&store.rerank("preserve-model",now)==.75f,"upgrade retires old snapshot but retains feedback and model cache");
-                snapshot=store.commitRanking(sources,profile,now,"cold","all",rows);
-                store.activateSnapshot(snapshot);
+                check(db.getVersion()==16&&scalar(db,"SELECT COUNT(*) FROM feed_exposure")==0,"current schema creates empty exposure history");
+                check(store.activeSnapshot()==snapshot&&store.readSnapshot(snapshot,20,0).size()==2&&store.activeFeedback(now).length()==1&&store.rerank("preserve-model",now)==.75f,"reopening preserves the snapshot, feedback and model cache");
                 check(store.recordExposed(snapshot,List.of("unknown-event"),now)==0&&store.recordExposed(snapshot+100,List.of("shown-event"),now)==0,"unknown or nonexistent snapshot rows cannot manufacture exposure");
                 check(store.recordExposed(snapshot,List.of("shown-event","shown-event"),now)==1,"actual captured event is recorded once per batch");
                 Map<String,FeedRefreshOrder.Recent> history=store.recentExposure(rows,now);check(history.size()==1&&history.get("shown-event").shownAt==now&&history.get("shown-event").readAt==0,"only displayed event is seen; no click or read is invented");

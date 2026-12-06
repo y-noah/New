@@ -42,9 +42,25 @@ final class RefreshFullPageProbe {
         if(error.get()!=null)throw error.get();
     }
     private static void await(BooleanSupplier complete)throws Exception{
+        await("admission state did not settle",complete);
+    }
+    private static void await(String description,BooleanSupplier complete)throws Exception{
         long end=SystemClock.elapsedRealtime()+5000;
         while(!complete.getAsBoolean()&&SystemClock.elapsedRealtime()<end)Thread.sleep(25);
-        if(!complete.getAsBoolean())throw new IllegalStateException("admission state did not settle");
+        if(!complete.getAsBoolean())throw new IllegalStateException(description);
+    }
+    private static void refreshClock(DiscoveryController controller,long elapsed)throws Exception{
+        long started=SystemClock.elapsedRealtime()-elapsed;
+        field(DiscoveryController.class,"refreshRequestedAt").setLong(controller,started);
+        field(DiscoveryController.class,"refreshAdmissionStarted").setLong(controller,started);
+    }
+    private static void fixtureAdmission(DiscoveryController controller,Object pending,boolean recovered)throws Exception{
+        field(DiscoveryController.class,"admission").set(controller,pending);
+        field(DiscoveryController.class,"admissionCommitting").setBoolean(controller,false);
+        field(DiscoveryController.class,"explicitRefreshRunning").setBoolean(controller,true);
+        field(DiscoveryController.class,"refreshAdmission").setBoolean(controller,true);
+        field(DiscoveryController.class,"refreshAdmissionRecovered").setBoolean(controller,recovered);
+        field(DiscoveryController.class,"refreshAdmissionGoal").setInt(controller,FeedBatch.SIZE);
     }
     private static List<FeedStore.Row> rows(Source source,long token,String prefix,int first,int size){
         List<FeedStore.Row> rows=new ArrayList<>();
@@ -77,6 +93,7 @@ final class RefreshFullPageProbe {
             Item item=row.candidate.readerItem();
             Document body=new Document();
             body.url=item.url;body.title=item.title;
+            ArticleVersion.capture(item,body);
             body.blocks.add(new Block("text","用于证明刷新正文已经落盘的合成内容。"));
             String[] scope={null};
             ui(()->{
@@ -111,9 +128,7 @@ final class RefreshFullPageProbe {
                 store.ensureCandidatePolicy();
                 store.upsertSnapshot(Source.ZHIHU,store.beginRefresh(Source.ZHIHU),all,now);
             }
-            long priorId=stageSnapshot(database,cached);
             long oldId=stageSnapshot(database,old);
-            long coldId=stageSnapshot(database,cold);
             try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
                 store.activateSnapshot(oldId);
             }
@@ -127,46 +142,54 @@ final class RefreshFullPageProbe {
                     try{return visible(controller).equals(oldIds)&&!ReaderStartup.pending();}
                     catch(Exception failure){throw new IllegalStateException(failure);}
                 });
-                check(priorId>0&&coldId>0,"fixture has separate prior cached, current, and cold rankings");
+                ui(()->controller.suspendRecommendation("受控刷新验证"));
                 Method read=DiscoveryController.class.getDeclaredMethod("read",long.class);read.setAccessible(true);
-                Method admit=DiscoveryController.class.getDeclaredMethod("tryAdmission");admit.setAccessible(true);
+                Method recover=DiscoveryController.class.getDeclaredMethod("recoverRefreshSupply");recover.setAccessible(true);
                 Method bodyScope=DiscoveryController.class.getDeclaredMethod("bodyScope",HotCandidate.class);bodyScope.setAccessible(true);
                 FeedReadiness readiness=(FeedReadiness)field(DiscoveryController.class,"readiness").get(controller);
                 prepare(activity,controller,readiness,bodyScope,new ArticleDiskCache(activity),cached);
+                long priorId=stageSnapshot(database,cached),coldId=stageSnapshot(database,cold);
+                check(priorId>0&&coldId>0,"fixture has separate prior cached, current, and cold rankings");
                 Object pending=read.invoke(controller,coldId);
                 Field admission=field(DiscoveryController.class,"admission");
                 Field committing=field(DiscoveryController.class,"admissionCommitting");
                 Field recovered=field(DiscoveryController.class,"refreshAdmissionRecovered");
                 ui(()->{
-                    admission.set(controller,pending);
-                    field(DiscoveryController.class,"explicitRefreshRunning").setBoolean(controller,true);
-                    field(DiscoveryController.class,"refreshAdmission").setBoolean(controller,true);
-                    field(DiscoveryController.class,"refreshAdmissionGoal").setInt(controller,FeedBatch.SIZE);
-                    field(DiscoveryController.class,"refreshAdmissionStarted")
-                            .setLong(controller,SystemClock.elapsedRealtime()-700);
-                    admit.invoke(controller);
-                });
-                await(()->{
-                    AtomicReference<Boolean> settled=new AtomicReference<>();
-                    try{
-                        ui(()->settled.set(recovered.getBoolean(controller)&&!committing.getBoolean(controller)));
-                        return settled.get();
-                    }catch(Exception failure){throw new IllegalStateException(failure);}
+                    fixtureAdmission(controller,pending,false);
+                    // Exercise local recovery without timing synthetic disk writes or ranking setup.
+                    refreshClock(controller,-10_000);
+                    recover.invoke(controller);
                 });
                 if(cachedCount==FeedBatch.SIZE){
-                    List<String> shown=visible(controller,row->row.candidate.id);
-                    check(shown.size()==FeedBatch.SIZE&&java.util.Set.copyOf(shown).equals(
-                                    java.util.Set.copyOf(cached.stream().map(row->row.candidate.id).toList())),
-                            "15 cached unread rows from a prior ranking replace the cold page without reusing visible rows");
+                    List<String> expected=cached.stream().map(row->row.candidate.id).toList();
+                    BooleanSupplier fullPage=()->{
+                        try{
+                            List<String> shown=visible(controller,row->row.candidate.id);
+                            return shown.size()==FeedBatch.SIZE&&shown.containsAll(expected);
+                        }catch(Exception failure){throw new IllegalStateException(failure);}
+                    };
+                    await("15 cached rows were not published after local recovery",fullPage);
+                    check(fullPage.getAsBoolean(),"15 cached unread rows from a prior ranking replace the cold page without reusing visible rows");
                 }else{
+                    await("insufficient local recovery did not settle",()->{
+                        AtomicReference<Boolean> settled=new AtomicReference<>();
+                        try{
+                            ui(()->settled.set(recovered.getBoolean(controller)&&admission.get(controller)==pending
+                                    &&!committing.getBoolean(controller)));
+                            return settled.get();
+                        }catch(Exception failure){throw new IllegalStateException(failure);}
+                    });
                     check(visible(controller).equals(oldIds),
                             "14 cached unread rows and a cold ranking keep the exact old full page after local fallback");
+                    AtomicReference<Boolean> stopped=new AtomicReference<>();
                     ui(()->{
-                        field(DiscoveryController.class,"refreshAdmissionStarted")
-                                .setLong(controller,SystemClock.elapsedRealtime()-2_500);
+                        refreshClock(controller,2_500);
                         ((Runnable)field(DiscoveryController.class,"refreshAdmissionTimeout").get(controller)).run();
+                        stopped.set(admission.get(controller)==null
+                                &&!field(DiscoveryController.class,"explicitRefreshRunning").getBoolean(controller));
                     });
-                    check(visible(controller).equals(oldIds),"insufficient local fallback keeps the full page at deadline");
+                    check(Boolean.TRUE.equals(stopped.get())&&visible(controller).equals(oldIds),
+                            "insufficient local fallback keeps the full page at deadline");
                 }
             }finally{
                 test.runOnMainSync(activity::finish);
@@ -309,6 +332,7 @@ final class RefreshFullPageProbe {
                 catch(IllegalAccessException error){throw new IllegalStateException(error);}
             });
             List<String> oldIds=old.stream().map(row->row.eventId).toList();
+            ui(()->controller.suspendRecommendation("受控刷新验证"));
             check(visible(controller).equals(oldIds),"existing normal page starts with 15 unique rows");
 
             Method read=DiscoveryController.class.getDeclaredMethod("read",long.class);read.setAccessible(true);
@@ -321,13 +345,9 @@ final class RefreshFullPageProbe {
 
             Field admission=field(DiscoveryController.class,"admission");
             ui(()->{
-                admission.set(controller,next);
-                field(DiscoveryController.class,"explicitRefreshRunning").setBoolean(controller,true);
-                field(DiscoveryController.class,"refreshAdmission").setBoolean(controller,true);
-                field(DiscoveryController.class,"refreshAdmissionGoal").setInt(controller,FeedBatch.SIZE);
-                // Cross the native-fill grace without sleeping while these rows still require body proof.
-                field(DiscoveryController.class,"refreshAdmissionStarted")
-                        .setLong(controller,SystemClock.elapsedRealtime()-350);
+                fixtureAdmission(controller,next,true);
+                // Body admission and local fallbacks are exercised in separate scenarios.
+                refreshClock(controller,350);
                 admit.invoke(controller);
             });
             test.waitForIdleSync();
@@ -338,12 +358,9 @@ final class RefreshFullPageProbe {
                     "14 of 15 required gated bodies keep the old page beyond the native-fill grace");
 
             prepare(activity,controller,readiness,bodyScope,disk,incoming.subList(14,FeedBatch.SIZE));
-            ui(()->admit.invoke(controller));
-            await(()->{
-                try{return current.getLong(controller)!=initialId;}
-                catch(IllegalAccessException error){throw new IllegalStateException(error);}
-            });
+            ui(()->{refreshClock(controller,-10_000);admit.invoke(controller);});
             List<String> acceptedIds=incoming.subList(0,FeedBatch.SIZE).stream().map(row->row.eventId).toList();
+            await("the fifteenth proof did not publish the pending page",()->pageEquals(controller,acceptedIds));
             check(visible(controller).equals(acceptedIds),
                     "the same pending refresh publishes exactly 15 unique eligible rows when proofs complete");
 
@@ -353,13 +370,9 @@ final class RefreshFullPageProbe {
             prepare(activity,controller,readiness,bodyScope,disk,challenger.subList(0,14));
             AtomicReference<Boolean> stopped=new AtomicReference<>();
             ui(()->{
-                admission.set(controller,stalled);
-                field(DiscoveryController.class,"explicitRefreshRunning").setBoolean(controller,true);
-                field(DiscoveryController.class,"refreshAdmission").setBoolean(controller,true);
-                field(DiscoveryController.class,"refreshAdmissionGoal").setInt(controller,FeedBatch.SIZE);
+                fixtureAdmission(controller,stalled,false);
                 field(DiscoveryController.class,"admissionCommitting").setBoolean(controller,true);
-                field(DiscoveryController.class,"refreshAdmissionStarted")
-                        .setLong(controller,SystemClock.elapsedRealtime()-2_500);
+                refreshClock(controller,2_500);
                 Runnable timeout=(Runnable)field(DiscoveryController.class,"refreshAdmissionTimeout").get(controller);
                 timeout.run();
                 stopped.set(admission.get(controller)==null
@@ -381,13 +394,8 @@ final class RefreshFullPageProbe {
                 HotCandidate failed=rapid.get(15).candidate;
                 readiness.failed(FeedReadiness.key(failed),(String)bodyScope.invoke(controller,failed),
                         System.currentTimeMillis());
-                admission.set(controller,fast);
-                field(DiscoveryController.class,"explicitRefreshRunning").setBoolean(controller,true);
-                field(DiscoveryController.class,"refreshAdmission").setBoolean(controller,true);
-                field(DiscoveryController.class,"refreshAdmissionRecovered").setBoolean(controller,false);
-                field(DiscoveryController.class,"refreshAdmissionGoal").setInt(controller,FeedBatch.SIZE);
-                field(DiscoveryController.class,"refreshAdmissionStarted")
-                        .setLong(controller,SystemClock.elapsedRealtime()-350);
+                fixtureAdmission(controller,fast,true);
+                refreshClock(controller,350);
                 admit.invoke(controller);
             });
             await(()->{

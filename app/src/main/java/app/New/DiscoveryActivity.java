@@ -126,7 +126,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         searchButton=button("搜索热搜",this::showSearch);searchButton.setTextSize(13);searchButton.setTextColor(muted);searchButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);searchButton.setBackground(new android.graphics.drawable.InsetDrawable(surface(paper),0,dp(9),0,dp(9)));searchButton.setPadding(dp(12),0,dp(12),0);android.graphics.drawable.Drawable searchIcon=getDrawable(R.drawable.ic_search_outline).mutate();searchIcon.setTint(muted);searchIcon.setBounds(0,0,dp(14),dp(14));searchButton.setCompoundDrawables(searchIcon,null,null,null);searchButton.setCompoundDrawablePadding(dp(6));searchButton.setContentDescription("搜索热搜池");heading.addView(searchButton,new LinearLayout.LayoutParams(-1,dp(48)));
         updates=button("",this::updateAndReturnToTop);refreshIndicator=new RefreshIndicatorDrawable(accent,getResources().getDisplayMetrics().density);refreshIndicator.setBounds(0,0,dp(20),dp(20));updates.setCompoundDrawables(refreshIndicator,null,null,null);top.addView(updates,new LinearLayout.LayoutParams(dp(48),dp(48)));
         settingsButton=button("",()->{if(!"feed".equals(page))back();else preferences();});settingsButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,dp(24));top.addView(settingsButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        list=new ListView(this);list.setItemsCanFocus("sources".equals(page)||sourceHotPage());list.setVerticalScrollBarEnabled(false);list.setDivider(null);list.setCacheColorHint(bg);list.setSelector(android.R.color.transparent);list.setClipToPadding(false);list.setPadding(0,dp(48),0,dp(12));list.setAdapter(adapter);
+        list=new ListView(this);configureListFocus();list.setVerticalScrollBarEnabled(false);list.setDivider(null);list.setCacheColorHint(bg);list.setSelector(android.R.color.transparent);list.setClipToPadding(false);list.setPadding(0,dp(48),0,dp(12));list.setAdapter(adapter);
         navigation=new FeedNavigationLayout(this,list,top,()->controller!=null&&"feed".equals(page),this::refreshFeed);
         navigation.observeToolbarVisibility(this::updateRefreshAnimation);
         list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScrollStateChanged(AbsListView view,int state){navigation.scrollState(state);topicScrolling=state!=0;if(topicPreparation!=null)topicPreparation.interacting(topicScrolling);if(!topicScrolling)publishPreparedTopics();if(controller!=null)controller.scrollState(state);}public void onScroll(AbsListView view,int first,int count,int total){View child=list.getChildAt(0);navigation.scrolled(first,child==null?0:child.getTop());if("feed".equals(page)&&!feed.isEmpty()){feedPosition=first;feedOffset=child==null?0:child.getTop();if(controller!=null)controller.scrollViewport(first,count,feedOffset);}sampleExposure();}});
@@ -175,6 +175,11 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         list.setSelectionFromTop(0,0);
         refreshFeed();
     }
+    private void configureListFocus(){
+        boolean focusRows="sources".equals(page)||sourceHotPage();
+        list.setItemsCanFocus(focusRows);
+        if(focusRows)list.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+    }
     private void selectPosition(int position,int offset){list.setSelectionFromTop(position,offset-list.getPaddingTop());}
     private void remember(){if(controller!=null)controller.remember(feedPosition,feedOffset);}
     private void show(String next){
@@ -185,7 +190,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         page=next;planTopics();controller.feedPage("feed".equals(page));pageHeading();
         // Different pages have unrelated row identities. Reset ListView's sync
         // state so it cannot carry a partial card offset into the source list.
-        list.setItemsCanFocus("sources".equals(page)||sourceHotPage());
+        configureListFocus();
         if(changed)list.setAdapter(adapter);else adapter.notifyDataSetChanged();
         if("feed".equals(page))selectPosition(returnPosition,returnOffset);
         else if("sources".equals(page)&&sourceListPosition>0)selectPosition(sourceListPosition,sourceListOffset);

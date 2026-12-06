@@ -56,8 +56,6 @@ final class ReadFactsProbe {
                 "a read grouped card stays hidden while a separate platform original remains unread");
             check(new ArticleReadHistory(test.getTargetContext(),database).seen(read),"read fact survives history owner recreation");
             check(store.unread(all(store,original)).size()==44,"saved active snapshot is filtered on restore");
-            HotCandidate legacy=candidates.get(1);store.getWritableDatabase().execSQL("INSERT OR REPLACE INTO feed_exposure VALUES (?,?,?,?)",new Object[]{"member:"+legacy.id,0,now,now});history.migrated(false);store.unread(rows);
-            check(history.seen(legacy),"previous versions' persisted read exposure migrates without preference learning");
             // Real home -> reader -> Back, using a cached body and no source requests.
             home=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_database",database).putExtra("test_skip_fetch",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
             DiscoveryActivity shownHome=home;test.runOnMainSync(()->shownHome.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));long deadline=SystemClock.elapsedRealtime()+15000;AtomicBoolean ready=new AtomicBoolean();

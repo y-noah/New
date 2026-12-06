@@ -20,7 +20,6 @@ public final class Repository {
     private final Context context;
     private final ArticleDiskCache disk;
     private static long articleEpoch;
-    private static final java.util.concurrent.atomic.AtomicBoolean retiredCleanupStarted=new java.util.concurrent.atomic.AtomicBoolean();
 
     static synchronized long articleCacheEpoch(){return articleEpoch;}
     private static final class CachedDocument {
@@ -111,47 +110,12 @@ public final class Repository {
         for(String url:articles.snapshot().keySet())if(!keep.contains(ArticleCacheKey.root(url))){articles.remove(url);articleTimes.remove(url);articleSessions.remove(url);}
         return disk.retainItems(items);
     }}
-    public Repository(Context context) { this.context=context.getApplicationContext();disk=new ArticleDiskCache(this.context); scheduleRetiredCleanup(this.context); }
+    public Repository(Context context) { this.context=context.getApplicationContext();disk=new ArticleDiskCache(this.context); }
     public void restoreArticle(Item item,java.util.function.Consumer<Document> callback){
         long epoch=articleCacheEpoch();String namespace=disk.namespace(),session=ArticleDiskCache.session(item.url);boolean offline=offline();
         requests.submit(ticket->{ArticleDiskCache.Hit hit=disk.read(item,namespace,session,offline,System.currentTimeMillis());
             main.post(()->{if(ticket.cancelled())return;Document document=null;synchronized(Repository.class){if(epoch==articleEpoch&&hit!=null&&ArticleVersion.selected(item,hit.document)&&ArticleSession.contentCurrent(hit.document)&&namespace.equals(disk.namespace())&&session.equals(ArticleDiskCache.session(item.url))){document=hit.document;document.cachedAt=hit.at;document.cachedSession=session;document.cachedNamespace=namespace;CachedDocument previous=articles.get(item.url);if(previous!=null&&ArticleSession.contentCurrent(previous.document))TopicBundle.merge(document,previous.document);rememberArticle(document,hit.at,session);}}callback.accept(document);});
         });
-    }
-    private static void scheduleRetiredCleanup(Context application) {
-        if(!retiredCleanupStarted.compareAndSet(false,true))return;
-        // This migration only removes unsupported namespaces. Readers already
-        // reject those sources, so no screen needs to wait for preference IO.
-        // One finite task per process; never retain an Activity or idle worker.
-        Thread worker=new Thread(()->{
-            try{
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                clearRetiredSources(application);
-            }catch(RuntimeException error){android.util.Log.w("New","Deferred source cache cleanup could not finish");}
-        },"source-cache-migration");
-        worker.setDaemon(true);
-        try{worker.start();}catch(RuntimeException error){retiredCleanupStarted.set(false);android.util.Log.w("New","Deferred source cache cleanup could not start");}
-    }
-    private static void clearRetiredSources(Context context) {
-        android.content.SharedPreferences videos=context.getSharedPreferences("video-filter",0);
-        android.content.SharedPreferences.Editor videoEdit=videos.edit();
-        // Keep every supported source namespace, including platforms available through the source menu.
-        java.util.Set<String> names=new java.util.HashSet<>();
-        for(Source source:Source.values())names.add(source.name());
-        for(String key:videos.getAll().keySet()){
-            String name=key.contains("|")?key.substring(0,key.indexOf('|')):key;
-            if(!names.contains(name))videoEdit.remove(key);
-        }
-        videoEdit.apply();
-        android.content.SharedPreferences sessions=context.getSharedPreferences("source-session",0);
-        android.content.SharedPreferences.Editor sessionEdit=sessions.edit().remove("tieba-desktop");
-        for(String key:sessions.getAll().keySet()){
-            if(!key.endsWith("-desktop")&&!key.endsWith("-web"))continue;
-            String name=key.substring(0,key.lastIndexOf('-'));
-            if(!names.contains(name))sessionEdit.remove(key);
-        }
-        sessionEdit.apply();
-        RetiredReaderData.clean(context);
     }
     public void board(Source s,Result<List<Item>> cb) {
         String cookie=CookieManager.getInstance().getCookie(s.endpoint);

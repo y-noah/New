@@ -11,7 +11,7 @@ import java.lang.reflect.*;
 import org.json.*;
 import static app.New.Models.*;
 
-/** SQLite migration/provenance and actual source-preference menu/controller. */
+/** SQLite provenance and actual source-preference menu/controller. */
 final class PlatformPreferenceProbe {
     private final Instrumentation test;private final boolean dark;private DiscoveryActivity activity;private ExecutorService storage;
     private int checks,failures;private final StringBuilder report=new StringBuilder();
@@ -33,18 +33,17 @@ final class PlatformPreferenceProbe {
         }if(root!=null)scroll(root);Thread.sleep(100);}throw new IllegalStateException("Menu action missing: "+label);
     }
     private boolean scroll(AccessibilityNodeInfo node){if(node.isScrollable()&&node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))return true;for(int n=0;n<node.getChildCount();n++){AccessibilityNodeInfo child=node.getChild(n);if(child!=null&&scroll(child))return true;}return false;}
-    private void migration(String database)throws Exception{
+    private void storedProvenance(String database)throws Exception{
         HotCandidate old=candidate(Source.ZHIHU,1);long snapshot;
         try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
             store.upsertSnapshot(old.source,store.beginRefresh(old.source),List.of(old),100);store.feedback("legacy","MORE","sample",CandidateOrder.versionTarget(old),101,null,old.modelText());
             snapshot=store.commitRanking(store.version("sources"),store.version("profile"),103,"cold","all",List.of(new FeedStore.Row(old.id,old,"")));
-            store.getWritableDatabase().execSQL("ALTER TABLE feedback DROP COLUMN source");store.getWritableDatabase().execSQL("DROP TABLE feed_exposure");store.getWritableDatabase().execSQL("DROP TABLE article_progress");store.getWritableDatabase().execSQL("DROP TABLE presentations");store.getWritableDatabase().execSQL("DROP TABLE recommendation_window");store.getWritableDatabase().setVersion(3);
         }
         try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
             JSONArray legacy=store.activeFeedback(104);
-            check(store.getWritableDatabase().getVersion()==16&&legacy.length()==1&&legacy.getJSONObject(0).optString("source").isEmpty(),"v3 upgrade preserves legacy feedback with unknown source rather than guessing");
-            check(store.candidates(10,0).size()==1&&store.readSnapshot(snapshot,10,0).isEmpty(),"v3 upgrade preserves candidates and invalidates the old frozen snapshot");
-            check(new PlatformPreference(legacy).empty(),"old unknown source feedback cannot become artificial platform preference");
+            check(store.getWritableDatabase().getVersion()==16&&legacy.length()==1&&legacy.getJSONObject(0).optString("source").isEmpty(),"feedback without an explicit source remains unassigned after reopening");
+            check(store.candidates(10,0).size()==1&&store.readSnapshot(snapshot,10,0).size()==1,"feedback reopen preserves current candidates and frozen snapshot");
+            check(new PlatformPreference(legacy).empty(),"unknown source feedback cannot create a platform preference");
             long now=System.currentTimeMillis();for(int n=2;n<=4;n++)store.recordRead(candidate(Source.V2EX,n),now+n);
             JSONArray read=store.activeFeedback(now+10);check(read.length()==4&&new PlatformPreference(read).score(Source.V2EX)>0,"three distinct qualified reads persist actual platform and produce bounded weak prior");
             check(read.getJSONObject(1).getString("source").equals("V2EX"),"read feedback stores actual chosen platform");
@@ -58,10 +57,10 @@ final class PlatformPreferenceProbe {
             store.resetProfile();check(store.activeFeedback(now+22).length()==0,"reset clears content and platform preferences");
         }
     }
-    void run(){String migrationDb="test-platform-migrate-"+UUID.randomUUID()+".db",database="test-ui-platform-"+UUID.randomUUID()+".db";
+    void run(){String provenanceDb="test-platform-provenance-"+UUID.randomUUID()+".db",database="test-ui-platform-"+UUID.randomUUID()+".db";
         android.content.SharedPreferences appearance=test.getTargetContext().getSharedPreferences("appearance",0);boolean hadAppearance=appearance.contains("mode");int priorAppearance=appearance.getInt("mode",0);
         try{
-            appearance.edit().putInt("mode",dark?2:1).commit();migration(migrationDb);
+            appearance.edit().putInt("mode",dark?2:1).commit();storedProvenance(provenanceDb);
             try(FeedStore store=new FeedStore(test.getTargetContext(),database)){HotCandidate a=candidate(Source.ZHIHU,1),b=candidate(Source.V2EX,2);store.upsertSnapshot(a.source,store.beginRefresh(a.source),List.of(a),System.currentTimeMillis());store.upsertSnapshot(b.source,store.beginRefresh(b.source),List.of(b),System.currentTimeMillis());}
             activity=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("test_skip_fetch",true).putExtra("test_database",database));
             android.content.res.Configuration config=activity.getResources().getConfiguration();report.append("CONFIG widthDp=").append(config.screenWidthDp).append(" fontScale=").append(config.fontScale).append(" dark=").append(dark).append('\n');
@@ -79,7 +78,7 @@ final class PlatformPreferenceProbe {
             check(storage.submit(()->store.activeFeedback(System.currentTimeMillis()).length()==0).get(5,TimeUnit.SECONDS),"controller undo restores neutral order and removes active platform preference");
             feedbackManagement(controller,store);
         }catch(Throwable error){failures++;report.append("ERROR ").append(error).append('\n');}
-        finally{if(activity!=null)ui(activity::finish);test.waitForIdleSync();if(storage!=null)try{storage.awaitTermination(5,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}test.getTargetContext().deleteDatabase(database);test.getTargetContext().deleteDatabase(migrationDb);android.content.SharedPreferences.Editor restore=appearance.edit();if(hadAppearance)restore.putInt("mode",priorAppearance);else restore.remove("mode");restore.commit();}
+        finally{if(activity!=null)ui(activity::finish);test.waitForIdleSync();if(storage!=null)try{storage.awaitTermination(5,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}test.getTargetContext().deleteDatabase(database);test.getTargetContext().deleteDatabase(provenanceDb);android.content.SharedPreferences.Editor restore=appearance.edit();if(hadAppearance)restore.putInt("mode",priorAppearance);else restore.remove("mode");restore.commit();}
         report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');Bundle result=new Bundle();result.putString("stream",report.toString());test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
     }
     private boolean visible(String label){AccessibilityNodeInfo root=test.getUiAutomation().getRootInActiveWindow();if(root==null)return false;for(AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText(label))if(node.isVisibleToUser())return true;return false;}

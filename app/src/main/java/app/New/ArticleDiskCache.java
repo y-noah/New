@@ -222,39 +222,6 @@ final class ArticleDiskCache {
             return offset==bytes.length;
         }catch(IOException|SecurityException unavailable){return false;}
     }
-    /** Inspect only the document identity in each confirmed cache record. */
-    boolean clearRetiredSources(){
-        File directory=root();
-        if(java.nio.file.Files.isSymbolicLink(directory.toPath()))return false;
-        File[] files=directory.listFiles();
-        if(files==null)return !directory.exists();
-        boolean ok=true;
-        for(File file:files){
-            if(!file.getName().matches("[a-f0-9]{64}(-[a-f0-9]{64})?\\.json"))continue;
-            synchronized(IO_LOCK){
-                if(!file.isFile()||file.length()>MAX_TOPIC_ENTRY||java.nio.file.Files.isSymbolicLink(file.toPath()))continue;
-                String url;
-                try(android.util.JsonReader json=new android.util.JsonReader(new InputStreamReader(new FileInputStream(file),StandardCharsets.UTF_8))){
-                    url=recordUrl(json);
-                }catch(IOException|IllegalStateException invalid){continue;}
-                if(RetiredReaderData.retiredUrl(url)&&!file.delete())ok=false;
-            }
-        }
-        return ok;
-    }
-    private static String recordUrl(android.util.JsonReader json)throws IOException{
-        json.beginObject();
-        while(json.hasNext()){
-            if(!"document".equals(json.nextName())){json.skipValue();continue;}
-            json.beginObject();
-            while(json.hasNext()){
-                if("url".equals(json.nextName()))return json.nextString();
-                json.skipValue();
-            }
-            return "";
-        }
-        return "";
-    }
     /** Caller invalidates the namespace first; serialization waits out any old writer. */
     boolean clearFiles(){
         if(Looper.myLooper()==Looper.getMainLooper())throw new IllegalStateException("Disk cache must run on worker");

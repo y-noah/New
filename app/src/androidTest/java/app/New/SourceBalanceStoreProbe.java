@@ -6,7 +6,7 @@ import org.json.*;
 import java.util.*;
 import java.util.concurrent.*;
 import static app.New.Models.*;
-/** Isolated SQLite source migration and opt-in eligibility; never writes user data. */
+/** Isolated SQLite source configuration and eligibility; never writes user data. */
 final class SourceBalanceStoreProbe {
     private final Instrumentation test;private int checks,failures;private final StringBuilder report=new StringBuilder();
     SourceBalanceStoreProbe(Instrumentation test){this.test=test;}
@@ -15,11 +15,10 @@ final class SourceBalanceStoreProbe {
         try{
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
                 store.enable(Source.TIEBA,true);store.enable(Source.HUPU,false);store.enable(Source.WEIBO,false);
-                store.getWritableDatabase().delete("sources","id=?",new String[]{"NYT"});store.getWritableDatabase().execSQL("DROP TABLE recommendation_window");store.getWritableDatabase().setVersion(10);
             }
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
-                check(store.getWritableDatabase().getVersion()==16&&store.sourceState(Source.NYT).getBoolean("enabled"),"schema10 upgrades with new Chinese source");
-                check(!store.sourceState(Source.WEIBO).getBoolean("enabled")&&!store.sourceState(Source.HUPU).getBoolean("enabled")&&store.sourceState(Source.TIEBA).getBoolean("enabled"),"upgrade preserves all previous source choices");
+                check(store.getWritableDatabase().getVersion()==16&&store.sourceState(Source.NYT).getBoolean("enabled"),"NYT is enabled by default");
+                check(!store.sourceState(Source.WEIBO).getBoolean("enabled")&&!store.sourceState(Source.HUPU).getBoolean("enabled")&&store.sourceState(Source.TIEBA).getBoolean("enabled"),"source choices survive reopening");
                 long now=System.currentTimeMillis();HotCandidate topic=new HotCandidate(Source.TIEBA,"https://tieba.baidu.com/p/1234567890","中文文字主题","","",false,1,null,now);
                 store.ensureCandidatePolicy();long revision=store.beginRefresh(Source.TIEBA);store.upsertSnapshot(Source.TIEBA,revision,List.of(topic),now);
                 check(store.currentCandidate(topic)&&CandidateOrder.arrange(store.candidates(5000,0),new JSONArray(),false).size()==1,"enabled text source passes candidate and snapshot eligibility");

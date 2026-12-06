@@ -3,7 +3,6 @@ package app.New;
 import android.content.*;
 import app.New.discovery.*;
 import java.util.*;
-import org.json.*;
 import static app.New.Models.*;
 
 /** Durable read facts without automatic expiry. Never changes preferences, cookies, or body caches. */
@@ -43,17 +42,5 @@ public final class ArticleReadHistory {
         }
         return result;
     }
-    /** Older viewport snapshots are only evidence if they retain a successful body. */
-    public void migrateBodies(Context context){
-        if(prefs.getBoolean("legacy-bodies",false))return;
-        for(Map.Entry<String,?> entry:context.getSharedPreferences("reading-history",0).getAll().entrySet())try{
-            JSONObject state=new JSONObject(String.valueOf(entry.getValue()));
-            if(!state.has("document"))continue;Document doc=ReadingHistory.restore(state);
-            if(!readable(doc))continue;
-            for(Source source:Source.values())if(UrlPolicy.belongs(source,entry.getKey())){markKey(ArticleReadIdentity.key(source,entry.getKey()),state.optLong("at"));break;}
-        }catch(Exception ignored){}
-        prefs.edit().putBoolean("legacy-bodies",true).apply();
-    }
-    public boolean migrated(){return prefs.getBoolean("legacy-feed",false);}
-    public void migrated(boolean value){prefs.edit().putBoolean("legacy-feed",value).apply();}
+
 }

@@ -15,14 +15,13 @@ import java.util.*;
  * Source commits and feed snapshots are transactions with stale-result checks.
  */
 public final class FeedStore extends SQLiteOpenHelper {
+    private static final int DATABASE_VERSION=16;
     public static final String DATABASE="personalized-hot-topics-v1.db";
     public static final long BODY_LANGUAGE_TTL=10*60_000L;
     public static final long VIDEO_EVIDENCE_TTL=7L*24*60*60*1000;
     private final ArticleReadHistory readHistory;
-    private final Context context;
-    private final String databaseName;
     public FeedStore(Context context){this(context,DATABASE);}
-    public FeedStore(Context context,String databaseName){super(context,databaseName,null,16);this.context=context.getApplicationContext();this.databaseName=databaseName;readHistory=new ArticleReadHistory(context,databaseName);setWriteAheadLoggingEnabled(true);}
+    public FeedStore(Context context,String databaseName){super(context,databaseName,null,DATABASE_VERSION);readHistory=new ArticleReadHistory(context,databaseName);setWriteAheadLoggingEnabled(true);}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)");
@@ -45,72 +44,7 @@ public final class FeedStore extends SQLiteOpenHelper {
         }
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
-        if(oldVersion<2){
-            db.execSQL("ALTER TABLE sources ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0");
-            db.execSQL("ALTER TABLE sources ADD COLUMN failures INTEGER NOT NULL DEFAULT 0");
-            db.execSQL("INSERT OR IGNORE INTO meta VALUES ('profile_time',0)");
-        }
-        if(oldVersion<3)createReranks(db);
-        if(oldVersion<4)db.execSQL("ALTER TABLE feedback ADD COLUMN source TEXT NOT NULL DEFAULT ''");
-        if(oldVersion<5){ContentValues source=new ContentValues();source.put("id",Source.ITHOME.name());source.put("enabled",1);db.insertWithOnConflict("sources",null,source,SQLiteDatabase.CONFLICT_IGNORE);}
-        if(oldVersion<6){ContentValues source=new ContentValues();source.put("id",Source.THEPAPER.name());source.put("enabled",1);db.insertWithOnConflict("sources",null,source,SQLiteDatabase.CONFLICT_IGNORE);}
-        if(oldVersion<7){ContentValues source=new ContentValues();source.put("id",Source.BBC.name());source.put("enabled",1);db.insertWithOnConflict("sources",null,source,SQLiteDatabase.CONFLICT_IGNORE);}
-        if(oldVersion<8)FeedExposureHistory.create(db);
-        if(oldVersion<9)ArticleProgressHistory.create(db);
-        if(oldVersion<10)createPresentations(db);
-        if(oldVersion<11){ContentValues source=new ContentValues();source.put("id",Source.NYT.name());source.put("enabled",1);db.insertWithOnConflict("sources",null,source,SQLiteDatabase.CONFLICT_IGNORE);}
-        if(oldVersion<12)createRecommendationWindow(db);
-        if(oldVersion<13){for(Source added:List.of(Source.SOLIDOT,Source.INFOQ)){ContentValues source=new ContentValues();source.put("id",added.name());source.put("enabled",1);db.insertWithOnConflict("sources",null,source,SQLiteDatabase.CONFLICT_IGNORE);}}
-        if(oldVersion<14){
-            for(Source added:List.of(Source.QBITAI,Source.LEIPHONE_AI)){ContentValues source=new ContentValues();source.put("id",added.name());source.put("enabled",1);db.insertWithOnConflict("sources",null,source,SQLiteDatabase.CONFLICT_IGNORE);}
-            db.delete("meta","key GLOB 'interest_source_*'",null);
-        }
-        if(oldVersion<15){
-            for(Source added:List.of(Source.AASTOCKS,Source.HK01_FINANCE)){
-                ContentValues source=new ContentValues();source.put("id",added.name());source.put("enabled",1);
-                db.insertWithOnConflict("sources",null,source,SQLiteDatabase.CONFLICT_IGNORE);
-            }
-            db.delete("meta","key='interest_pool_revision'",null);
-        }
-        if(oldVersion<16){
-            String retiredSources="('DOUYIN','XHS','BILIBILI')";
-            String retiredFeedback="scope IN ('article','keyword','editorial_topic','category','source_category')"
-                    +" OR source IN "+retiredSources+" OR (scope='source' AND target IN "+retiredSources+")";
-            db.delete("feedback","undo_of IN (SELECT id FROM feedback WHERE "+retiredFeedback+")",null);
-            db.delete("feedback",retiredFeedback,null);
-            db.execSQL("DROP TABLE IF EXISTS saved");
-            String retiredCandidates="SELECT id FROM candidates WHERE source IN "+retiredSources;
-            db.delete("presentations","candidate_id IN ("+retiredCandidates+")",null);
-            db.delete("feed_exposure","substr(key,1,7)='member:' AND substr(key,8) IN ("+retiredCandidates+")",null);
-            db.delete("article_progress","identity IN ("+retiredCandidates+")",null);
-            db.delete("candidates","source IN "+retiredSources,null);
-            db.delete("sources","id IN "+retiredSources,null);
-            removeRetiredKeywordEvidence(db);
-            db.delete("snapshots",null,null);
-            db.execSQL("DROP TABLE IF EXISTS recommendation_window");
-            createRecommendationWindow(db);
-            db.delete("meta","key IN ('active_snapshot','interest_pool_revision','recommendation_cycle_started')",null);
-            bump(db,"sources");bump(db,"profile");
-        }
-        if(newVersion>16)throw new IllegalStateException("Explicit data migration required");
-    }
-    private static void removeRetiredKeywordEvidence(SQLiteDatabase db){
-        Map<String,String> updated=new HashMap<>();
-        try(Cursor rows=db.rawQuery("SELECT id,payload FROM candidates WHERE payload LIKE ?",new String[]{"%\"keywordHits\"%"})){
-            while(rows.moveToNext()){
-                try{
-                    JSONObject payload=new JSONObject(rows.getString(1));
-                    if(payload.remove("keywordHits")!=null)updated.put(rows.getString(0),payload.toString());
-                }catch(JSONException malformed){
-                    // Keep malformed cache rows under the existing refresh policy.
-                }
-            }
-        }
-        for(Map.Entry<String,String> row:updated.entrySet()){
-            ContentValues values=new ContentValues();
-            values.put("payload",row.getValue());
-            db.update("candidates",values,"id=?",new String[]{row.getKey()});
-        }
+        throw new IllegalStateException("Explicit data migration required");
     }
     private static void createRecommendationWindow(SQLiteDatabase db){db.execSQL("CREATE TABLE IF NOT EXISTS recommendation_window (identity TEXT PRIMARY KEY, selected INTEGER NOT NULL, finalized INTEGER NOT NULL DEFAULT 0, offered_at INTEGER NOT NULL DEFAULT 0, offered_event TEXT NOT NULL DEFAULT '', assessed_at INTEGER NOT NULL)");}
     /** Number of fixed-size pages in the active recommendation window. Worker only. */
@@ -559,13 +493,6 @@ public final class FeedStore extends SQLiteOpenHelper {
     public void recordConsumed(HotCandidate candidate,long at){FeedExposureHistory.consumed(db(),candidate,at);readHistory.mark(candidate,at);}
     public List<Row> unread(List<Row> rows){
         worker();
-        if(!readHistory.migrated()){
-            if(DATABASE.equals(databaseName))readHistory.migrateBodies(context);
-            try(Cursor cursor=db().rawQuery("SELECT c.payload,e.read_at FROM feed_exposure e JOIN candidates c ON e.key='member:'||c.id WHERE e.read_at>0",null)){
-                while(cursor.moveToNext())try{readHistory.mark(HotCandidate.fromJson(new JSONObject(cursor.getString(0))),cursor.getLong(1));}catch(JSONException ignored){}
-            }
-            readHistory.migrated(true);
-        }
         return readHistory.unread(rows);
     }
     public Map<String,FeedRefreshOrder.Recent> recentExposure(Collection<Row> rows,long now){return FeedExposureHistory.recent(db(),rows,now);}

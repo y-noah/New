@@ -24,12 +24,11 @@ final class ArticleProgressHistoryProbe {
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
                 store.upsertSnapshot(Source.ITHOME,store.beginRefresh(Source.ITHOME),List.of(exposureCandidate),now);
                 active=store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"cold","all",List.of(new FeedStore.Row("shown",exposureCandidate,"")));store.activateSnapshot(active);store.recordExposed(active,List.of("shown"),shown);
-                store.getWritableDatabase().execSQL("DROP TABLE article_progress");store.getWritableDatabase().execSQL("DROP TABLE presentations");store.getWritableDatabase().execSQL("DROP TABLE recommendation_window");store.getWritableDatabase().setVersion(8);
             }
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
                 SQLiteDatabase db=store.getWritableDatabase();ArticleProgressHistory history=new ArticleProgressHistory(db);long source=store.version("sources"),profile=store.version("profile");
-                check(db.getVersion()==16&&number(db,"SELECT COUNT(*) FROM article_progress")==0,"actual synthetic schema8 upgrades to 16 with empty body progress table");
-                check(store.activeSnapshot()==0&&store.readSnapshot(active,10,0).isEmpty()&&store.recentExposure(List.of(new FeedStore.Row("shown",exposureCandidate,"")),now).get("shown").shownAt==shown,"upgrade retires the accepted snapshot but retains actual exposure facts");
+                check(db.getVersion()==16&&number(db,"SELECT COUNT(*) FROM article_progress")==0,"current schema creates an empty body progress table");
+                check(store.activeSnapshot()==active&&store.readSnapshot(active,10,0).size()==1&&store.recentExposure(List.of(new FeedStore.Row("shown",exposureCandidate,"")),now).get("shown").shownAt==shown,"reopening preserves the accepted snapshot and actual exposure facts");
                 history.observe(old,now);history.observe(fresh,now);check(history.progress(old.identity,SCOPE,shown,now)==0,"fetching old then new bodies without presentation never fabricates a baseline");
                 db.delete("article_progress",null,null);history.observe(old,now);history.presented(old.identity,SCOPE,shown,now);history.observe(fresh,now);
                 check(history.progress(old.identity,SCOPE,shown,now)==fresh.modifiedAt,"actual presentation plus later substantial marked body yields persisted progress");

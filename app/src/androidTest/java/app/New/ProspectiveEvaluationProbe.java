@@ -2,7 +2,6 @@ package app.New;
 
 import android.app.Instrumentation;
 import android.os.Bundle;
-import android.content.ContentValues;
 import android.database.sqlite.SQLiteDatabase;
 import app.New.discovery.*;
 import java.util.*;
@@ -17,7 +16,7 @@ final class ProspectiveEvaluationProbe {
     ProspectiveEvaluationProbe(Instrumentation test,boolean export){this.test=test;this.export=export;}
     private void check(boolean value,String label){checks++;if(!value)failures++;report.append(value?"PASS ":"FAIL ").append(label).append('\n');}
     private HotCandidate candidate(int id,long at){return new HotCandidate(Models.Source.V2EX,"https://www.v2ex.com/t/"+id,"合成文字流热门讨论第"+id+"项","验证先准备后采集的受控样本，不代表真实新闻或用户兴趣。","",false,id,null,at);}
-    void run(){String suffix=UUID.randomUUID().toString(),feed="test-prospective-"+suffix+".db",trial="test-trial-prospective-"+suffix+".db",legacy="test-trial-prospective-old-"+suffix+".db";
+    void run(){String suffix=UUID.randomUUID().toString(),feed="test-prospective-"+suffix+".db",trial="test-trial-prospective-"+suffix+".db";
         try(FeedStore store=new FeedStore(test.getTargetContext(),feed)){
             long now=System.currentTimeMillis();String model=HotCandidate.hash("model");HotCandidate old=candidate(1,now),fresh=candidate(2,now+3);
             long request=store.beginRefresh(Models.Source.V2EX);store.upsertSnapshot(Models.Source.V2EX,request,List.of(old),now);
@@ -55,15 +54,9 @@ final class ProspectiveEvaluationProbe {
                 store.enable(Models.Source.V2EX,false);boolean emptyChanged=false;try{store.evaluationCandidates(snapshot,now+52,model,1);}catch(IllegalArgumentException expected){emptyChanged=expected.getMessage().contains("来源设置");}check(emptyChanged,"changed source configuration is rejected even when no candidates remain");
                 trials.clear();check(trials.protocol()==null&&trials.unfinished()==null,"explicit clear retires both trials and preparation state");
             }
-            // Upgrade only the separate evaluation DB, preserving old session and label.
-            try(SQLiteDatabase db=SQLiteDatabase.openOrCreateDatabase(test.getTargetContext().getDatabasePath(legacy),null)){
-                db.execSQL("CREATE TABLE sessions(id TEXT PRIMARY KEY,at INTEGER NOT NULL,payload TEXT NOT NULL)");db.execSQL("CREATE TABLE labels(session TEXT NOT NULL,event TEXT NOT NULL,choice TEXT NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(session,event))");
-                JSONObject single=RecommendationTrialStore.freeze(rows,1,1,1,"all","base",now);ContentValues value=new ContentValues();value.put("id","old");value.put("at",now);value.put("payload",single.toString());db.insertOrThrow("sessions",null,value);db.execSQL("INSERT INTO labels VALUES(?,?,?,?)",new Object[]{"old",fresh.id,"unsure",now+1});db.setVersion(1);
-            }
-            try(RecommendationTrialStore upgraded=new RecommendationTrialStore(test.getTargetContext(),legacy)){check(upgraded.getReadableDatabase().getVersion()==2&&upgraded.protocol()==null,"v1 trial database upgrades with empty preparation state");check(upgraded.read("old").getJSONObject("labels").getJSONObject(fresh.id).getString("choice").equals("unsure"),"v1 upgrade preserves old labels and candidate payload");}
             metadataBridge(now,model);
         }catch(Throwable error){failures++;report.append("ERROR ").append(error.getClass().getSimpleName()).append(": ").append(error.getMessage()).append('\n');}
-        finally{for(String name:List.of(feed,trial,legacy))test.getTargetContext().deleteDatabase(name);}
+        finally{for(String name:List.of(feed,trial))test.getTargetContext().deleteDatabase(name);}
         report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');
         Bundle result=new Bundle();result.putInt("checks",checks);result.putInt("failures",failures);result.putString("report",report.toString());if(snapshotFile!=null)result.putString("synthetic_snapshot_file",snapshotFile);if(evidenceFile!=null)result.putString("synthetic_evidence_file",evidenceFile);test.finish(failures==0?-1:0,result);
     }
