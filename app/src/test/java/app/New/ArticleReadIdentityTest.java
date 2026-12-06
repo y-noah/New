@@ -35,6 +35,8 @@ public class ArticleReadIdentityTest {
         doc.loginRequired=true;assertFalse(ArticleReadHistory.readable(doc));doc.loginRequired=false;
         doc.sourceUnavailable=true;assertFalse(ArticleReadHistory.readable(doc));doc.sourceUnavailable=false;
         doc.filteredVideo=true;assertFalse(ArticleReadHistory.readable(doc));doc.filteredVideo=false;
-        doc.unsupportedVideo=true;assertFalse(ArticleReadHistory.readable(doc));
+        doc.unsupportedVideo=true;assertTrue(ArticleReadHistory.readable(doc));
+        doc.videoTopic=true;assertFalse(ArticleReadHistory.readable(doc));
+        doc.videoTopic=false;doc.blocks.clear();assertFalse(ArticleReadHistory.readable(doc));
     }
 }

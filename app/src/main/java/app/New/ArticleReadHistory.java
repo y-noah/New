@@ -29,10 +29,11 @@ public final class ArticleReadHistory {
             edit.apply();
         }
     }
-    static boolean readable(Document doc){return doc!=null&&doc.hasContent()&&!doc.loginRequired&&!doc.sourceUnavailable&&!doc.filteredVideo&&!doc.unsupportedVideo;}
-    /** Read facts follow the original actually displayed, not ranking metadata.
-     * Offline older titles are still the same article; interest learning retains
-     * its separate, stricter version check. */
+    static boolean readable(Document doc){
+        return doc!=null&&doc.hasContent()&&!doc.loginRequired&&!doc.sourceUnavailable
+                &&!doc.filteredVideo&&!(doc.videoTopic&&doc.unsupportedVideo);
+    }
+    /** Read facts follow the displayed article identity, including an offline copy. */
     static boolean displayed(Item item,Document doc){return item!=null&&readable(doc)&&item.url.equals(doc.url)&&ArticleVersion.selected(item,doc)&&(!TiebaTopic.isTopic(item.url)||doc.topic!=null);}
     public List<FeedStore.Row> unread(List<FeedStore.Row> rows){
         List<FeedStore.Row> result=new ArrayList<>();

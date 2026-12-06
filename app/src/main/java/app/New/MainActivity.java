@@ -537,7 +537,7 @@ public final class MainActivity extends Activity {
     private void readerReady(WebView web,String url){
         if(web!=readerWeb||!url.equals(readerPageUrl))return;
         boolean bodyVisible=TopicReaderHtml.bodyVisible(reading,expanded);
-        engagement.ready(bodyVisible&&reading!=null&&reading.hasContent()&&!reading.loginRequired&&!reading.sourceUnavailable&&!reading.unsupportedVideo,android.os.SystemClock.elapsedRealtime());
+        engagement.ready(bodyVisible&&ArticleReadHistory.readable(reading),android.os.SystemClock.elapsedRealtime());
         if(bodyVisible&&ArticleReadHistory.readable(reading)){int revision=readerRevision;web.postVisualStateCallback(revision,new WebView.VisualStateCallback(){@Override public void onComplete(long id){if(web==readerWeb&&revision==readerRevision&&url.equals(readerPageUrl)){readPresentedPage=url;recordReadFact();}}});}
         readerPrefetch.ready();
     }
