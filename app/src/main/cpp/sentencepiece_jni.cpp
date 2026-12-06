@@ -27,7 +27,7 @@ std::string utf8(JNIEnv* env,jstring text) {
 }
 }
 
-extern "C" JNIEXPORT jlong JNICALL Java_app_quietreader_ai_SentencePieceTokenizer_nativeOpen(JNIEnv* env,jclass,jstring path) {
+extern "C" JNIEXPORT jlong JNICALL Java_app_New_ai_SentencePieceTokenizer_nativeOpen(JNIEnv* env,jclass,jstring path) {
     try {
         auto processor=std::make_unique<sentencepiece::SentencePieceProcessor>();
         auto value=utf8(env,path);if(env->ExceptionCheck())return 0;
@@ -37,7 +37,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_app_quietreader_ai_SentencePieceTokenize
     }catch(const std::exception&){fail(env,"java/io/IOException","SentencePiece initialization failed");return 0;}
 }
 
-extern "C" JNIEXPORT jintArray JNICALL Java_app_quietreader_ai_SentencePieceTokenizer_nativeEncode(JNIEnv* env,jclass,jlong handle,jstring text) {
+extern "C" JNIEXPORT jintArray JNICALL Java_app_New_ai_SentencePieceTokenizer_nativeEncode(JNIEnv* env,jclass,jlong handle,jstring text) {
     if(!handle){fail(env,"java/lang/IllegalStateException","Tokenizer is closed");return nullptr;}
     try {
         auto value=utf8(env,text);if(env->ExceptionCheck())return nullptr;
@@ -48,6 +48,6 @@ extern "C" JNIEXPORT jintArray JNICALL Java_app_quietreader_ai_SentencePieceToke
     }catch(const std::exception&){fail(env,"java/io/IOException","SentencePiece encoding failed");return nullptr;}
 }
 
-extern "C" JNIEXPORT void JNICALL Java_app_quietreader_ai_SentencePieceTokenizer_nativeClose(JNIEnv*,jclass,jlong handle) {
+extern "C" JNIEXPORT void JNICALL Java_app_New_ai_SentencePieceTokenizer_nativeClose(JNIEnv*,jclass,jlong handle) {
     delete reinterpret_cast<sentencepiece::SentencePieceProcessor*>(handle);
 }

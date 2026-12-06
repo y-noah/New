@@ -41,7 +41,7 @@ def digest(path: Path) -> str:
 
 def get(url):
     # Public files only: no huggingface login, token, environment credentials, or cookies.
-    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "QuietReader-ModelPreparation/1.0"}), timeout=60)
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "New-ModelPreparation/1.0"}), timeout=60)
 
 
 def metadata(repo, revision):

@@ -7,7 +7,7 @@ from detached_device_probe import summarize
 from unittest.mock import patch
 import measure_device_probe as runner
 
-PACKAGE = 'app.quietreader.flowprobe'
+PACKAGE = 'app.New.flowprobe'
 RENDERER = 'com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0'
 
 

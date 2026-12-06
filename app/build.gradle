@@ -1,30 +1,30 @@
 plugins { id 'com.android.application' }
 android {
-    namespace 'app.quietreader'
+    namespace 'app.New'
     compileSdk 36
     buildFeatures { buildConfig true }
     ndkVersion '28.2.13676358'
     defaultConfig {
-        applicationId 'app.quietreader'
+        applicationId 'app.New'
         minSdk 26
         targetSdk 36
-        versionCode 87
-        versionName '1.0.38'
+        versionCode 88
+        versionName '1.0.39'
         if (project.hasProperty('phoneArm64')) ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'boolean', 'RANKING_MEASUREMENT_ENABLED', project.hasProperty('isolatedReleaseFlowProbe') ? 'true' : 'false'
-        testInstrumentationRunner 'app.quietreader.FiveSourceInstrumentation'
-        externalNativeBuild { cmake { arguments "-DSENTENCEPIECE_SOURCE=${project.findProperty('sentencepieceSource') ?: rootProject.file('.tools/native/sources/sentencepiece-31646a467d2051eb904e0b45de3a73e91fe1c1e3')}", '-DANDROID_STL=c++_static'; targets 'quietreader_sentencepiece' } }
+        testInstrumentationRunner 'app.New.FiveSourceInstrumentation'
+        externalNativeBuild { cmake { arguments "-DSENTENCEPIECE_SOURCE=${project.findProperty('sentencepieceSource') ?: rootProject.file('.tools/native/sources/sentencepiece-31646a467d2051eb904e0b45de3a73e91fe1c1e3')}", '-DANDROID_STL=c++_static'; targets 'new_sentencepiece' } }
     }
     signingConfigs {
         personal {
             enableV1Signing true
             enableV2Signing true
             enableV3Signing true
-            if (System.getenv('QR_STORE_PASSWORD')) {
-                storeFile rootProject.file('.tools/signing/quiet-reader.jks')
-                storePassword System.getenv('QR_STORE_PASSWORD')
-                keyAlias 'quiet-reader'
-                keyPassword System.getenv('QR_STORE_PASSWORD')
+            if (System.getenv('NEW_STORE_PASSWORD')) {
+                storeFile rootProject.file('.tools/signing/New.jks')
+                storePassword System.getenv('NEW_STORE_PASSWORD')
+                keyAlias 'New'
+                keyPassword System.getenv('NEW_STORE_PASSWORD')
             }
         }
     }
@@ -54,46 +54,46 @@ dependencies {
     testImplementation 'org.json:json:20240303'
 }
 if (project.hasProperty('topicThreadUi')) {
-    android.defaultConfig.testInstrumentationRunner = 'app.quietreader.TopicThreadInstrumentation'
-    android.defaultConfig.applicationId = 'app.quietreader.topicprobe'
+    android.defaultConfig.testInstrumentationRunner = 'app.New.TopicThreadInstrumentation'
+    android.defaultConfig.applicationId = 'app.New.topicprobe'
 }
-if (project.hasProperty('dynamicReadingUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.DynamicReadingInstrumentation'
-if (project.hasProperty('sessionReuseUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.SessionReuseInstrumentation'
-if (project.hasProperty('navigationRecoveryUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.NavigationRecoveryInstrumentation'
-if (project.hasProperty('weiboReadingProbeUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.WeiboReadingProbeInstrumentation'
-if (project.hasProperty('userJourneyRepairUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.UserJourneyRepairInstrumentation'
-if (project.hasProperty('answerPagingUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.AnswerPagingInstrumentation'
-if (project.hasProperty('fiveSourceUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.FiveSourceInstrumentation'
-if (project.hasProperty('loginSessionUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.LoginSessionInstrumentation'
-if (project.hasProperty('loginWindowUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.LoginWindowInstrumentation'
-if (project.hasProperty('browsingExperienceUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.BrowsingExperienceInstrumentation'
+if (project.hasProperty('dynamicReadingUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.DynamicReadingInstrumentation'
+if (project.hasProperty('sessionReuseUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.SessionReuseInstrumentation'
+if (project.hasProperty('navigationRecoveryUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.NavigationRecoveryInstrumentation'
+if (project.hasProperty('weiboReadingProbeUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.WeiboReadingProbeInstrumentation'
+if (project.hasProperty('userJourneyRepairUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.UserJourneyRepairInstrumentation'
+if (project.hasProperty('answerPagingUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.AnswerPagingInstrumentation'
+if (project.hasProperty('fiveSourceUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.FiveSourceInstrumentation'
+if (project.hasProperty('loginSessionUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.LoginSessionInstrumentation'
+if (project.hasProperty('loginWindowUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.LoginWindowInstrumentation'
+if (project.hasProperty('browsingExperienceUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.BrowsingExperienceInstrumentation'
 tasks.register('liveProbe', JavaExec) {
     dependsOn 'compileDebugUnitTestJavaWithJavac'
     classpath = files("$buildDir/intermediates/javac/debugUnitTest/compileDebugUnitTestJavaWithJavac/classes", "$buildDir/intermediates/javac/debug/compileDebugJavaWithJavac/classes") + configurations.debugUnitTestRuntimeClasspath
-    mainClass = 'app.quietreader.LiveProbe'
+    mainClass = 'app.New.LiveProbe'
     if (project.hasProperty('probeUrl')) args project.property('probeUrl')
 }
 
 tasks.register('expandedCapturedProbe', JavaExec) {
     dependsOn 'compileDebugUnitTestJavaWithJavac'
     classpath = files("$buildDir/intermediates/javac/debugUnitTest/compileDebugUnitTestJavaWithJavac/classes", "$buildDir/intermediates/javac/debug/compileDebugJavaWithJavac/classes") + configurations.debugUnitTestRuntimeClasspath
-    mainClass = 'app.quietreader.ExpandedCapturedProbe'
+    mainClass = 'app.New.ExpandedCapturedProbe'
     args rootProject.file('artifacts/expanded-live').absolutePath
 }
 
-if (project.hasProperty('expandedBrowsingUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.ExpandedBrowsingInstrumentation'
+if (project.hasProperty('expandedBrowsingUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.ExpandedBrowsingInstrumentation'
 
 
-if (project.hasProperty('weiboBoardUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.WeiboBoardInstrumentation'
+if (project.hasProperty('weiboBoardUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.WeiboBoardInstrumentation'
 
-if (project.hasProperty('localAiUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.LocalAiInstrumentation'
-if (project.hasProperty('discoveryStoreUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.FeedStoreInstrumentation'
-if (project.hasProperty('systemBackUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.SystemBackInstrumentation'
-if (project.hasProperty('releaseDiscoveryUi')) android.defaultConfig.testInstrumentationRunner = 'app.quietreader.ReleaseDiscoveryInstrumentation'
+if (project.hasProperty('localAiUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.LocalAiInstrumentation'
+if (project.hasProperty('discoveryStoreUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.FeedStoreInstrumentation'
+if (project.hasProperty('systemBackUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.SystemBackInstrumentation'
+if (project.hasProperty('releaseDiscoveryUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.ReleaseDiscoveryInstrumentation'
 
 // Isolated local clean-install diagnostic; never changes the normal application id.
-if (project.hasProperty('isolatedReleaseProbe')) android.defaultConfig.applicationId = 'app.quietreader.installprobe'
-if (project.hasProperty('isolatedReleaseFlowProbe')) android.defaultConfig.applicationId = 'app.quietreader.flowprobe'
+if (project.hasProperty('isolatedReleaseProbe')) android.defaultConfig.applicationId = 'app.New.installprobe'
+if (project.hasProperty('isolatedReleaseFlowProbe')) android.defaultConfig.applicationId = 'app.New.flowprobe'
 // normalUpgradeProbe remains a packaging-script selector; normal and trial
 // artifacts share the normal application identity and monotonic version code.
-if (project.hasProperty('isolatedDiscoveryProbe')) android.defaultConfig.applicationId = 'app.quietreader.discoveryprobe'
+if (project.hasProperty('isolatedDiscoveryProbe')) android.defaultConfig.applicationId = 'app.New.discoveryprobe'

@@ -11,8 +11,8 @@ class RetainedMemorySummaryTest(unittest.TestCase):
                 "processes": [{"name": name} for name in names]}}
 
     def test_unknown_is_not_zero_or_an_overflow_observation(self):
-        rows = [self.row(False, 9000000, ["app.quietreader:ranking"]),
-                self.row(True, 600000, ["app.quietreader"])]
+        rows = [self.row(False, 9000000, ["app.New:ranking"]),
+                self.row(True, 600000, ["app.New"])]
         result = summarize(rows)
         self.assertEqual(600000, result["maxObservedPssKiB"])
         self.assertEqual(1, result["incomplete"])
@@ -21,20 +21,20 @@ class RetainedMemorySummaryTest(unittest.TestCase):
         self.assertFalse(result["wholeAppPeakVerified"])
 
     def test_model_coverage_requires_a_complete_matching_process_set(self):
-        result = summarize([self.row(True, 900000, ["app.quietreader", "app.quietreader:ranking"]),
-                            self.row(True, 400000, ["app.quietreader"])])
+        result = summarize([self.row(True, 900000, ["app.New", "app.New:ranking"]),
+                            self.row(True, 400000, ["app.New"])])
         self.assertEqual(1, result["completeWithRanking"])
         self.assertEqual(900000, result["maxObservedWithRankingPssKiB"])
         self.assertFalse(result["wholeAppPeakVerified"])
 
     def test_required_model_coverage_rejects_an_otherwise_complete_collection(self):
-        result = summarize([self.row(True, 400000, ["app.quietreader"])])
+        result = summarize([self.row(True, 400000, ["app.New"])])
         result["interrupted"] = False
         self.assertEqual(0, collection_exit(result))
         self.assertEqual(1, collection_exit(result, require_model=True))
 
     def test_model_coverage_does_not_override_interruption(self):
-        result = summarize([self.row(True, 900000, ["app.quietreader", "app.quietreader:ranking"])])
+        result = summarize([self.row(True, 900000, ["app.New", "app.New:ranking"])])
         result["interrupted"] = False
         self.assertEqual(0, collection_exit(result, require_model=True))
         self.assertFalse(result["wholeAppPeakVerified"])
@@ -51,7 +51,7 @@ class RetainedMemorySummaryTest(unittest.TestCase):
     def test_replay_diagnoses_raw_absence_without_touching_device_or_old_report(self):
         roster = {"exit": 0, "stdout": "ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n OOM levels:\n"}
         row = {"before": roster, "after": roster,
-               "memory": {"exit": 0, "stdout": "No process found for: app.quietreader\n"},
+               "memory": {"exit": 0, "stdout": "No process found for: app.New\n"},
                "attribution": {"complete": False, "pssKiB": None}}
         with TemporaryDirectory() as folder:
             source = Path(folder) / 'observations.jsonl'

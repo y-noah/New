@@ -3,7 +3,7 @@ param([string]$OutputPath)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 if (!$OutputPath) {
-    $OutputPath = Join-Path $projectRoot 'artifacts/quiet-reader-source.zip'
+    $OutputPath = Join-Path $projectRoot 'artifacts/New-source.zip'
 }
 $OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 if ([IO.Path]::GetExtension($OutputPath) -ne '.zip') { throw 'The output must be a ZIP file.' }
@@ -39,7 +39,7 @@ try {
     try {
         foreach ($file in $files) {
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $archive, $file.Path, ('quiet-reader/' + $file.Relative), [IO.Compression.CompressionLevel]::Optimal
+                $archive, $file.Path, ('New/' + $file.Relative), [IO.Compression.CompressionLevel]::Optimal
             ) | Out-Null
         }
     } finally {

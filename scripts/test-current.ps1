@@ -9,7 +9,7 @@ if($GradleInit){$tasks=@('-I',$GradleInit)+$tasks}
 $adb=Join-Path $projectRoot '.tools/android-sdk/platform-tools/adb.exe'
 $evidence=Join-Path $projectRoot ('artifacts/'+$Suite+'-'+(Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $evidence | Out-Null
-$report=& $adb -s emulator-5556 shell am instrument -w "app.quietreader.test/app.quietreader.$runner"
+$report=& $adb -s emulator-5556 shell am instrument -w "app.New.test/app.New.$runner"
 $instrumentExit=$LASTEXITCODE
 $report | Set-Content -Encoding utf8 (Join-Path $evidence 'instrumentation.txt')
 $report | Write-Output
@@ -19,8 +19,8 @@ if($remote){& $adb -s emulator-5556 pull $remote $evidence; if($LASTEXITCODE -ne
 if($instrumentExit -ne 0 -or !(($report -match 'checks=\d+ failures=0$') -or ($report -match '^CHECKS \d+ FAILURES 0$')) -or ($report -match '^FAIL |^ERROR |INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed') -or ($Suite -notin @('answerPagingUi','loginSessionUi','expandedBrowsingUi','weiboBoardUi') -and !$remote)){throw 'Regression failed; inspect evidence'}
 
 if($Suite -eq 'browsingExperienceUi'){
-    & $adb -s emulator-5556 shell am force-stop app.quietreader
-    $restored=& $adb -s emulator-5556 shell am instrument -w -e phase restore app.quietreader.test/app.quietreader.BrowsingExperienceInstrumentation
+    & $adb -s emulator-5556 shell am force-stop app.New
+    $restored=& $adb -s emulator-5556 shell am instrument -w -e phase restore app.New.test/app.New.BrowsingExperienceInstrumentation
     $restored | Set-Content -Encoding utf8 (Join-Path $evidence 'restore.txt')
     $restored | Write-Output
     if(!($restored -match 'checks=\d+ failures=0$') -or ($restored -match '^FAIL |^ERROR |INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed')){throw 'Process restart regression failed'}

@@ -16,6 +16,7 @@ artifacts/
 !app/src/androidTest/assets/loopback-cancellation-test.p12
 *.pfx
 password.xml
+New-password.xml
 .codex/
 .codex-remote-attachments/
 

@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <service android:name="app.quietreader.ReaderProbeAccessibilityService"
+        <service android:name="app.New.ReaderProbeAccessibilityService"
             android:label="阅读辅助功能测试（仅诊断）"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">

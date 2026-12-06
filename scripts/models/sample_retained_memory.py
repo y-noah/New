@@ -8,7 +8,7 @@ import subprocess
 import time
 from device_probe_metrics import attributed_pss
 
-PACKAGE = "app.quietreader"
+PACKAGE = "app.New"
 
 def summarize(rows):
     complete = [r["attribution"] for r in rows if r["attribution"].get("complete") is True]

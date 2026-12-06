@@ -19,7 +19,7 @@ class DetachedSummaryTests(unittest.TestCase):
                     resultCode=-1, passed=True, stream='checks=35 failures=0\n')
 
     def raw(self, **extra):
-        read = dict(exit=0, stdout='** MEMINFO in pid 12 [app.quietreader.flowprobe] **\n TOTAL PSS: 123\n', truncated=False)
+        read = dict(exit=0, stdout='** MEMINFO in pid 12 [app.New.flowprobe] **\n TOTAL PSS: 123\n', truncated=False)
         read.update(extra)
         return json.dumps(dict(elapsedMs=10, meminfo=read))
 

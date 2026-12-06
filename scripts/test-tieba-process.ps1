@@ -3,9 +3,9 @@ $ErrorActionPreference='Stop'
 if($Label -notmatch '^[a-z0-9-]+$'){throw 'Invalid report label'}
 $projectRoot=Split-Path $PSScriptRoot -Parent
 $serial='emulator-5560'
-$package='app.quietreader.discoveryprobe'
+$package='app.New.discoveryprobe'
 if((& $Adb -s $serial shell getprop ro.kernel.qemu).Trim() -ne '1'){throw 'Only emulator allowed'}
-if((& $Adb -s $serial emu avd name) -notcontains 'quiet-reader-api36'){throw 'Wrong AVD'}
+if((& $Adb -s $serial emu avd name) -notcontains 'New-api36'){throw 'Wrong AVD'}
 $prefix=Join-Path $projectRoot "artifacts/local-ai/tieba-process-task-20261026-$Label"
 $trialId='task-'+$Label
 $instrumentProcess=$null
@@ -17,9 +17,9 @@ if($LASTEXITCODE -ne 0){throw 'Host inspector compilation failed'}
 function Restore-RecentTask {
     & $Adb -s $serial shell input keyevent 187
     Start-Sleep -Milliseconds 800
-    & $Adb -s $serial shell rm -f /sdcard/quiet-reader-recents.xml
-    & $Adb -s $serial shell uiautomator dump /sdcard/quiet-reader-recents.xml *> $null
-    $raw=(& $Adb -s $serial shell cat /sdcard/quiet-reader-recents.xml) -join ''
+    & $Adb -s $serial shell rm -f /sdcard/New-recents.xml
+    & $Adb -s $serial shell uiautomator dump /sdcard/New-recents.xml *> $null
+    $raw=(& $Adb -s $serial shell cat /sdcard/New-recents.xml) -join ''
     [xml]$tree=$raw
     $snapshots=@($tree.SelectNodes('//*[@content-desc="New"]') | Where-Object {$_.'resource-id' -match '/snapshot$'} | Sort-Object { $r=[regex]::Match($_.bounds,'\[(\d+),(\d+)\]\[(\d+),(\d+)\]');[int]$r.Groups[3].Value-[int]$r.Groups[1].Value } -Descending)
     if(!$snapshots.Count){throw 'Most recent New task not visible'}
@@ -30,9 +30,9 @@ function Restore-RecentTask {
 function Tap-ReaderText([string]$label) {
     $node=$null
     for($attempt=0;$attempt -lt 4;$attempt++){
-        & $Adb -s $serial shell rm -f /sdcard/quiet-reader-reader.xml
-        & $Adb -s $serial shell uiautomator dump /sdcard/quiet-reader-reader.xml *>> "$prefix-ui-driver.txt"
-        $raw=(& $Adb -s $serial shell cat /sdcard/quiet-reader-reader.xml 2>$null) -join ''
+        & $Adb -s $serial shell rm -f /sdcard/New-reader.xml
+        & $Adb -s $serial shell uiautomator dump /sdcard/New-reader.xml *>> "$prefix-ui-driver.txt"
+        $raw=(& $Adb -s $serial shell cat /sdcard/New-reader.xml 2>$null) -join ''
         if($raw){[xml]$tree=$raw;$node=$tree.SelectSingleNode("//*[@text='$label' or @content-desc='$label']");if($node){break}}
         Start-Sleep -Milliseconds 600
     }
@@ -44,9 +44,9 @@ function Tap-ReaderText([string]$label) {
 function Scroll-Reader {
     $web=$null
     for($attempt=0;$attempt -lt 4;$attempt++){
-        & $Adb -s $serial shell rm -f /sdcard/quiet-reader-reader.xml
-        & $Adb -s $serial shell uiautomator dump /sdcard/quiet-reader-reader.xml *>> "$prefix-ui-driver.txt"
-        $raw=(& $Adb -s $serial shell cat /sdcard/quiet-reader-reader.xml 2>$null) -join ''
+        & $Adb -s $serial shell rm -f /sdcard/New-reader.xml
+        & $Adb -s $serial shell uiautomator dump /sdcard/New-reader.xml *>> "$prefix-ui-driver.txt"
+        $raw=(& $Adb -s $serial shell cat /sdcard/New-reader.xml 2>$null) -join ''
         if($raw){[xml]$tree=$raw;$web=$tree.SelectSingleNode('//*[@class="android.webkit.WebView"]');if($web){break}}
         Start-Sleep -Milliseconds 600
     }
@@ -58,7 +58,7 @@ function Scroll-Reader {
     Start-Sleep -Milliseconds 1500
 }
 try {
-    $instrumentProcess=Start-Process -WindowStyle Hidden -FilePath $Adb -ArgumentList @('-s',$serial,'shell','am','instrument','-w','-e','mode','tieba-process-prepare','-e','probeId',$trialId,"$package.test/app.quietreader.FeedStoreInstrumentation") -RedirectStandardOutput "$prefix-prepare.txt" -RedirectStandardError "$prefix-prepare-stderr.txt" -PassThru
+    $instrumentProcess=Start-Process -WindowStyle Hidden -FilePath $Adb -ArgumentList @('-s',$serial,'shell','am','instrument','-w','-e','mode','tieba-process-prepare','-e','probeId',$trialId,"$package.test/app.New.FeedStoreInstrumentation") -RedirectStandardOutput "$prefix-prepare.txt" -RedirectStandardError "$prefix-prepare-stderr.txt" -PassThru
     $ready=$false
     for($step=0;$step -lt 100;$step++){
         if(Test-Path -LiteralPath "$prefix-prepare.txt"){$prepared=Get-Content -LiteralPath "$prefix-prepare.txt" -Raw;if($prepared -match 'READY_FOR_PROCESS_KILL'){$ready=$true;break}}
@@ -132,8 +132,8 @@ try {
 } finally {
     if($forwardPort){& $Adb -s $serial forward --remove "tcp:$forwardPort"}
     if($instrumentProcess -and !$instrumentProcess.HasExited){Stop-Process -Id $instrumentProcess.Id}
-    & $Adb -s $serial shell am instrument -w -e mode tieba-process-cleanup -e probeId $trialId "$package.test/app.quietreader.FeedStoreInstrumentation" | Set-Content -LiteralPath "$prefix-cleanup.txt"
+    & $Adb -s $serial shell am instrument -w -e mode tieba-process-cleanup -e probeId $trialId "$package.test/app.New.FeedStoreInstrumentation" | Set-Content -LiteralPath "$prefix-cleanup.txt"
     & $Adb -s $serial shell am force-stop $package
     & $Adb -s $serial shell am force-stop "$package.test"
-    & $Adb -s $serial shell rm -f /sdcard/quiet-reader-recents.xml /sdcard/quiet-reader-reader.xml
+    & $Adb -s $serial shell rm -f /sdcard/New-recents.xml /sdcard/New-reader.xml
 }

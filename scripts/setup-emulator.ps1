@@ -9,7 +9,7 @@ $env:ANDROID_USER_HOME=Join-Path $toolRoot 'android-user'
 $env:ANDROID_AVD_HOME=Join-Path $toolRoot 'avd'
 $env:Path="$env:JAVA_HOME\bin;"+$env:Path
 New-Item -ItemType Directory -Force -Path $env:ANDROID_AVD_HOME | Out-Null
-$avd=if($UpgradeProbe){'quiet-reader-upgrade-api36'}elseif($Api -eq 36){'quiet-reader-api36'}else{'quiet-reader-test'}
+$avd=if($UpgradeProbe){'New-upgrade-api36'}elseif($Api -eq 36){'New-api36'}else{'New-test'}
 $package="system-images;android-$Api;google_apis;x86_64"
 if($Offline){
     if(!(Test-Path -LiteralPath (Join-Path $env:ANDROID_HOME "system-images/android-$Api/google_apis/x86_64/package.xml"))){throw 'The requested Android image is not installed'}

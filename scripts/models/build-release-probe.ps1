@@ -22,11 +22,11 @@ $env:ANDROID_USER_HOME=Join-Path $toolRoot 'android-user'
 $env:GRADLE_USER_HOME=Join-Path $toolRoot 'gradle-cache'
 $env:Path="$env:JAVA_HOME/bin;"+$env:Path
 $signingRoot=Join-Path $projectRoot '.tools/signing'
-$credential=Import-Clixml -LiteralPath (Join-Path $signingRoot 'password.xml')
-$previousSecret=$env:QR_STORE_PASSWORD
+$credential=Import-Clixml -LiteralPath (Join-Path $signingRoot 'New-password.xml')
+$previousSecret=$env:NEW_STORE_PASSWORD
 Push-Location $projectRoot
 try {
-    $env:QR_STORE_PASSWORD=$credential.GetNetworkCredential().Password
+    $env:NEW_STORE_PASSWORD=$credential.GetNetworkCredential().Password
     $arguments=@('-PreleaseDiscoveryUi','-PbundleLocalModels',"-PsentencepieceSource=$nativeSource","-PnativeBuildRoot=$nativeRoot/build",'assembleRelease','assembleDebugAndroidTest','--no-daemon','--console=plain','--max-workers=4')
     if($IsolatedInstall){$arguments+='-PisolatedReleaseProbe'}
     if($FlowInstall){$arguments+='-PisolatedReleaseFlowProbe'}
@@ -39,7 +39,7 @@ try {
     $testApk="artifacts/local-ai/$artifactName-test.apk"
     $appApk="artifacts/local-ai/$artifactName-app.apk"
     Copy-Item -LiteralPath 'app/build/outputs/apk/release/app-release.apk' -Destination $appApk -Force
-    & "$toolRoot/android-sdk/build-tools/35.0.0/apksigner.bat" sign --ks "$signingRoot/quiet-reader.jks" --ks-key-alias quiet-reader --ks-pass env:QR_STORE_PASSWORD --key-pass env:QR_STORE_PASSWORD --out $testApk 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'
+    & "$toolRoot/android-sdk/build-tools/35.0.0/apksigner.bat" sign --ks "$signingRoot/New.jks" --ks-key-alias New --ks-pass env:NEW_STORE_PASSWORD --key-pass env:NEW_STORE_PASSWORD --out $testApk 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'
     if($LASTEXITCODE -ne 0){throw 'Diagnostic test signing failed'}
     # Keep the emulator discovery target upgrade-compatible with its debug install.
     # Only this isolated artifact is re-signed; the original R8 output is retained.
@@ -51,6 +51,6 @@ try {
     }
     $hashes=@($appApk,$testApk) | ForEach-Object { $file=Get-Item -LiteralPath $_; [pscustomobject]@{file=$file.Name;bytes=$file.Length;sha256=(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash} }
     $hashes | ConvertTo-Json | Set-Content -LiteralPath "artifacts/local-ai/$artifactName-package.json" -Encoding UTF8
-} finally {$env:QR_STORE_PASSWORD=$previousSecret;$credential=$null;Pop-Location}
+} finally {$env:NEW_STORE_PASSWORD=$previousSecret;$credential=$null;Pop-Location}
 
 

@@ -130,8 +130,8 @@ def summarize(state, raw):
             'samples': samples}
 
 
-PACKAGE = 'app.quietreader.flowprobe'
-COMPONENT = PACKAGE + '.test/app.quietreader.ReleaseDiscoveryInstrumentation'
+PACKAGE = 'app.New.flowprobe'
+COMPONENT = PACKAGE + '.test/app.New.ReleaseDiscoveryInstrumentation'
 
 
 def watcher_live(expected, current):

@@ -4,14 +4,14 @@ $projectRoot=Split-Path $PSScriptRoot -Parent
 $adb=Join-Path $projectRoot '.tools/android-sdk/platform-tools/adb.exe'
 $serial='emulator-5560'
 if((& $adb -s $serial shell getprop ro.kernel.qemu).Trim() -ne '1'){throw 'Only project emulator allowed'}
-if((& $adb -s $serial emu avd name) -notcontains 'quiet-reader-api36'){throw 'Wrong project AVD'}
+if((& $adb -s $serial emu avd name) -notcontains 'New-api36'){throw 'Wrong project AVD'}
 $oldSize=(& $adb -s $serial shell wm size) -join "`n"
 $oldDensity=(& $adb -s $serial shell wm density) -join "`n"
 $oldFont=(& $adb -s $serial shell settings get system font_scale).Trim()
 if($oldFont -ne 'null' -and $oldFont -notmatch '^\d+(\.\d+)?$'){throw 'Unexpected original font scale'}
 $oldServices=(& $adb -s $serial shell settings get secure enabled_accessibility_services).Trim()
 $oldAccessibility=(& $adb -s $serial shell settings get secure accessibility_enabled).Trim()
-$probeService='app.quietreader.test/app.quietreader.ReaderProbeAccessibilityService'
+$probeService='app.New.test/app.New.ReaderProbeAccessibilityService'
 # WebView needs a real visible service; default UiAutomation hides bound services.
 $useBoundService=($ScreenReader -or $Mode -like 'reader-layout-*' -or $Mode -eq 'webview-accessibility-control') -and -not $AutomationOnly
 try{
@@ -28,14 +28,14 @@ try{
     $fontLabel=[int]([double]::Parse($Font,[Globalization.CultureInfo]::InvariantCulture)*100)
     $fixture=if($NormalText){'normal'}else{'extreme'}
     if($useBoundService){$fixture=if($Mode -eq 'webview-accessibility-control'){'screenreader'}else{'screenreader-'+$fixture}}
-    $output=& $adb -s $serial shell am instrument -w -e mode $Mode -e target $fixture app.quietreader.test/app.quietreader.FeedStoreInstrumentation
+    $output=& $adb -s $serial shell am instrument -w -e mode $Mode -e target $fixture app.New.test/app.New.FeedStoreInstrumentation
     $fixtureSuffix=if($NormalText){"-normal"}else{""}
     if($useBoundService){$fixtureSuffix+="-screenreader"}
     $output | Tee-Object -FilePath (Join-Path $projectRoot "artifacts/local-ai/$Mode-$Width-$fontLabel$fixtureSuffix-api36.txt")
     if($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch 'checks=([1-9][0-9]*) failures=0'){throw 'Layout checks failed'}
     if($useBoundService -and ($output -join "`n") -notmatch 'PASS WebView can observe the actual emulator test accessibility service'){throw 'Accessibility service visibility was not verified'}
     if($Mode -ne 'webview-accessibility-control' -and ($output -join "`n") -notmatch "CONFIG widthDp=$Width fontScale=$Font" ){throw 'Unexpected display configuration'}
-    foreach($line in $output){if($line -match '^SCREENSHOT (layout-[a-z0-9-]+\.png)$'){$name=$Matches[1]; & $adb -s $serial pull "/sdcard/Android/data/app.quietreader/files/$name" (Join-Path $projectRoot "artifacts/local-ai/$name") *> $null;if($LASTEXITCODE -ne 0){throw 'Screenshot pull failed'}}}
+    foreach($line in $output){if($line -match '^SCREENSHOT (layout-[a-z0-9-]+\.png)$'){$name=$Matches[1]; & $adb -s $serial pull "/sdcard/Android/data/app.New/files/$name" (Join-Path $projectRoot "artifacts/local-ai/$name") *> $null;if($LASTEXITCODE -ne 0){throw 'Screenshot pull failed'}}}
 }finally{
     if($useBoundService){
         if($oldServices -eq 'null' -or [string]::IsNullOrEmpty($oldServices)){& $adb -s $serial shell settings delete secure enabled_accessibility_services *> $null}else{& $adb -s $serial shell settings put secure enabled_accessibility_services $oldServices}

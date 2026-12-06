@@ -4,7 +4,7 @@ $projectRoot=Split-Path $PSScriptRoot -Parent
 $adb=Join-Path $projectRoot '.tools/android-sdk/platform-tools/adb.exe'
 $serial='emulator-5560'
 if((& $adb -s $serial shell getprop ro.kernel.qemu).Trim() -ne '1'){throw 'Project emulator required'}
-if((& $adb -s $serial emu avd name) -notcontains 'quiet-reader-api36'){throw 'Wrong project AVD'}
+if((& $adb -s $serial emu avd name) -notcontains 'New-api36'){throw 'Wrong project AVD'}
 $oldSize=(& $adb -s $serial shell wm size)-join "`n"
 $oldDensity=(& $adb -s $serial shell wm density)-join "`n"
 $oldFont=(& $adb -s $serial shell settings get system font_scale).Trim()
@@ -15,12 +15,12 @@ try{
     & $adb -s $serial shell settings put system font_scale $Font *> $null
     $mode=if($Theme -eq 'light'){'platform-preference'}else{'platform-preference-dark'}
     $fontLabel=[int]([double]::Parse($Font,[Globalization.CultureInfo]::InvariantCulture)*100)
-    $output=& $adb -s $serial shell am instrument -w -e mode $mode app.quietreader.test/app.quietreader.FeedStoreInstrumentation
+    $output=& $adb -s $serial shell am instrument -w -e mode $mode app.New.test/app.New.FeedStoreInstrumentation
     $exitCode=$LASTEXITCODE
     $output | Set-Content (Join-Path $projectRoot "artifacts/local-ai/$Report-$Theme-$Width-$fontLabel-api36.txt")
     foreach($line in $output){if($line -match '^SCREENSHOT (feedback-history-[a-z-]+\.png)$'){
         $name=$Matches[1]
-        & $adb -s $serial pull "/sdcard/Android/data/app.quietreader/files/$name" (Join-Path $projectRoot "artifacts/local-ai/$Report-$Width-$fontLabel-$name") *> $null
+        & $adb -s $serial pull "/sdcard/Android/data/app.New/files/$name" (Join-Path $projectRoot "artifacts/local-ai/$Report-$Width-$fontLabel-$name") *> $null
         if($LASTEXITCODE -ne 0){throw 'Screenshot pull failed'}
     }}
     if($exitCode -ne 0 -or ($output -join "`n") -notmatch 'checks=24 failures=0'){throw 'Feedback management checks failed'}

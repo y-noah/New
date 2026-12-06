@@ -11,7 +11,7 @@ from device_probe_metrics import (parse_pss, named_pss, parse_proc_stats, parse_
                                   battery_endpoints, instrumentation_summary, parse_proc_status,
                                   attributed_pss)
 
-PACKAGE = "app.quietreader.flowprobe"
+PACKAGE = "app.New.flowprobe"
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -85,7 +85,7 @@ def instrumentation_command(args, adb):
         command += ["-e", "phase", args.phase]
     if args.phase == "foreground-models":
         command += ["-e", "modelRounds", str(args.model_rounds), "-e", "modelHoldMs", str(args.model_hold_ms), "-e", "modelInput", args.model_input]
-    return command + [PACKAGE + ".test/app.quietreader.ReleaseDiscoveryInstrumentation"]
+    return command + [PACKAGE + ".test/app.New.ReleaseDiscoveryInstrumentation"]
 
 
 def main(args):

@@ -23,7 +23,7 @@ public final class TiebaTaskStateCheck {
             check(vm.canGetInstanceInfo(),"VM supports read-only live instance inspection");
             ObjectReference reader=null,doc=null;long deadline=System.currentTimeMillis()+10000;
             while(System.currentTimeMillis()<deadline){
-                for(ReferenceType type:vm.classesByName("app.quietreader.MainActivity"))for(ObjectReference candidate:type.instances(10)){
+                for(ReferenceType type:vm.classesByName("app.New.MainActivity"))for(ObjectReference candidate:type.instances(10)){
                     Value destroyed=field(candidate,"mDestroyed");if(destroyed instanceof BooleanValue&&((BooleanValue)destroyed).value())continue;
                     ObjectReference body=object(candidate,"reading");if(body!=null){reader=candidate;doc=body;break;}
                 }

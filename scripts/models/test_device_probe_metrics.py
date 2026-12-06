@@ -12,7 +12,7 @@ class DeviceProbeMetricsTest(unittest.TestCase):
         args = SimpleNamespace(phase='controller-prefetch', cold=False, model_rounds=1, model_hold_ms=0, model_input="short")
         command = runner.instrumentation_command(args, ['adb', '-s', 'phone'])
         self.assertEqual(['adb', '-s', 'phone', 'shell', 'am', 'instrument', '-w', '-r'], command[:8])
-        self.assertEqual('app.quietreader.flowprobe.test/app.quietreader.ReleaseDiscoveryInstrumentation', command[-1])
+        self.assertEqual('app.New.flowprobe.test/app.New.ReleaseDiscoveryInstrumentation', command[-1])
         options = dict(zip(command[9:-1:3], command[10:-1:3]))
         self.assertEqual(dict(phase='energy-setup', stages='DUAL', cache='cold', activePrefetch='true',
                               autonomous='true', verifyPrefetchDiskReuse='true', fixture='energy-replay-100-v2.json'), options)
@@ -26,14 +26,14 @@ class DeviceProbeMetricsTest(unittest.TestCase):
         self.assertEqual('60', options['replaySeconds'])
         self.assertEqual('DUAL', options['stages'])
         self.assertEqual('true', options['activePrefetch'])
-        self.assertEqual('app.quietreader.flowprobe.test/app.quietreader.ReleaseDiscoveryInstrumentation', command[-1])
+        self.assertEqual('app.New.flowprobe.test/app.New.ReleaseDiscoveryInstrumentation', command[-1])
 
     def test_existing_foreground_model_command_preserves_bounded_hold(self):
         args = SimpleNamespace(phase='foreground-models', cold=True, model_rounds=4, model_hold_ms=2000, model_input="short")
         command = runner.instrumentation_command(args, ['adb'])
         options = dict(zip(command[7:-1:3], command[8:-1:3]))
         self.assertEqual(dict(cold='true', phase='foreground-models', modelRounds='4', modelHoldMs='2000', modelInput='short'), options)
-        self.assertEqual('app.quietreader.flowprobe.test/app.quietreader.ReleaseDiscoveryInstrumentation', command[-1])
+        self.assertEqual('app.New.flowprobe.test/app.New.ReleaseDiscoveryInstrumentation', command[-1])
 
     def test_boundary_input_cannot_access_device_or_output_for_other_phase(self):
         args = SimpleNamespace(phase='controller-reading', model_input='boundary')
@@ -48,10 +48,10 @@ class DeviceProbeMetricsTest(unittest.TestCase):
         options = dict(zip(command[7:-1:3], command[8:-1:3]))
         self.assertEqual('boundary', options['modelInput'])
         self.assertEqual('foreground-models', options['phase'])
-        self.assertEqual('app.quietreader.flowprobe.test/app.quietreader.ReleaseDiscoveryInstrumentation', command[-1])
+        self.assertEqual('app.New.flowprobe.test/app.New.ReleaseDiscoveryInstrumentation', command[-1])
 
     def test_multiple_processes_and_native_java_rss_units(self):
-        text = """** MEMINFO in pid 123 [app.quietreader.flowprobe] **
+        text = """** MEMINFO in pid 123 [app.New.flowprobe] **
  App Summary
  Java Heap: 1024
  Native Heap: 2048
@@ -160,8 +160,8 @@ class DeviceProbeAbortTest(unittest.TestCase):
         process = Mock()
         with patch.object(runner, 'run_adb', side_effect=[{'exit': 0}, {'exit': 1, 'stdout': '', 'stderr': ''}]) as adb:
             result = runner.stop_probe(['adb', '-s', 'emulator'], process)
-        self.assertEqual(['shell', 'am', 'force-stop', 'app.quietreader.flowprobe'], adb.call_args_list[0].args[1])
-        self.assertEqual(['shell', 'pidof', 'app.quietreader.flowprobe', 'app.quietreader.flowprobe:ranking'], adb.call_args_list[1].args[1])
+        self.assertEqual(['shell', 'am', 'force-stop', 'app.New.flowprobe'], adb.call_args_list[0].args[1])
+        self.assertEqual(['shell', 'pidof', 'app.New.flowprobe', 'app.New.flowprobe:ranking'], adb.call_args_list[1].args[1])
         self.assertTrue(result['namedProcessesAbsentAtCheck'])
         self.assertFalse(result['hostClientKilled'])
         process.kill.assert_not_called()

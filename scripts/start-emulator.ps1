@@ -1,4 +1,4 @@
-param([ValidateSet('swiftshader','software','host','swiftshader_indirect')][string]$Gpu='swiftshader',[switch]$EnableVulkan,[ValidateSet('quiet-reader-test','quiet-reader-api26','quiet-reader-api36','quiet-reader-upgrade-api36')][string]$Avd='quiet-reader-test')
+param([ValidateSet('swiftshader','software','host','swiftshader_indirect')][string]$Gpu='swiftshader',[switch]$EnableVulkan,[ValidateSet('New-test','New-api26','New-api36','New-upgrade-api36')][string]$Avd='New-test')
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path $PSScriptRoot -Parent
 $toolRoot=Join-Path $projectRoot '.tools'
@@ -6,7 +6,7 @@ $env:ANDROID_HOME=Join-Path $toolRoot 'android-sdk'
 $env:ANDROID_USER_HOME=Join-Path $toolRoot 'android-user'
 $env:ANDROID_AVD_HOME=Join-Path $toolRoot 'avd'
 $adb=Join-Path $env:ANDROID_HOME 'platform-tools/adb.exe'
-$port=if($Avd -eq 'quiet-reader-api26'){5558}elseif($Avd -eq 'quiet-reader-api36'){5560}elseif($Avd -eq 'quiet-reader-upgrade-api36'){5562}else{5556}
+$port=if($Avd -eq 'New-api26'){5558}elseif($Avd -eq 'New-api36'){5560}elseif($Avd -eq 'New-upgrade-api36'){5562}else{5556}
 $serial="emulator-$port"
 $devices=& $adb devices
 if($devices -match "^$serial\s+device") {
