@@ -46,10 +46,10 @@ final class LivePrefetchSessionProbe {
     private File bodyFile(Item item){String[] identity={null};ui(()->{ArticleDiskCache disk=new ArticleDiskCache(test.getTargetContext());identity[0]=HotCandidate.hash(disk.namespace()+"\n"+ArticleDiskCache.session(item.url)+"\n"+item.url);});return new File(test.getTargetContext().getCacheDir(),"article-bodies-v1/"+identity[0]+".json");}
     private Document cached(HotCandidate item){Document[] body={null};ui(()->body[0]=repo.cachedArticle(item.readerItem()));return body[0];}
     @SuppressWarnings("unchecked") private List<FeedStore.Row> rows(){return (List<FeedStore.Row>)field(controller,"rows");}
-    private void action(int first){ui(()->{controller.suspendRecommendation("真实网络预读诊断");controller.scrollState(1);controller.scrollViewport(first,5,0);controller.scrollState(0);});}
+    private void action(int first){ui(()->{controller.scrollState(1);controller.scrollViewport(first,5,0);controller.scrollState(0);});}
     private void refresh(List<Source> sources)throws Exception{
         long before=storage.submit(()->((FeedStore)field(controller,"store")).version("sources")).get(5,TimeUnit.SECONDS);
-        ui(()->{controller.suspendRecommendation("真实网络来源刷新诊断");controller.refresh(sources);});
+        ui(()->{controller.refresh(sources);});
         await("real board refresh finishes",()->!(boolean)field(controller,"loading"),60000);
         long after=storage.submit(()->((FeedStore)field(controller,"store")).version("sources")).get(5,TimeUnit.SECONDS);
         check(after>before,"explicit refresh commits a new real public source snapshot");
@@ -114,7 +114,7 @@ final class LivePrefetchSessionProbe {
             acquired.put(target.originalUrl,new Stamp(renewed.cachedAt,android.system.Os.stat(renewedFile.getPath()).st_ino,DocumentFingerprint.of(renewed)));
         }
         Stamp reusable=acquired.get(target.originalUrl);
-        ui(()->{controller.suspendRecommendation("真实正文磁盘复用诊断");repo.releaseArticleMemory();});action(index[0]);
+        ui(()->{repo.releaseArticleMemory();});action(index[0]);
         await("ordinary disk restoration",()->{Document body=repo.cachedArticle(target.readerItem());return body!=null&&ArticleVersion.matches(target.readerItem(),body);},15000);drainWrites();
         Document restored=cached(target);File retained=bodyFile(target.readerItem());
         check(restored.cachedAt==reusable.at&&DocumentFingerprint.of(restored).equals(reusable.fingerprint)&&android.system.Os.stat(retained.getPath()).st_ino==reusable.inode,"return after RAM eviction reuses exact disk body without renewing acquisition time or replacing its file");
@@ -124,8 +124,6 @@ final class LivePrefetchSessionProbe {
         for(int n=0;n<10;n++){ui(()->controller.viewport((int)field(controller,"viewport")));Thread.sleep(500);}
         check(onUi(()->!((ArticlePreloader)field(controller,"preloader")).busy()&&!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())),"background layout callbacks leave speculation and action credit stopped");
         check(stopped.equals(inventory())&&writerCount==((ThreadPoolExecutor)field(ArticleDiskCache.class,"writer")).getCompletedTaskCount(),"no new body file or queued write is created during the background observation");
-        long feedback=storage.submit(()->((FeedStore)field(controller,"store")).activeFeedback(System.currentTimeMillis()).length()).get(5,TimeUnit.SECONDS);
-        check(feedback==0,"real source/body prefetch and refresh create no personal interest event");
         report.append("SESSION elapsedMs=").append(SystemClock.elapsedRealtime()-sessionStart).append(" candidates=").append(candidates.size()).append(" initiallyCold=").append(initiallyCold.size()).append(" prepared=").append(acquired.size()).append(" warmAllowed=").append(warmAllowed).append("; public requests, no source account proof/ARM energy claim\n");
     }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}
     finally{ui(()->{if(activity!=null)activity.finish();if(repo!=null){repo.releaseArticleMemory();repo.close();}});test.waitForIdleSync();if(storage!=null)try{storage.awaitTermination(8,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}try{drainWrites();}catch(Exception error){failures++;report.append("ERROR writer cleanup\n");}test.getTargetContext().deleteDatabase(database);}

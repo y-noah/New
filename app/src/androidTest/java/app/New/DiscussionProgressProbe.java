@@ -56,8 +56,8 @@ final class DiscussionProgressProbe {
             check(before.input.finish(now).modifiedAt==0&&after.input.finish(now).modifiedAt==updated,"actual Android parser and UI-safe bindings keep main-only baseline separate from a later created marked reply");
             try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
                 store.upsertSnapshot(source,store.beginRefresh(source),List.of(candidate,other),now);
-                long id=store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"personal","all",List.of(new FeedStore.Row("discussion",candidate,"",List.of(candidate),0),new FeedStore.Row("unseen",other,"",List.of(other),0)));store.activateSnapshot(id);
-                ArticleProgressHistory history=new ArticleProgressHistory(store.getWritableDatabase());long profile=store.version("profile"),source=store.version("sources");
+                long id=store.commitRanking(store.version("sources"),now,"personal","all",List.of(new FeedStore.Row("discussion",candidate,"",List.of(candidate),0),new FeedStore.Row("unseen",other,"",List.of(other),0)));store.activateSnapshot(id);
+                ArticleProgressHistory history=new ArticleProgressHistory(store.getWritableDatabase());long source=store.version("sources");
                 before.observe(store,()->true);after.observe(store,()->true);
                 check(history.progress(candidate.id,scope,seen,now)==0,"prefetch alone does not fabricate an exposure baseline or promote a thread");
                 store.getWritableDatabase().delete("article_progress",null,null);before.observe(store,()->true);
@@ -75,7 +75,7 @@ final class DiscussionProgressProbe {
                 store.getWritableDatabase().delete("article_progress",null,null);before.observe(store,()->true);history.presented(candidate.id,scope,seen,now);after.observe(store,()->false);
                 check(history.progress(candidate.id,scope,seen,now)==0,"cancelled acquisition cannot persist new discussion evidence");
                 after.observe(store,()->true);
-                check(store.version("profile")==profile&&store.version("sources")==source&&store.activeFeedback(now).length()==0,"discussion evidence never changes interest, platform preferences or source versions");
+                check(store.version("sources")==source,"discussion evidence does not change the source version");
                 Snapshot roundtrip=ArticleProgressHistory.decode(after.input.finish(now).json().toString(),now);check(roundtrip!=null&&roundtrip.discussion!=null,"actual Android hash-only JSON remains within existing bounded depth/byte decoder");
                 if(this.source==Source.TIEBA)selectedPostAccount(store,candidate,updated,cookieName+"_post_TOKEN");
             }

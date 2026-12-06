@@ -2,18 +2,13 @@ package app.New.discovery;
 
 import java.text.Normalizer;
 import java.util.*;
-import org.json.*;
 
-/** Bounded, local metadata search. Never fetches articles or changes feed/preferences. */
+/** Bounded, local metadata search. Never fetches articles or changes the feed. */
 public final class HotPoolSearch {
     public static final int MAX_QUERY=80;
     private HotPoolSearch(){}
-    /** Explicit lookup may recover a topic marked "enough"; explicit blocks still apply. */
-    public static List<FeedStore.Row> pool(List<HotCandidate> candidates,JSONArray feedback){
-        JSONArray constraints=new JSONArray();for(int n=0;n<feedback.length();n++){
-            JSONObject entry=feedback.optJSONObject(n);if(entry!=null&&!"ENOUGH".equals(entry.optString("action")))constraints.put(entry);
-        }
-        return CandidateOrder.forModels(candidates,constraints);
+    public static List<FeedStore.Row> pool(List<HotCandidate> candidates){
+        return CandidateOrder.arrange(candidates,false);
     }
     public static final class Result {
         public final int poolSize;

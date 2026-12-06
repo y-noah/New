@@ -18,7 +18,7 @@ final class VideoEvidenceStoreProbe {
             HotCandidate recorded=store.candidates(10,0).get(0);
             check.accept(recorded.video&&recorded.videoEvidenceAt==bodyAt&&recorded.id.equals(candidate.id)&&recorded.textHash.equals(candidate.textHash),"video evidence preserves source and model text identity");
             check.accept(!store.recordVideo(candidate.id,candidate.textHash,bodyAt)&&!store.recordVideo(candidate.id,candidate.textHash,bodyAt-1),"duplicate and older video observations cannot churn source version");
-            check.accept(CandidateOrder.arrange(store.candidates(10,0),new org.json.JSONArray(),false).isEmpty(),"candidate ordering excludes inferred videos");
+            check.accept(CandidateOrder.arrange(store.candidates(10,0),false).isEmpty(),"candidate ordering excludes inferred videos");
             store.upsertSnapshot(Source.HUPU,store.beginRefresh(Source.HUPU),List.of(candidate),now+100);
             check.accept(store.candidates(10,0).get(0).video&&store.candidates(10,0).get(0).videoEvidenceAt==bodyAt,"ordinary source refresh preserves current video evidence without renewing it");
             store.recordBodyLanguage(candidate.id,candidate.textHash,ContentLanguage.Body.CHINESE,bodyAt);
@@ -32,7 +32,6 @@ final class VideoEvidenceStoreProbe {
             HotCandidate sourceVideo=new HotCandidate(candidate.source,candidate.originalUrl,candidate.title,"","",true,1,null,now);
             store.upsertSnapshot(Source.HUPU,store.beginRefresh(Source.HUPU),List.of(sourceVideo),now);
             check.accept(!store.recordVideo(sourceVideo.id,sourceVideo.textHash,bodyAt)&&store.candidates(10,0).get(0).videoEvidenceAt==0,"source-provided video type stays separate from inferred evidence time");
-            check.accept(store.profile(now).getJSONArray("feedback").length()==0,"type evidence does not create preference or blacklist feedback");
             store.upsertSnapshot(Source.HUPU,store.beginRefresh(Source.HUPU),List.of(candidate),now);
             store.recordVideo(candidate.id,candidate.textHash,bodyAt);
             try(FeedStore reopened=new FeedStore(test.getTargetContext(),database)){check.accept(reopened.candidates(10,0).get(0).videoEvidenceAt==bodyAt,"reopening SQLite preserves inferred video classification");}
@@ -49,7 +48,7 @@ final class VideoEvidenceStoreProbe {
             check.accept(!store.recordTextTopic(candidate.id,candidate.textHash,now+3600000)&&!store.recordTextTopic(candidate.id,candidate.textHash,now-FeedStore.VIDEO_EVIDENCE_TTL-1),"future and expired text corrections are rejected");
             check.accept(store.recordTextTopic(candidate.id,candidate.textHash,textAt)&&store.version("sources")==beforeCorrection+1,"newer same-metadata primary text clears inferred video and invalidates ranking");
             HotCandidate corrected=store.candidates(10,0).get(0);
-            check.accept(!corrected.video&&corrected.videoEvidenceAt==textAt&&corrected.textHash.equals(candidate.textHash)&&CandidateOrder.arrange(List.of(corrected),new org.json.JSONArray(),false).size()==1,"corrected topic re-enters eligible candidates with negative watermark");
+            check.accept(!corrected.video&&corrected.videoEvidenceAt==textAt&&corrected.textHash.equals(candidate.textHash)&&CandidateOrder.arrange(List.of(corrected),false).size()==1,"corrected topic re-enters eligible candidates with negative watermark");
             long correctedVersion=store.version("sources");
             check.accept(!store.recordVideo(candidate.id,candidate.textHash,bodyAt)&&!store.recordVideo(candidate.id,candidate.textHash,textAt)&&!store.recordTextTopic(candidate.id,candidate.textHash,textAt)&&store.version("sources")==correctedVersion,"late/tied positive and duplicate negative observations cannot revive video or churn source version");
             store.upsertSnapshot(Source.HUPU,store.beginRefresh(Source.HUPU),List.of(candidate),now+100);
@@ -63,7 +62,6 @@ final class VideoEvidenceStoreProbe {
             store.recordTextTopic(candidate.id,candidate.textHash,textAt);
             store.upsertSnapshot(Source.HUPU,store.beginRefresh(Source.HUPU),List.of(candidate),textAt+FeedStore.VIDEO_EVIDENCE_TTL+1);
             check.accept(store.candidates(10,0).get(0).videoEvidenceAt==0,"negative watermark also expires rather than becoming a permanent type lock");
-            check.accept(store.profile(now).getJSONArray("feedback").length()==0,"type correction creates no interest feedback or blacklist");
         }finally{test.getTargetContext().deleteDatabase(database);}
     }
 }

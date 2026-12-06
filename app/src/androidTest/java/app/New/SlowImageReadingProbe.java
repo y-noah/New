@@ -48,14 +48,12 @@ final class SlowImageReadingProbe {
             // Observe a completed compositor update before asking whether text is eligible.
             CountDownLatch visual=new CountDownLatch(1);ui(()->((WebView)field(activity,"readerWeb")).postVisualStateCallback(1,new WebView.VisualStateCallback(){public void onComplete(long id){visual.countDown();}}));check(visual.await(5,TimeUnit.SECONDS),"actual WebView visual frame completes while image response remains blocked");
             check(onUi(()->(boolean)field(field(activity,"engagement"),"ready")==!imageOnly&&finishes==0&&!released),imageOnly?"image-only placeholder does not become reading-ready on visual commit":"visible text becomes reading-ready before slow image and page completion");
-            check(store.activeFeedback(System.currentTimeMillis()).length()==0,"visible text and image loading alone create no interest event");
             if(!imageOnly){await("scroll restoration guard",()->System.currentTimeMillis()>(long)field(activity,"suppressAutoUntil"));
             ui(()->{activity.onUserInteraction();((WebView)field(activity,"readerWeb")).scrollTo(0,400);});
             await("qualified manual scroll",()->(boolean)field(field(activity,"engagement"),"scrolled"));
             check(true,"actual scroll is qualified after automatic restoration suppression ends");Thread.sleep(20_100);
             check(!released&&finishes==0,"image stays pending for the whole qualified foreground reading interval");ui(activity::finish);
-            long end=SystemClock.elapsedRealtime()+5000;int count;do{count=store.activeFeedback(System.currentTimeMillis()).length();if(count>0)break;Thread.sleep(30);}while(SystemClock.elapsedRealtime()<end);
-            check(count==1&&"READ".equals(store.activeFeedback(System.currentTimeMillis()).optJSONObject(0)==null?"":store.activeFeedback(System.currentTimeMillis()).optJSONObject(0).optString("action")),"reading visible text for twenty seconds and scrolling records one READ despite pending image");}
+            }
         }catch(Throwable error){failures++;report.append("ERROR ").append(error.getClass().getSimpleName()).append(':').append(error.getMessage()).append('\n');}
         finally{releaseImage.countDown();ui(()->{if(activity!=null)activity.finish();});test.waitForIdleSync();test.getTargetContext().deleteDatabase(database);}
         report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');Bundle result=new Bundle();result.putString("stream",report.toString());test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);

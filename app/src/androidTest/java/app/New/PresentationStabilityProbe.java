@@ -29,7 +29,7 @@ final class PresentationStabilityProbe {
             try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){
                 seed.ensureCandidatePolicy();for(Source source:Source.values())seed.enable(source,source==Source.THEPAPER);
                 List<HotCandidate> pool=new ArrayList<>();for(int n=0;n<120;n++)pool.add(new HotCandidate(Source.THEPAPER,"https://www.thepaper.cn/newsDetail_forward_"+(now+n),"稳定性中文测试话题"+n,"","",false,n+1,null,now));
-                seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),pool,now);seed.finishInterestSetup(List.of(),Map.of(),now);
+                seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),pool,now);
             }
             home=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_database",database).putExtra("test_skip_fetch",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
             DiscoveryController old=(DiscoveryController)field(home,"controller");ExecutorService oldWorker=(ExecutorService)field(old,"storage");workers.add(oldWorker);ui(old::close);oldWorker.awaitTermination(8,TimeUnit.SECONDS);
@@ -55,7 +55,6 @@ final class PresentationStabilityProbe {
             controller=(DiscoveryController)field(home,"controller");workers.add((ExecutorService)field(controller,"storage"));await("fresh launch restores a different usable batch",()->rows().size()==15);
             check(Collections.disjoint(seen,ids()),"fresh ordinary activity uses persisted delivery history rather than top fifteen");
             Set<String> reopened=ids();ui(controller::stop);ui(controller::start);check(reopened.equals(ids()),"returning to existing home preserves its batch instead of silently rotating");
-            try(FeedStore read=new FeedStore(test.getTargetContext(),database)){check(read.profile(System.currentTimeMillis()).getJSONArray("feedback").length()==0,"delivery and test taps do not invent interest feedback");}
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error));}
         finally{ui(()->{if(controller!=null)controller.close();if(home!=null)home.finish();});for(ExecutorService worker:workers)try{worker.awaitTermination(8,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}test.getTargetContext().deleteDatabase(database);}
         report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');Bundle result=new Bundle();result.putString("stream",report.toString());test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);

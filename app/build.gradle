@@ -2,18 +2,13 @@ plugins { id 'com.android.application' }
 android {
     namespace 'app.New'
     compileSdk 36
-    buildFeatures { buildConfig true }
-    ndkVersion '28.2.13676358'
     defaultConfig {
         applicationId 'app.New'
         minSdk 26
         targetSdk 36
-        versionCode 88
-        versionName '1.0.39'
-        if (project.hasProperty('phoneArm64')) ndk { abiFilters 'arm64-v8a' }
-        buildConfigField 'boolean', 'RANKING_MEASUREMENT_ENABLED', project.hasProperty('isolatedReleaseFlowProbe') ? 'true' : 'false'
+        versionCode 89
+        versionName '1.0.40'
         testInstrumentationRunner 'app.New.FiveSourceInstrumentation'
-        externalNativeBuild { cmake { arguments "-DSENTENCEPIECE_SOURCE=${project.findProperty('sentencepieceSource') ?: rootProject.file('.tools/native/sources/sentencepiece-31646a467d2051eb904e0b45de3a73e91fe1c1e3')}", '-DANDROID_STL=c++_static'; targets 'new_sentencepiece' } }
     }
     signingConfigs {
         personal {
@@ -41,14 +36,10 @@ android {
         sourceSets.androidTest.manifest.srcFile('src/discoveryStoreTest/AndroidManifest.xml')
         sourceSets.androidTest.res.srcDir('src/discoveryStoreTest/res')
     }
-    externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1'; if(project.hasProperty('nativeBuildRoot')) buildStagingDirectory file(project.property('nativeBuildRoot')) } }
-    // Explicit offline trial packaging; regular diagnostics use a verified local import.
-    if (project.hasProperty('bundleLocalModels')) sourceSets.main.assets.srcDir(rootProject.file('.tools/model-package'))
 }
 dependencies {
     implementation 'androidx.webkit:webkit:1.18.0'
     implementation 'org.jsoup:jsoup:1.23.2'
-    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.23.2'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
@@ -86,7 +77,6 @@ if (project.hasProperty('expandedBrowsingUi')) android.defaultConfig.testInstrum
 
 if (project.hasProperty('weiboBoardUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.WeiboBoardInstrumentation'
 
-if (project.hasProperty('localAiUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.LocalAiInstrumentation'
 if (project.hasProperty('discoveryStoreUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.FeedStoreInstrumentation'
 if (project.hasProperty('systemBackUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.SystemBackInstrumentation'
 if (project.hasProperty('releaseDiscoveryUi')) android.defaultConfig.testInstrumentationRunner = 'app.New.ReleaseDiscoveryInstrumentation'
@@ -94,6 +84,4 @@ if (project.hasProperty('releaseDiscoveryUi')) android.defaultConfig.testInstrum
 // Isolated local clean-install diagnostic; never changes the normal application id.
 if (project.hasProperty('isolatedReleaseProbe')) android.defaultConfig.applicationId = 'app.New.installprobe'
 if (project.hasProperty('isolatedReleaseFlowProbe')) android.defaultConfig.applicationId = 'app.New.flowprobe'
-// normalUpgradeProbe remains a packaging-script selector; normal and trial
-// artifacts share the normal application identity and monotonic version code.
 if (project.hasProperty('isolatedDiscoveryProbe')) android.defaultConfig.applicationId = 'app.New.discoveryprobe'

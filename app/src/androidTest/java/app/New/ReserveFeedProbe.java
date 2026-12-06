@@ -36,7 +36,7 @@ final class ReserveFeedProbe {
             try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){
                 for(Source source:Source.values())seed.enable(source,source==Source.THEPAPER);
                 List<HotCandidate> candidates=new ArrayList<>();for(int n=0;n<initial.size();n++){Item item=initial.get(n);candidates.add(new HotCandidate(item.source,item.url,item.title,"","",false,n+1,null,now));}
-                seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),candidates,now);seed.finishInterestSetup(List.of(),Map.of(),now);
+                seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),candidates,now);
             }
             home=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_database",database).putExtra("test_skip_fetch",!coldLifecycle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
             DiscoveryController old=(DiscoveryController)field(home,"controller");

@@ -30,7 +30,7 @@ public class ObservedEventGroupingTest {
             HotCandidate left=HotCandidate.fromJson(pair.getJSONObject("left"));
             HotCandidate right=HotCandidate.fromJson(pair.getJSONObject("right"));
             assertNotEquals(left.id,right.id);
-            List<FeedStore.Row> rows=CandidateOrder.arrange(Arrays.asList(left,right),new JSONArray(),false);
+            List<FeedStore.Row> rows=CandidateOrder.arrange(Arrays.asList(left,right),false);
             assertFalse("Both source facts remain eligible",rows.isEmpty());
             int members=0;for(FeedStore.Row row:rows)members+=row.entries.size();
             assertEquals("Keep both source entrances",2,members);

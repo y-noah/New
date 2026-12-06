@@ -26,7 +26,7 @@ final class DefaultCachePressureProbe {
             check(base.getPackageName().equals("app.New.discoveryprobe")&&Build.HARDWARE.equals("ranchu")&&(base.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0,"isolated debug emulator only");
             check(base.getCacheDir().getUsableSpace()>512L*1024*1024,"filesystem has more than512MiB spare before bounded quota workload");
             try(FeedStore store=new FeedStore(base,database)){
-                long now=System.currentTimeMillis();store.feedback(name,"MORE","sample","test-target",now,null,"默认额度测试兴趣保留",Source.THEPAPER);String feedback=store.activeFeedback(now).toString();long profile=store.version("profile");
+                long now=System.currentTimeMillis();
                 ArticleDiskCache bodyCache=new ArticleDiskCache(context);String namespace=bodyCache.namespace(),session=HotCandidate.hash("synthetic-default-quota");File bodies=new File(isolated,"article-bodies-v1");
                 String payload="中".repeat(250_000),keepUrl="https://www.thepaper.cn/newsDetail_forward_990288000";boolean bounded=true,latest=true,kept=true;long peakBodies=0;int bodyWrites=160;
                 for(int n=0;n<bodyWrites;n++){
@@ -50,7 +50,6 @@ final class DefaultCachePressureProbe {
                 check(latest&&kept&&imageCache.read("kept",keepImage,System.currentTimeMillis())!=null&&imageCache.read("image1","https://example.org/default-1.png",System.currentTimeMillis())==null,"latest and recently read images survive while unused image is physically evicted");
                 ImageDiskCache.Hit restored=new ImageDiskCache(images).read("kept",keepImage,System.currentTimeMillis());Bitmap decoded=restored==null?null:BitmapFactory.decodeByteArray(restored.bytes,0,restored.bytes.length);check(decoded!=null&&decoded.getWidth()==512&&decoded.getHeight()==512,"fresh image-cache instance restores a genuinely decodable512px PNG after pressure");if(decoded!=null)decoded.recycle();
                 long before=bytes(images);imageCache.write("cancelled","https://example.org/cancelled.png",sessions,png,System.currentTimeMillis(),()->false);check(bytes(images)==before&&imageCache.read("kept",keepImage,System.currentTimeMillis())!=null,"already cancelled admission creates no new image and preserves existing cache");
-                check(feedback.equals(store.activeFeedback(now).toString())&&profile==store.version("profile"),"default-quota churn preserves independent SQLite feedback and profile revision");
                 bodyCache.invalidate();check(bodyCache.clearFiles()&&imageCache.clearFiles()&&bytes(bodies)==0&&bytes(images)==0,"explicit derivative cleanup removes actual default-quota records");
             }
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}

@@ -107,16 +107,6 @@ public final class BbcChineseSourceTest {
         Set<String> expanded=new HashSet<>();ReaderHtml.expandPrimary(doc,expanded);
         String rendered=ReaderHtml.render(doc,Source.BBC,19,false,expanded,false);assertTrue(rendered.contains("来源页视频"));assertTrue(rendered.contains(ReaderHtml.escape(doc.videos.get(0).poster)));assertFalse(rendered.contains("<video"));
     }
-    @Test public void sameOrderingAndExplicitPlatformControlsApplyToBbc()throws Exception{
-        app.New.discovery.HotCandidate bbc=new app.New.discovery.HotCandidate(Source.BBC,"https://www.bbc.com/zhongwen/articles/cm5ynx99yxzwo/simp","观鸟与大脑健康研究","","",false,8,null,1);
-        app.New.discovery.HotCandidate domestic=new app.New.discovery.HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/123456","本地模型的设备耗电测试","","",false,1,null,1);
-        List<app.New.discovery.FeedStore.Row> rows=app.New.discovery.CandidateOrder.arrange(List.of(bbc,domestic),new JSONArray(),false);
-        assertEquals(2,rows.size());assertEquals(Source.ZHIHU,rows.get(0).candidate.source);
-        JSONArray block=new JSONArray().put(new JSONObject().put("action","BLOCK").put("scope","source").put("target","BBC"));
-        rows=app.New.discovery.CandidateOrder.arrange(List.of(bbc,domestic),block,false);assertEquals(1,rows.size());assertEquals(Source.ZHIHU,rows.get(0).candidate.source);
-        JSONArray more=new JSONArray().put(new JSONObject().put("action","MORE").put("scope","source").put("target","BBC"));
-        assertEquals(1,new app.New.discovery.PlatformPreference(more).score(Source.BBC),0);
-    }
 
     @Test public void realTraditionalChineseLinkIsReadableButDoesNotMixIntoSimplifiedBoard()throws Exception{
         JSONObject state=state("bbc-article-trad");String url="https://www.bbc.com"+props(state).getString("id");Document doc=SourceParser.article(Source.BBC,html(state),url);

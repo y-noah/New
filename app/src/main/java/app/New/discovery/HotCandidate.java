@@ -47,7 +47,6 @@ public final class HotCandidate {
         this.id=hash(source.name()+"\n"+canonicalUrl);this.textHash=metadataHash(this.title,this.snippet);
     }
     public static String metadataHash(String title,String snippet){return hash(NORMALIZATION+"\n"+clean(title,240)+"\n"+clean(snippet,600));}
-    public String modelText(){return title+(snippet.isEmpty()||snippet.equals(title)?"":"\n"+snippet);}
     public Models.Item readerItem(){return new Models.Item(source,title,originalUrl,rawHeat,video,snippet,publishedAt,sourceTag);}
     public JSONObject json(){try{JSONObject payload=new JSONObject().put("source",source.name()).put("url",originalUrl).put("title",title).put("snippet",snippet).put("heat",rawHeat).put("video",video).put("rank",sourceRank).put("publishedAt",publishedAt==null?JSONObject.NULL:publishedAt).put("observedAt",observedAt).put("sourceTag",sourceTag).put("bodyLanguage",bodyLanguage.name()).put("bodyLanguageAt",bodyLanguageAt).put("videoEvidenceAt",videoEvidenceAt).put("metadataLanguage",ContentLanguage.text(title).name()).put("languagePolicy",ContentLanguage.VERSION);
         return payload;}catch(JSONException e){throw new IllegalArgumentException(e);}}

@@ -13,27 +13,23 @@ public final class FeedStoreInstrumentation extends Instrumentation {
     private boolean liveSources;
     private boolean liveBrowser;
     private boolean discoveryUi;
-    private boolean semantic;
-    private boolean modelRepair;
     private String restartPhase,restartId,liveSource,liveTarget;
     private int cacheRounds=100;
     private final StringBuilder report=new StringBuilder();
     private void check(boolean good,String label){checks++;if(!good)failures++;report.append(good?"PASS ":"FAIL ").append(label).append('\n');}
-    @Override public void onCreate(Bundle args){super.onCreate(args);if(args!=null){restartPhase=args.getString("mode");restartId=args.getString("probeId");liveSource=args.getString("source");liveTarget=args.getString("target","");String count=args.getString("rounds");if(count!=null)try{cacheRounds=Math.max(1,Math.min(100,Integer.parseInt(count)));}catch(NumberFormatException ignored){}}modelRepair=args!=null&&"model-repair".equals(args.getString("mode"));semantic=args!=null&&"semantic".equals(args.getString("mode"));liveSources=args!=null&&"live-sources".equals(args.getString("mode"));liveBrowser=args!=null&&"live-browser".equals(args.getString("mode"));discoveryUi=args!=null&&"discovery-ui".equals(args.getString("mode"));start();}
+    @Override public void onCreate(Bundle args){super.onCreate(args);if(args!=null){restartPhase=args.getString("mode");restartId=args.getString("probeId");liveSource=args.getString("source");liveTarget=args.getString("target","");String count=args.getString("rounds");if(count!=null)try{cacheRounds=Math.max(1,Math.min(100,Integer.parseInt(count)));}catch(NumberFormatException ignored){}}liveSources=args!=null&&"live-sources".equals(args.getString("mode"));liveBrowser=args!=null&&"live-browser".equals(args.getString("mode"));discoveryUi=args!=null&&"discovery-ui".equals(args.getString("mode"));start();}
     private static HotCandidate fixture(Models.Source source,int id,long now){return new HotCandidate(source,"https://example.org/topic/"+id,"合成中文话题"+id,"验证事务与缓存的合成内容","热度不参与跨平台相加",false,id+1,null,now);}
     @Override public void onStart(){
+        String database="test-discovery-"+UUID.randomUUID()+".db";
         if("source-hot".equals(restartPhase)){new SourceHotListProbe(this).run();return;}
         if("batch-cache".equals(restartPhase)){new BatchCacheRetentionProbe(this).run();return;}
         if("refresh-tap".equals(restartPhase)||"refresh-pull".equals(restartPhase)){
             new RefreshPresentationProbe(this,"refresh-pull".equals(restartPhase),false,false).run();return;
         }
-if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(this).run();return;}if("finite-platforms".equals(restartPhase)){new FiniteRecommendationProbe(this,true).run();return;}if("source-heat-transitions".equals(restartPhase)){new SourceQuotaTransitionProbe(this).run();return;}if("zhihu-image-capture".equals(restartPhase)){new ZhihuImageCaptureProbe(this).run();return;}if("warmup-priority".equals(restartPhase)){new WarmupPriorityProbe(this).run();return;}if("reader-interactions".equals(restartPhase)){new ReaderInteractionProbe(this,"dark".equals(liveTarget)).run();return;}if("snapshot-recovery".equals(restartPhase)||"snapshot-recovery-baseline".equals(restartPhase)){new DynamicSnapshotRecoveryProbe(this).run("snapshot-recovery-baseline".equals(restartPhase));return;}if("hot-pool-search".equals(restartPhase)){new HotPoolSearchProbe(this).run();return;}if("native-fallback-role".equals(restartPhase)){new NativeFallbackRoleProbe(this).run();return;}if("session-cache-role".equals(restartPhase)){new SessionCacheRoleProbe(this).run();return;}if("publication-image-role".equals(restartPhase)){new PublicationImageRoleProbe(this).run();return;}if("reader-content-cleanup".equals(restartPhase)){new ReaderContentCleanupProbe(this).run();return;}if("home-card-spacing".equals(restartPhase)){new HomeCardSpacingProbe(this).run();return;}if("read-history-stress".equals(restartPhase)){new ReadHistoryStressProbe(this).run();return;}if("read-facts-restart".equals(restartPhase)){new ReadFactsProbe(this).restart(restartId);return;}if("read-facts".equals(restartPhase)){new ReadFactsProbe(this).run();return;}String database="test-discovery-"+UUID.randomUUID()+".db";
         if("read-storage-reliability".equals(restartPhase)){new ReadStorageReliabilityProbe(this).run();return;}
         if("dynamic-reliability".equals(restartPhase)){new DynamicReliabilityProbe(this).run();return;}
         if("read-reliability-scope".equals(restartPhase)){new ReadReliabilityProbe(this).run(false,1,9);return;}
         if("read-reliability-baseline".equals(restartPhase)||"read-reliability".equals(restartPhase)){boolean baseline="read-reliability-baseline".equals(restartPhase);new ReadReliabilityProbe(this).run(baseline,baseline?3:200);return;}
-        if("persona-experience".equals(restartPhase)){new PersonaExperienceProbe(this).run(Integer.parseInt(restartId));return;}
-        if("persona-prepare".equals(restartPhase)){new PersonaCorpusProbe(this).run();return;}
         if("source-balance".equals(restartPhase)){new SourceBalanceStoreProbe(this).run();return;}
         if("presentation-store".equals(restartPhase)){new PresentationStoreProbe(this).run();return;}
         if("presentation-stability".equals(restartPhase)){new PresentationStabilityProbe(this).run();return;}
@@ -43,7 +39,6 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
         if("login-extraction-worker".equals(restartPhase)){new LoginExtractionWorkerProbe(this).run();return;}
         if("promoted-reader-budget".equals(restartPhase)){new PromotedReaderBudgetProbe(this).run();return;}
         if("repository-transport".equals(restartPhase)){new RepositoryTransportProbe(this).run();return;}
-        if("cancelled-ranking-input".equals(restartPhase)){new CancelledRankingInputProbe(this).run();return;}
         if("refresh-animation".equals(restartPhase)){new RefreshPresentationProbe(this,false,true).run();return;}
         if("home-fixed-batch".equals(restartPhase)){new RefreshPresentationProbe(this,false,false,true).run();return;}
         if("work-failure-scope".equals(restartPhase)){new WorkFailureScopeProbe(this).run();return;}
@@ -84,6 +79,8 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
         if("feed-startup-no-stacks".equals(restartPhase)){new FeedStartupProbe(this,false).run();return;}
         if("recommendation-pages".equals(restartPhase)){new RecommendationPagesProbe(this).run();return;}
         if("refresh-full-page".equals(restartPhase)){new RefreshFullPageProbe(this).run();return;}
+        if("multiplatform-pages".equals(restartPhase)){new MultiplatformPageProbe(this).run();return;}
+        if("store-migrate-v17".equals(restartPhase)){new CurrentStoreMigrationProbe(this).run();return;}
         if("reader-native-cancel".equals(restartPhase)||"reader-native-explicit".equals(restartPhase)){new ReaderNativeFrameProbe(this,"reader-native-cancel".equals(restartPhase)).run();return;}
         if("reserve-feed-cold-lifecycle".equals(restartPhase)){new ReserveFeedProbe(this,false,true).run();return;}
         if("reserve-feed-failure".equals(restartPhase)){new ReserveFeedProbe(this,true).run();return;}
@@ -91,55 +88,12 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
         if("feed-navigation".equals(restartPhase)){new FeedNavigationProbe(this).run();return;}
         if("legacy-navigation-removal".equals(restartPhase)){new LegacyNavigationRemovalProbe(this).run();return;}
         if("minimal-reader-dark".equals(restartPhase)||"minimal-reader-light".equals(restartPhase)){new ReaderActionsProbe(this,"minimal-reader-dark".equals(restartPhase)).run();return;}
-        if("event-verification-model".equals(restartPhase)){new EventVerificationModelProbe(this).run();return;}
-        if("event-verification-holdout".equals(restartPhase)){new EventVerificationModelProbe(this,true).run();return;}
-        if("event-group-assembly".equals(restartPhase)){new EventGroupAssemblyProbe(this).run();return;}
-        if("event-recommendation".equals(restartPhase)){new EventRecommendationProbe(this).run();return;}
-        if("event-input-coverage".equals(restartPhase)){new EventInputCoverageProbe(this).run();return;}
-        if("event-controller".equals(restartPhase)){new EventControllerProbe(this).run();return;}
-        if("event-new-window-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/observed-event-new-window-20261028.json","event-new-window-quality",8,6,6).run();return;}
-        if("event-full-window-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/observed-event-full-window-20261028.json","event-full-window-quality",8,6,6).run();return;}
-        if("event-independent-window-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/observed-event-independent-window-20261029.json","event-independent-window-quality",11,7,6).run();return;}
-        if("event-admission-safety-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/model-admission-safety-20261029.json","event-admission-safety-quality",0,0,11,true).run();return;}
-        if("event-admission-controls-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/model-admission-controls-20261029.json","event-admission-controls-quality",2,5,1,true).run();return;}
-        if("event-noon-window-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/observed-event-noon-window-20261029.json","event-noon-window-quality",3,4,6).run();return;}
-        if("event-question-controls-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/question-frame-controls-20261029.json","event-question-controls-quality",1,1,20,true).run();return;}
-        if("event-statement-boundary-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/statement-boundary-controls-20261028.json","event-statement-boundary-quality",1,1,6).run();return;}
-        if("event-fresh-quality".equals(restartPhase)){new EventFreshQualityProbe(this).run();return;}
-        if("event-residual-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/observed-event-residual-20261027.json","event-residual-quality",8,7,5).run();return;}
-        if("event-later-window-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/observed-event-later-window-20261027.json","event-later-window-quality",6,6,4).run();return;}
-        if("event-evening-window-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/observed-event-evening-window-20261027.json","event-evening-window-quality",5,4,3).run();return;}
-        if("event-independent-quality".equals(restartPhase)){new EventFreshQualityProbe(this,false,"fixtures/observed-event-independent-20261027.json","event-independent-quality",6,5,3).run();return;}
-        if("event-input-ablation".equals(restartPhase)){new EventInputAblationProbe(this).run();return;}
-        if("event-trailing-ablation".equals(restartPhase)){new EventInputAblationProbe(this,true).run();return;}
-        if("event-rate-focus-ablation".equals(restartPhase)){new EventInputAblationProbe(this,"fixtures/rate-focus-ablation-20261029.json","event-rate-focus-ablation.json").run();return;}
-        if("event-polarity-quality".equals(restartPhase)){new EventFreshQualityProbe(this,true).run();return;}
-        if("sports-event-flow".equals(restartPhase)){new SportsEventFlowProbe(this).run();return;}
-        if("recommendation-continuation".equals(restartPhase)){new RecommendationAutonomyProbe(this,false,true).run();return;}
-        if("recommendation-autonomy-background".equals(restartPhase)){new RecommendationAutonomyProbe(this,true).run();return;}
-        if("recommendation-autonomy".equals(restartPhase)){new RecommendationAutonomyProbe(this).run();return;}
-        if("recommendation-completion".equals(restartPhase)){new RecommendationCompletionProbe(this).run();return;}
-        if("event-window-replay".equals(restartPhase)){new EventWindowReplayProbe(this).run();return;}
-        if("model-reading-live".equals(restartPhase)||"model-reading-live-rerank".equals(restartPhase)){new ModelReadingInterruptionProbe(this,restartPhase.endsWith("rerank"),liveSource==null?Models.Source.THEPAPER:Models.Source.valueOf(liveSource)).run();return;}
-        if("model-reading-interruption".equals(restartPhase)){new ModelReadingInterruptionProbe(this).run();return;}
-        if("model-reading-rerank".equals(restartPhase)){new ModelReadingInterruptionProbe(this,true).run();return;}
         if("cached-reader-latency-cold".equals(restartPhase)||"cached-reader-latency-warm".equals(restartPhase)){new CachedReaderLatencyProbe(this,"cached-reader-latency-warm".equals(restartPhase)).run();return;}
-        if("comparison-learning".equals(restartPhase)){new ComparisonLearningProbe(this).run();return;}
-        if("trial-export-saf".equals(restartPhase)){new TrialExportSafProbe(this).run();return;}
-        if("trial-observation-snapshot".equals(restartPhase)){new TrialObservationSnapshotProbe(this).run();return;}
-        if("prospective-evaluation".equals(restartPhase)){new ProspectiveEvaluationProbe(this).run();return;}
-        if("prospective-review-export".equals(restartPhase)){new ProspectiveEvaluationProbe(this,true).run();return;}
-        if("recommendation-trial".equals(restartPhase)){new RecommendationTrialProbe(this).run();return;}
-        if("feedback-restart-write".equals(restartPhase)||"feedback-restart-read".equals(restartPhase)||"feedback-restart-final".equals(restartPhase)){new FeedbackRestartProbe(this).run(restartPhase,restartId);return;}
-        if("memory-process-set".equals(restartPhase)){new app.New.ai.MemoryProcessSetProbe(this).run();return;}
         if("discovery-supply".equals(restartPhase)){new DiscoverySupplyProbe(this).run();return;}
         if("discovery-prefetch-supply".equals(restartPhase)){new DiscoveryPrefetchSupplyProbe(this).run();return;}
         if("discovery-prefetch-supply-warm".equals(restartPhase)){new DiscoveryPrefetchSupplyProbe(this,true).run();return;}
         if("live-discovery-supply".equals(restartPhase)){new LiveDiscoverySupplyProbe(this).run();return;}
-        if("rerank-reuse".equals(restartPhase)){new app.New.ai.RerankReuseProbe(this).run();return;}
-        if("model-verification".equals(restartPhase)){new app.New.ai.ModelVerificationProbe(this).run();return;}
         if("pending-acceptance-race".equals(restartPhase)){new PendingAcceptanceRaceProbe(this).run();return;}
-        if("recommendation-status".equals(restartPhase)){new RecommendationStatusProbe(this).run();return;}
         if("live-prefetch-session".equals(restartPhase)){new LivePrefetchSessionProbe(this).run();return;}
         if("live-prefetch-session-warm".equals(restartPhase)){new LivePrefetchSessionProbe(this,true).run();return;}
         if("prefetch-disk-reuse".equals(restartPhase)){new PrefetchDiskReuseProbe(this).run();return;}
@@ -147,7 +101,6 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
         if("reader-startup-cancel".equals(restartPhase)){new ReaderStartupFailureProbe(this,true).run();return;}
         if("reader-startup-failure".equals(restartPhase)){new ReaderStartupFailureProbe(this).run();return;}
         if("reader-startup".equals(restartPhase)){new ReaderStartupProbe(this).run();return;}
-        if("recommendation-commit".equals(restartPhase)){new RecommendationCommitProbe(this).run();return;}
         if("image-prefetch".equals(restartPhase)){new ImagePrefetchProbe(this).run();return;}
         if("image-prefetch-policy".equals(restartPhase)){new ImagePrefetchProbe(this,true).run();return;}
         if("live-image-prefetch".equals(restartPhase)){new LiveImagePrefetchProbe(this,liveSource).run();return;}
@@ -174,8 +127,6 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
         if("webview-accessibility-control".equals(restartPhase)){new ReaderTypographyProbe(this,false,true,"screenreader".equals(liveTarget)).run(true);return;}
         if("reader-layout-dark".equals(restartPhase)||"reader-layout-light".equals(restartPhase)){new ReaderTypographyProbe(this,"reader-layout-dark".equals(restartPhase),("normal".equals(liveTarget)||"screenreader-normal".equals(liveTarget)),liveTarget!=null&&liveTarget.startsWith("screenreader-")).run();return;}
         if("v2ex-fallback".equals(restartPhase)){new V2exFallbackProbe(this).run();return;}
-        if("platform-preference".equals(restartPhase)){new PlatformPreferenceProbe(this).run();return;}
-        if("platform-preference-dark".equals(restartPhase)){new PlatformPreferenceProbe(this,true).run();return;}
         if("reader-prefetch".equals(restartPhase)){new ReaderPrefetchProbe(this).run();return;}
         if("directional-prefetch".equals(restartPhase)){new DirectionalPrefetchProbe(this).run();return;}
         if("socket-cancellation".equals(restartPhase)){new SocketCancellationProbe(this).run();return;}
@@ -185,8 +136,6 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
         if("live-prefetch".equals(restartPhase)){new LivePrefetchProbe(this,liveSource).run();return;}
         if("slow-image-reading".equals(restartPhase)){new SlowImageReadingProbe(this).run();return;}
         if("slow-image-only".equals(restartPhase)){new SlowImageReadingProbe(this,true).run();return;}
-        if("feedback-fallback".equals(restartPhase)){new app.New.ai.FeedbackFallbackProbe(this).run();return;}
-        if("grouped-feedback".equals(restartPhase)){new GroupedFeedbackProbe(this).run();return;}
         if("tieba-emoji-light".equals(restartPhase)||"tieba-emoji-dark".equals(restartPhase)||"tieba-emoji-live".equals(restartPhase)){new TiebaEmojiProbe(this,"tieba-emoji-dark".equals(restartPhase),"tieba-emoji-live".equals(restartPhase)).run();return;}
         if("login-back-flow".equals(restartPhase)){new LoginBackFlowProbe(this).run();return;}
         if("login-read-flow".equals(restartPhase)){new LoginReadFlowProbe(this).run();return;}
@@ -210,35 +159,15 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
         if("structured-reader-flow".equals(restartPhase)){new StructuredReaderFlowProbe(this).run();return;}
         if("explicit-video-reading".equals(restartPhase)){new ExplicitVideoFlowProbe(this).run();return;}
         if("multiple-video-reading".equals(restartPhase)){new ExplicitVideoFlowProbe(this,true).run();return;}
-        if("automatic-recommendation".equals(restartPhase)){new AutomaticRecommendationProbe(this).run();return;}
-        if("automatic-cold".equals(restartPhase)){new AutomaticRecommendationProbe(this,true).run();return;}
         if("body-language-flow".equals(restartPhase)){new BodyLanguageFlowProbe(this).run();return;}
-        if("model-recovery".equals(restartPhase)){new ModelRecoveryProbe(this).run();return;}
-        if("model-rollback".equals(restartPhase)){new app.New.ai.ModelRollbackProbe(this).run();return;}
-        if("recommendation-recovery".equals(restartPhase)){new app.New.ai.RecommendationRecoveryProbe(this).run();return;}
         if("live-text-refresh".equals(restartPhase)){new LiveTextRefreshProbe(this).run();return;}
         if("live-text-sources".equals(restartPhase)){new HotSourceLiveProbe(this,true,null,true).run();return;}
-        if("recommendation-stages".equals(restartPhase)){new app.New.ai.RecommendationStagesProbe(this).run();return;}
-        if("text-ranking-replay".equals(restartPhase)){new TextRankingReplayProbe(this).run();return;}
-        if("text-feedback-replay".equals(restartPhase)){new TextRankingReplayProbe(this,true).run();return;}
-        if("ranking-handoff".equals(restartPhase)){new RankingHandoffProbe(this).run();return;}
-        if("ranking-pending-bind".equals(restartPhase)){new RankingPendingBindProbe(this).run();return;}
         if("batch-cache-retention".equals(restartPhase)){new BatchCacheRetentionProbe(this).run();return;}
         if("batch-full-prefetch".equals(restartPhase)){new BatchFullPrefetchProbe(this).run();return;}
         if("live-production-sources".equals(restartPhase)){new HotSourceLiveProbe(this,true).run();return;}
         if("live-production-source".equals(restartPhase)){new HotSourceLiveProbe(this,true,Models.Source.valueOf(liveSource)).run();return;}
-        if("read-interest".equals(restartPhase)){new ReadInterestUiProbe(this).run();return;}
-        if("quick-exit-interest".equals(restartPhase)){new ReadInterestUiProbe(this).quickExit().run();return;}
         if("inline-video".equals(restartPhase)){new InlineVideoProbe(this).run();return;}
         if("inline-video-no-capture".equals(restartPhase)){new InlineVideoProbe(this,false).run();return;}
-        if(restartPhase!=null&&restartPhase.startsWith("quick-exit-exclude-")){
-            String exclusion=restartPhase.substring("quick-exit-exclude-".length());
-            if(!java.util.Set.of("short","stale","login","loading","background").contains(exclusion))throw new IllegalArgumentException("Unknown quick-exit exclusion");
-            new ReadInterestUiProbe(this).quickExitExclusion(exclusion).run();return;
-        }
-        if("read-interest-store".equals(restartPhase)){try{ReadInterestProbe.run(getTargetContext(),this::check);}catch(Exception error){failures++;report.append("ERROR ").append(error).append('\n');}report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');Bundle result=new Bundle();result.putString("stream",report.toString());finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);return;}
-        if("read-interest-stale-version".equals(restartPhase)){new ReadInterestUiProbe(this,true).run();return;}
-        if("read-interest-offline-snapshot".equals(restartPhase)){new ReadInterestUiProbe(this,false,true).run();return;}
         if("dynamic-handoff".equals(restartPhase)){new DynamicHandoffProbe(this).run();return;}
         if("promoted-rotation".equals(restartPhase)){new DynamicHandoffProbe(this,true).run();return;}
         if("promoted-background".equals(restartPhase)){new DynamicHandoffProbe(this,true,true).run();return;}
@@ -252,8 +181,6 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
         if("tieba-live-times".equals(restartPhase)){new ArticleLiveProbe(this,"TIEBA",false,false,liveTarget).browserOnly().withReplyTimes().run();return;}
         if("live-note-target-ui".equals(restartPhase)){new ArticleLiveProbe(this,liveSource,true,false,liveTarget).run();return;}
         if("cache-restart-write".equals(restartPhase)||"cache-restart-read".equals(restartPhase)){ArticleRestartProbe.run(this,restartPhase,restartId);return;}
-        if(semantic){new RecommendationProbe(this).run();return;}
-        if(modelRepair){new ModelRepairProbe(this).run();return;}
         if(liveSources){new HotSourceLiveProbe(this).run();return;}
         if(liveBrowser){new HotSourceBrowserProbe(this,liveSource,liveTarget).run();return;}
         if(discoveryUi){new DiscoveryUiProbe(this).run();return;}
@@ -272,39 +199,22 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
                 check(store.sourceState(Models.Source.ZHIHU).getLong("lastSuccessAt")==100&&store.candidates(100,0).size()==1,"failure preserves successful timestamp and cached candidates");
                 check(!store.failRefresh(Models.Source.ZHIHU,old,"UNAVAILABLE","STALE"),"stale failure cannot overwrite current source state");
 
-                float[] vector=new float[512];vector[0]=1;store.putVector(first.textHash,"model-a","tokenizer-a",vector,120);
-                String key=FeedStore.vectorKey(first.textHash,"model-a","tokenizer-a");
-                long profile=store.version("profile");
-                check(store.feedback("more-1","MORE","sample",first.id,130,null,first.modelText()),"explicit feedback persists");
-                check(!store.feedback("more-1","MORE","sample",first.id,130,null,first.modelText()),"duplicate feedback does not double count");
-                check(store.version("profile")==profile+1&&store.vector(key,140)!=null,"feedback changes profile but retains document vectors");
-                check(store.commitRanking(sources,profile,140,"personal","all",Arrays.asList(new FeedStore.Row("event-one",first,"合成理由")))==-1,"stale profile cannot publish ranking");
-                profile=store.version("profile");
-                snapshot=store.commitRanking(sources,profile,150,"personal","all",Arrays.asList(new FeedStore.Row("event-one",first,"合成理由")));
+                snapshot=store.commitRanking(sources,150,"cold","all",Arrays.asList(new FeedStore.Row("event-one",first,"合成理由")));
                 check(snapshot>0&&store.readSnapshot(snapshot,50,0).size()==1,"frozen feed snapshot commits and reads");
                 boolean rolledBack=false;
-                try{store.commitRanking(sources,profile,160,"personal","all",Arrays.asList(new FeedStore.Row("same",first,""),new FeedStore.Row("same",first,"")));}catch(android.database.sqlite.SQLiteConstraintException expected){rolledBack=true;}
+                try{store.commitRanking(sources,160,"cold","all",Arrays.asList(new FeedStore.Row("same",first,""),new FeedStore.Row("same",first,"")));}catch(android.database.sqlite.SQLiteConstraintException expected){rolledBack=true;}
                 check(rolledBack&&store.latestSnapshot()==snapshot,"interrupted invalid snapshot rolls back all rows and header");
-                check(store.undo("more-1",170)&&!store.undo("more-1",171),"undo is replayable and idempotent");
-                check(store.activeFeedback(180).length()==0,"undone positive sample is absent from rebuilt profile");
-                store.feedback("temporary","FOLLOW","sample",first.id,180,200L,first.title);
-                long temporaryProfile=store.profile(190).getLong("version");
-                check(store.commitRanking(sources,temporaryProfile,200,"personal","all",Collections.emptyList())==-1,"temporary interest expiry invalidates running inference at commit");
-                check(store.profile(200).getLong("version")==temporaryProfile+1&&store.profile(210).getLong("version")==temporaryProfile+1,"expiry changes effective profile exactly once without timer");
-                check(store.activeFeedback(190).length()==0&&store.activeFeedback(200).length()==0,"expired interest stays expired after device clock rollback");
                 store.enable(Models.Source.ZHIHU,false);
                 check(store.candidates(100,0).isEmpty(),"disabled source leaves the candidate pool");
-                check(store.commitRanking(sources,store.version("profile"),210,"personal","all",Collections.emptyList())==-1,"changed source settings invalidate queued ranking");
+                check(store.commitRanking(sources,210,"cold","all",Collections.emptyList())==-1,"changed source settings invalidate queued ranking");
                 store.enable(Models.Source.ZHIHU,true);
-                store.resetProfile();
-                check(store.activeFeedback(220).length()==0&&store.vector(key,220)!=null,"reset profile preserves cached embeddings");
                 store.activateSnapshot(snapshot);
-                for(int n=0;n<5;n++)store.commitRanking(store.version("sources"),store.version("profile"),230+n,"cold","all",Arrays.asList(new FeedStore.Row("new-event-"+n,first,"")));
+                for(int n=0;n<5;n++)store.commitRanking(store.version("sources"),230+n,"cold","all",Arrays.asList(new FeedStore.Row("new-event-"+n,first,"")));
                 check(store.activeSnapshot()==snapshot&&store.readSnapshot(snapshot,50,0).size()==1,"pending feed updates cannot evict the snapshot being read");
                 try(android.database.Cursor count=store.getWritableDatabase().rawQuery("SELECT COUNT(*) FROM snapshots",null)){count.moveToFirst();check(count.getInt(0)<=3,"pinned feed and pending updates remain within three snapshots");}
             }
             try(FeedStore store=new FeedStore(getTargetContext(),database)){
-                check(store.getWritableDatabase().getVersion()==16&&store.sourceState(Models.Source.ZHIHU).getLong("retryAt")==0,"current schema opens with retry, expiry, rerank cache and source provenance");
+                check(store.getWritableDatabase().getVersion()==17&&store.sourceState(Models.Source.ZHIHU).getLong("retryAt")==0,"current schema opens with retry, expiry, rerank cache and source provenance");
                 check(store.candidates(100,0).size()==1&&store.readSnapshot(snapshot,50,0).size()==1,"reopening preserves live candidates and the active frozen feed");
                 store.clearDerivedCache();
                 check(store.candidates(100,0).isEmpty()&&store.latestSnapshot()==0,"clear derived cache removes candidates and snapshots");
@@ -322,24 +232,14 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
                 check(!store.upsertSnapshot(Models.Source.ZHIHU,limited,Arrays.asList(first),300)&&!store.failRefresh(Models.Source.ZHIHU,limited,"OFFLINE","late"),"terminal failure cannot be overwritten by duplicate callbacks");
                 long resumed=store.beginRefresh(Models.Source.ZHIHU,200_000);
                 check(store.upsertSnapshot(Models.Source.ZHIHU,resumed,Arrays.asList(first),200_001)&&store.sourceState(Models.Source.ZHIHU).getLong("retryAt")==0,"successful user retry resets backoff");
-                float[] unit=new float[512];unit[0]=1;store.putVector(first.textHash,"model-a","tokenizer-a",unit,400);
-                String corruptKey=FeedStore.vectorKey(first.textHash,"model-a","tokenizer-a");
-                byte[] invalid=new byte[2048];java.nio.ByteBuffer.wrap(invalid).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(Float.NaN);
-                store.getWritableDatabase().execSQL("UPDATE embeddings SET vector=? WHERE key=?",new Object[]{invalid,corruptKey});
-                check(store.vector(corruptKey,410)==null,"corrupt nonfinite embedding rejected and evicted");
-                store.putVector(first.textHash,"model-a","tokenizer-a",unit,420);
-                store.getWritableDatabase().execSQL("UPDATE embeddings SET vector='invalid-type' WHERE key=?",new Object[]{corruptKey});
-                check(store.vector(corruptKey,430)==null,"embedding with wrong SQLite type becomes a cache miss");
                 long beforePolicy=store.version("sources");store.ensureCandidatePolicy();long afterPolicy=store.version("sources");store.ensureCandidatePolicy();
                 check(afterPolicy==beforePolicy+1&&store.version("sources")==afterPolicy,"new candidate language policy invalidates old snapshots exactly once");
             }
-            rerankCacheProbe(database+"-reranks",first);
-            cacheSpaceProbe(database+"-space",first);
             try(FeedStore language=new FeedStore(getTargetContext(),database+"-language")){
                 long request=language.beginRefresh(Models.Source.ZHIHU);language.upsertSnapshot(Models.Source.ZHIHU,request,Collections.singletonList(first),100);
                 long version=language.version("sources");
                 check(!language.recordBodyLanguage(first.id,"obsolete",ContentLanguage.Body.NON_CHINESE)&&language.version("sources")==version,"stale body language evidence cannot change a newer metadata version");
-                check(language.recordBodyLanguage(first.id,first.textHash,ContentLanguage.Body.NON_CHINESE)&&CandidateOrder.arrange(language.candidates(100,0),new org.json.JSONArray(),false).isEmpty(),"persisted non-Chinese body evidence excludes the next recommendation");
+                check(language.recordBodyLanguage(first.id,first.textHash,ContentLanguage.Body.NON_CHINESE)&&CandidateOrder.arrange(language.candidates(100,0),false).isEmpty(),"persisted non-Chinese body evidence excludes the next recommendation");
                 long changed=language.version("sources");
                 check(!language.recordBodyLanguage(first.id,first.textHash,ContentLanguage.Body.NON_CHINESE)&&language.version("sources")==changed,"repeated body language evidence does not repeatedly invalidate ranking");
                 HotCandidate evidence=language.candidates(100,0).get(0);long bodyAt=evidence.bodyLanguageAt;
@@ -359,89 +259,22 @@ if("finite-recommendations".equals(restartPhase)){new FiniteRecommendationProbe(
             }finally{getTargetContext().deleteDatabase(database+"-language");}
             try(FeedStore store=new FeedStore(getTargetContext(),database)){
                 HotCandidate other=fixture(Models.Source.WEIBO,2,100);
-                long grouped=store.commitRanking(store.version("sources"),store.version("profile"),System.currentTimeMillis(),"cold","all",Arrays.asList(new FeedStore.Row("group-test",first,"匹配标题摘要日期",Arrays.asList(first,other))));
+                long grouped=store.commitRanking(store.version("sources"),System.currentTimeMillis(),"cold","all",Arrays.asList(new FeedStore.Row("group-test",first,"匹配标题摘要日期",Arrays.asList(first,other))));
                 List<HotCandidate> entries=store.readSnapshot(grouped,10,0).get(0).entries;
                 check(entries.size()==2&&entries.get(1).originalUrl.equals(other.originalUrl)&&entries.get(1).source==Models.Source.WEIBO,"frozen grouped snapshot preserves every original source entry");
-                long anchored=store.commitRanking(store.version("sources"),store.version("profile"),System.currentTimeMillis(),"cold","all",Arrays.asList(new FeedStore.Row("prefix",other,""),new FeedStore.Row("group-test",first,"",Arrays.asList(first,other))));
+                long anchored=store.commitRanking(store.version("sources"),System.currentTimeMillis(),"cold","all",Arrays.asList(new FeedStore.Row("prefix",other,""),new FeedStore.Row("group-test",first,"",Arrays.asList(first,other))));
                 store.anchor(anchored,first.id,-12);
                 check(store.snapshotInfo(anchored).getInt("position")==1&&store.snapshotInfo(anchored).getInt("offset")==-12,"old source-content anchor resolves to its grouped snapshot row");
-                store.feedback("separate-test","SEPARATE","event","group-test",System.currentTimeMillis(),null,first.title);
-                check(store.undo("separate-test",System.currentTimeMillis()),"manual group separation can be undone in the event log");
             }
             new HotSourceCollectorProbe(this,this::check).run();
             SourceExpansionProbe.run(this,this::check);
             ArticleDiskCacheProbe.run(this,this::check);
-            ReadInterestProbe.run(getTargetContext(),this::check);
-            InterestSetupProbe.run(getTargetContext(),this::check);
             check(sessionBefore.equals(getTargetContext().getSharedPreferences("source-session",0).getAll()),"recommendation operations preserve source session settings");
         }catch(Throwable ex){failures++;report.append("ERROR ").append(ex.getClass().getName()).append(": ").append(ex.getMessage()).append('\n');}
         finally{getTargetContext().deleteDatabase(database);}
         report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');
         try(FileOutputStream out=new FileOutputStream(new File(getTargetContext().getExternalFilesDir(null),"discovery-store-probe.txt"))){out.write(report.toString().getBytes(StandardCharsets.UTF_8));}catch(Exception ex){failures++;}
         Bundle result=new Bundle();result.putString("stream",report.toString());result.putInt("checks",checks);result.putInt("failures",failures);finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
-    }
-    private void cacheSpaceProbe(String database,HotCandidate candidate)throws Exception{
-        File file=getTargetContext().getDatabasePath(database);
-        try{
-            try(FeedStore store=new FeedStore(getTargetContext(),database)){
-                store.feedback("preserved-interest","MORE","sample",candidate.id,2,null,candidate.modelText());
-                android.database.sqlite.SQLiteDatabase db=store.getWritableDatabase();db.beginTransaction();
-                try{
-                    // Stress derivative storage only; user-owned tables contain real valid metadata.
-                    for(int n=0;n<128;n++)db.execSQL("INSERT INTO embeddings VALUES (?,?,?,?,?,?,?)",new Object[]{"pressure-"+n,"hash","model","tokenizer","normalizer",new byte[65536],n});
-                    db.setTransactionSuccessful();
-                }finally{db.endTransaction();}
-                long occupied=databaseBytes(file);check(occupied>8L*1024*1024,"cache fixture occupies measured database and WAL bytes");
-                // SQLite may retain free pages, but repeated replacement should reuse them.
-                long initialPages;
-                try(android.database.Cursor pages=db.rawQuery("PRAGMA page_count",null)){pages.moveToFirst();initialPages=pages.getLong(0);}
-                long largest=occupied;boolean reused=true;
-                for(int round=0;round<4;round++){
-                    db.beginTransaction();
-                    try{
-                        db.delete("embeddings",null,null);
-                        for(int n=0;n<128;n++)db.execSQL("INSERT INTO embeddings VALUES (?,?,?,?,?,?,?)",new Object[]{"round-"+round+"-"+n,"hash","model","tokenizer","normalizer",new byte[65536],n});
-                        db.setTransactionSuccessful();
-                    }finally{db.endTransaction();}
-                    largest=Math.max(largest,databaseBytes(file));
-                    try(android.database.Cursor pages=db.rawQuery("PRAGMA page_count",null)){pages.moveToFirst();reused&=pages.getLong(0)<=initialPages+32;}
-                }
-                check(reused,"repeated cache replacement reuses SQLite pages without automatic VACUUM");
-                check(largest<=occupied*2+1024*1024,"four cache replacement rounds keep database and WAL growth bounded");
-                report.append("CACHE_CHURN initialBytes=").append(occupied).append(" peakBytes=").append(largest).append(" initialPages=").append(initialPages).append('\n');
-                store.clearDerivedCache();check(store.reclaimCacheSpace(),"explicit cache cleanup checkpoints and compacts outside transaction");
-                long released=databaseBytes(file);check(released<occupied/4,"cache cleanup releases physical storage instead of leaving free SQLite pages");
-                check(store.activeFeedback(10).length()==1,"physical compaction retains explicit interests");
-                db.beginTransaction();boolean rejected=false;try{store.reclaimCacheSpace();}catch(IllegalStateException expected){rejected=true;}finally{db.endTransaction();}
-                check(rejected,"compaction cannot run inside a source or ranking transaction");
-                store.putRerank("after-cleanup",0.25f,11);check(Float.valueOf(0.25f).equals(store.rerank("after-cleanup",12)),"cache remains writable after physical compaction");
-            }
-            try(FeedStore reopened=new FeedStore(getTargetContext(),database)){check(reopened.activeFeedback(20).length()==1,"preferences survive reopen after compaction");}
-        }finally{getTargetContext().deleteDatabase(database);}
-    }
-    private static long databaseBytes(File file){return file.length()+new File(file.getPath()+"-wal").length()+new File(file.getPath()+"-shm").length();}
-    private void rerankCacheProbe(String database,HotCandidate candidate)throws Exception{
-        try{
-            try(FeedStore store=new FeedStore(getTargetContext(),database)){
-                store.feedback("keep","MORE","sample",candidate.id,2,null,candidate.modelText());
-                float[] unit=new float[512];unit[0]=1;store.putVector("keep","model","tokenizer",unit,3);
-            }
-            try(FeedStore store=new FeedStore(getTargetContext(),database)){
-                check(store.getWritableDatabase().getVersion()==16&&store.activeFeedback(10).length()==1&&store.vector(FeedStore.vectorKey("keep","model","tokenizer"),10)!=null,"reopening preserves explicit feedback and vectors");
-                store.putRerank("valid",-1.25f,10);check(Float.valueOf(-1.25f).equals(store.rerank("valid",20)),"finite negative rerank score round trips");
-                boolean rejected=false;try{store.putRerank("nan",Float.NaN,20);}catch(IllegalArgumentException expected){rejected=true;}check(rejected&&store.rerank("nan",21)==null,"nonfinite rerank write is rejected");
-                store.getWritableDatabase().execSQL("UPDATE reranks SET logit='broken' WHERE key='valid'");check(store.rerank("valid",22)==null,"corrupt text score is not silently interpreted as zero");
-                store.putRerank("overflow",1,23);store.getWritableDatabase().execSQL("UPDATE reranks SET logit=1e300 WHERE key='overflow'");check(store.rerank("overflow",24)==null,"score outside float range is evicted");
-                android.database.sqlite.SQLiteDatabase db=store.getWritableDatabase();db.beginTransaction();try{
-                    for(int n=0;n<5000;n++)db.execSQL("INSERT INTO reranks VALUES (?,?,?)",new Object[]{"entry-"+n,(float)n,n});db.setTransactionSuccessful();
-                }finally{db.endTransaction();}
-                store.rerank("entry-0",6000);store.putRerank("new",1,6001);
-                try(android.database.Cursor c=db.rawQuery("SELECT COUNT(*) FROM reranks",null)){c.moveToFirst();check(c.getInt(0)==5000&&store.rerank("entry-0",6002)!=null&&store.rerank("entry-1",6002)==null,"rerank cache evicts least recently used and stays within 5000 entries");}
-                long sourceVersion=store.version("sources"),profileVersion=store.version("profile");store.clearDerivedCache();
-                check(store.rerank("new",6003)==null&&store.vector(FeedStore.vectorKey("keep","model","tokenizer"),6003)==null&&store.activeFeedback(6003).length()==1,"clearing derived caches removes scores and vectors but preserves user feedback");
-                check(store.commitRanking(sourceVersion,profileVersion,6003,"personal","all",Collections.emptyList())<0,"cache clear invalidates in-flight ranking publication");
-            }
-        }finally{getTargetContext().deleteDatabase(database);}
     }
 }
 

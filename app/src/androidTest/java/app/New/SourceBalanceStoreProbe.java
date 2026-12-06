@@ -17,11 +17,11 @@ final class SourceBalanceStoreProbe {
                 store.enable(Source.TIEBA,true);store.enable(Source.HUPU,false);store.enable(Source.WEIBO,false);
             }
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
-                check(store.getWritableDatabase().getVersion()==16&&store.sourceState(Source.NYT).getBoolean("enabled"),"NYT is enabled by default");
+                check(store.getWritableDatabase().getVersion()==17&&store.sourceState(Source.NYT).getBoolean("enabled"),"NYT is enabled by default");
                 check(!store.sourceState(Source.WEIBO).getBoolean("enabled")&&!store.sourceState(Source.HUPU).getBoolean("enabled")&&store.sourceState(Source.TIEBA).getBoolean("enabled"),"source choices survive reopening");
                 long now=System.currentTimeMillis();HotCandidate topic=new HotCandidate(Source.TIEBA,"https://tieba.baidu.com/p/1234567890","中文文字主题","","",false,1,null,now);
                 store.ensureCandidatePolicy();long revision=store.beginRefresh(Source.TIEBA);store.upsertSnapshot(Source.TIEBA,revision,List.of(topic),now);
-                check(store.currentCandidate(topic)&&CandidateOrder.arrange(store.candidates(5000,0),new JSONArray(),false).size()==1,"enabled text source passes candidate and snapshot eligibility");
+                check(store.currentCandidate(topic)&&CandidateOrder.arrange(store.candidates(5000,0),false).size()==1,"enabled text source passes candidate and snapshot eligibility");
                 store.enable(Source.TIEBA,false);check(!store.currentCandidate(topic)&&store.candidates(5000,0).isEmpty(),"disabling text source removes it immediately");
                 FeedStore.Row first=new FeedStore.Row(topic.id,topic,"");long initial=store.balanceTurn();
                 store.recordPresentation(List.of(first),now,true);check(store.balanceTurn()==initial+1,"actual balanced presentation advances allocation turn");

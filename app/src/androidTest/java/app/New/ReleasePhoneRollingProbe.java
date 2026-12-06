@@ -73,9 +73,9 @@ final class ReleasePhoneRollingProbe {
     void run(Bundle args){started=SystemClock.elapsedRealtime();context=test.getTargetContext();output=new File(context.getExternalFilesDir(null),"phone-rolling-cache.json");
         try{
             check("true".equals(args.getString("phone"))&&"app.New".equals(context.getPackageName())&&"PHY110".equals(Build.MODEL)&&Build.VERSION.SDK_INT==36,"confined to authorized Android16 Find X7 Ultra");check((context.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0,"installed phone app is original signed non-debuggable release");
-            long feedback=scalar("SELECT COUNT(*) FROM feedback");launch();homeReady();check(onUi(()->list.getCount()==15),"real retained homepage contains fifteen rows");
+            launch();homeReady();check(onUi(()->list.getCount()==15),"real retained homepage contains fifteen rows");
             ui(()->list.setSelectionFromTop(0,list.getPaddingTop()));Thread.sleep(250);List<JSONObject> initial=rows(75);View[] title={null};ui(()->{try{title[0]=find(home.getWindow().getDecorView(),initial.get(0).getString("title"));}catch(Exception ignored){}});log("HOME rows="+onUi(()->list.getCount()==15)+" titleSp="+(title[0] instanceof TextView?((TextView)title[0]).getTextSize()/context.getResources().getDisplayMetrics().scaledDensity:-1));check(title[0] instanceof TextView&&Math.abs(((TextView)title[0]).getTextSize()-android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,15,context.getResources().getDisplayMetrics()))<.1,"actual phone home title is fifteen sp");
-            if("true".equals(args.getString("diagnose"))){diagnoseMisses(rows(15));check(feedback==scalar("SELECT COUNT(*) FROM feedback"),"miss diagnosis created no preference feedback");}else if(!"true".equals(args.getString("layoutOnly"))){
+            if("true".equals(args.getString("diagnose"))){diagnoseMisses(rows(15));}else if(!"true".equals(args.getString("layoutOnly"))){
             boolean paced="true".equals(args.getString("paced"));
             long warmUntil=SystemClock.elapsedRealtime()+175000;int count=-1;
             while(SystemClock.elapsedRealtime()<warmUntil){List<JSONObject> pool=rows(75);Map<String,JSONObject> hit=cachedRows(pool);count=hit.size();int current=cachedRows(rows(15)).size();log("WARM total="+pool.size()+" diskReady="+count+" currentReady="+current+" missing="+missing(pool,hit));if(count==pool.size()&&pool.size()>=75)break;Thread.sleep(15000);}
@@ -104,7 +104,7 @@ final class ReleasePhoneRollingProbe {
             }
             log("FINAL "+cacheSize());
             test.sendKeyDownUpSync(KeyEvent.KEYCODE_HOME);await("home background",()->!home.hasWindowFocus(),5000);Thread.sleep(5000);Map<String,String> stopped=files();long stoppedRequests=scalar("SELECT SUM(requested) FROM sources");Thread.sleep(10000);
-            check(stopped.equals(files())&&stoppedRequests==scalar("SELECT SUM(requested) FROM sources"),"background stops new source requests and body/image file writes after settling");check(feedback==scalar("SELECT COUNT(*) FROM feedback"),"test clicks and brief reader navigation created no preference feedback");
+            check(stopped.equals(files())&&stoppedRequests==scalar("SELECT SUM(requested) FROM sources"),"background stops new source requests and body/image file writes after settling");
             }else summaryCheck();
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error));save();}
         finally{ui(()->{if(reader!=null)reader.finish();if(home!=null)home.finish();});}

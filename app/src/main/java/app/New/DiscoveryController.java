@@ -3,14 +3,13 @@ package app.New;
 import android.app.Activity;
 import android.os.*;
 import app.New.discovery.*;
-import app.New.ai.*;
 import org.json.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
 import static app.New.Models.*;
 
-/** Owns foreground collection and frozen feeds. No model runs on the UI thread. */
+/** Owns foreground collection and frozen feeds. */
 final class DiscoveryController implements AutoCloseable {
     interface Listener {
         default void nativeShellReady(){}
@@ -22,8 +21,6 @@ final class DiscoveryController implements AutoCloseable {
         default void exhausted(boolean value){}
         default void prepareTopics(List<FeedStore.Row> candidates){}
         default boolean preparesTopics(){return false;}
-        default void interestSetup(boolean needed){}
-        default void recommendationState(RecommendationState state){}
         default void newPresentation(){}
         /** Completes in the same frame as the accepted home list is drawn. */
         default void beforeFeedDraw(Runnable complete){complete.run();}
@@ -149,24 +146,25 @@ final class DiscoveryController implements AutoCloseable {
         firstScreenAdmissionStarted=-1;
         main.removeCallbacks(firstScreenTimeout);
     }
-    private List<FeedStore.Row> preparedPage(List<FeedStore.Row> pool,long now){
+    private List<FeedStore.Row> preparedPage(List<FeedStore.Row> pool,long now,int limit){
         List<FeedStore.Row> prepared=new ArrayList<>();
         for(FeedStore.Row row:pool){
             HotCandidate candidate=row.candidate;
             if(readiness.hasReady(candidate,now,cacheAge())
                     &&readiness.ready(candidate,bodyScope(candidate),now,cacheAge())){
                 prepared.add(row);
-                if(prepared.size()==FeedBatch.SIZE)break;
+                if(prepared.size()==limit)break;
             }
         }
         return prepared;
     }
     private boolean canReadOnDemand(HotCandidate candidate,long now){
         Source source=candidate.source;
-        return source!=Source.ZHIHU&&source!=Source.WEIBO&&source!=Source.TIEBA
-                &&!SourceSession.usesWeb(activity,candidate.readerItem())
-                &&UrlPolicy.belongs(source,candidate.originalUrl)
-                &&(!readiness.hasFailure(candidate,now)||!readiness.failed(candidate,bodyScope(candidate),now));
+        if(!UrlPolicy.belongs(source,candidate.originalUrl)
+                ||readiness.hasFailure(candidate,now)&&readiness.failed(candidate,bodyScope(candidate),now))return false;
+        if(source==Source.ZHIHU)return SourceSession.authenticatedZhihu(candidate.originalUrl);
+        if(source==Source.WEIBO)return SourceSession.authenticatedWeibo(candidate.originalUrl);
+        return source!=Source.TIEBA&&!SourceSession.usesWeb(activity,candidate.readerItem());
     }
     private void fillOnDemand(List<FeedStore.Row> target,List<FeedStore.Row> pool,int goal,
             long now,Set<String> onDemand){
@@ -191,8 +189,22 @@ final class DiscoveryController implements AutoCloseable {
         Set<String> onDemand=new HashSet<>();
         if(refreshAdmission){
             long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime()-refreshDeadlineStart();
-            target=preparedPage(pool,now);
-            if(elapsed>=REFRESH_FILL_MS)fillOnDemand(target,pool,refreshAdmissionGoal,now,onDemand);
+            target=preparedPage(pool,now,pool.size());
+            if(elapsed>=REFRESH_FILL_MS){
+                fillOnDemand(target,pool,pool.size(),now,onDemand);
+                if("all".equals(sourceFilter)&&!newest){
+                    Set<FeedStore.Row> eligible=new HashSet<>(target);
+                    target.clear();
+                    for(FeedStore.Row row:pool)if(eligible.contains(row))target.add(row);
+                }
+            }
+            else if(target.size()>=refreshAdmissionGoal&&!pool.isEmpty()&&"all".equals(sourceFilter)&&!newest){
+                // Let a warm page compete with eligible on-demand sources before
+                // selecting its final members; cache speed alone is not a rank.
+                main.removeCallbacks(refreshAdmissionTick);
+                main.postDelayed(refreshAdmissionTick,REFRESH_FILL_MS-elapsed);
+                return;
+            }
             if(target.size()<refreshAdmissionGoal||target.isEmpty()){
                 main.removeCallbacks(refreshAdmissionTick);
                 if(!refreshAdmissionRecovered){
@@ -206,7 +218,7 @@ final class DiscoveryController implements AutoCloseable {
             }
         }else if(firstScreenAdmissionStarted>=0){
             long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime()-firstScreenAdmissionStarted;
-            target=preparedPage(pool,now);
+            target=preparedPage(pool,now,FeedBatch.SIZE);
             int desired=Math.min(FeedBatch.SIZE,pool.size());
             if(elapsed>=FIRST_SCREEN_FILL_MS)fillOnDemand(target,pool,desired,now,onDemand);
             boolean timedOut=elapsed>=FIRST_SCREEN_WAIT_MS;
@@ -224,16 +236,22 @@ final class DiscoveryController implements AutoCloseable {
         if(expireRefreshAdmissionIfDue())return;
         Snapshot pendingAdmission=admission;long request=admissionEpoch;boolean offline=cacheOffline();admissionCommitting=true;
         ArticleDiskCache disk=new ArticleDiskCache(activity);String namespace=disk.namespace();Map<String,String> sessions=new HashMap<>();
-        List<FeedStore.Row> proofTarget=new ArrayList<>();
-        for(FeedStore.Row row:target)if(!onDemand.contains(row.eventId)){
-            proofTarget.add(row);
+        for(FeedStore.Row row:target)if(!onDemand.contains(row.eventId))
             sessions.put(row.candidate.id,ArticleDiskCache.session(row.candidate.originalUrl));
-        }
+        List<FeedStore.Row> chosen=new ArrayList<>(),proofTarget=new ArrayList<>();
         List<HotCandidate> missing=new ArrayList<>();
-        long deadline=refreshAdmission?refreshDeadlineStart()+REFRESH_LIMIT_MS:Long.MAX_VALUE;
+        boolean explicit=refreshAdmission;
+        int goal=explicit?refreshAdmissionGoal:target.size();
+        String mode=pendingAdmission.info.optString("mode"),filter=pendingAdmission.info.optString("filter");
+        long deadline=explicit?refreshDeadlineStart()+REFRESH_LIMIT_MS:Long.MAX_VALUE;
         work(()->{
-            for(FeedStore.Row row:proofTarget){
+            if(SystemClock.elapsedRealtime()>=deadline)return new Snapshot();
+            List<FeedStore.Row> ordered=explicit?store.orderAdmissionPage(target,filter,mode,System.currentTimeMillis()):target;
+            chosen.addAll(FeedBatch.first(ordered,goal));
+            for(FeedStore.Row row:chosen){
+                if(onDemand.contains(row.eventId))continue;
                 if(SystemClock.elapsedRealtime()>=deadline)return new Snapshot();
+                proofTarget.add(row);
                 HotCandidate candidate=row.candidate;
                 ArticleDiskCache.Hit hit=disk.read(candidate.originalUrl,namespace,sessions.get(candidate.id),offline,System.currentTimeMillis());
                 if(hit==null||!TopicBundle.initialReady(hit.document)||!ArticleVersion.readableCached(candidate.readerItem(),hit.document,System.currentTimeMillis(),offline)){
@@ -241,7 +259,7 @@ final class DiscoveryController implements AutoCloseable {
                 }
             }
             if(!missing.isEmpty()||SystemClock.elapsedRealtime()>=deadline)return new Snapshot();
-            long id=store.admitPrepared(pendingAdmission.info.optLong("profileVersion"),pendingAdmission.info.optString("mode"),pendingAdmission.info.optString("filter"),pendingAdmission.rows,target,System.currentTimeMillis());return id>0?read(id):new Snapshot();
+            long id=store.admitPrepared(mode,filter,pendingAdmission.rows,chosen,System.currentTimeMillis());return id>0?read(id):new Snapshot();
         },accepted->{
             if(request!=admissionEpoch||expireRefreshAdmissionIfDue())return;
             admissionCommitting=false;if(!foreground||!feedPage)return;
@@ -253,14 +271,14 @@ final class DiscoveryController implements AutoCloseable {
             // Cookies and freshness can change while storage commits. Recheck at publication.
             long now=System.currentTimeMillis();
             if(!proofTarget.isEmpty()&&!readiness.complete(proofTarget,this::bodyScope,now,cacheAge())
-                    ||!onDemand.isEmpty()&&(cacheOffline()||target.stream().anyMatch(row->
-                            onDemand.contains(row.eventId)&&!canReadOnDemand(row.candidate,now)))){
+                    ||chosen.stream().anyMatch(row->onDemand.contains(row.eventId)
+                            &&(cacheOffline()||!canReadOnDemand(row.candidate,now)))){
                 tryAdmission();return;
             }
             List<FeedStore.Row> unread=latestUnread(accepted.rows);
             if(refreshAdmission){
                 Set<String> prepared=new HashSet<>();
-                for(FeedStore.Row row:target)prepared.add(FeedReadiness.key(row.candidate));
+                for(FeedStore.Row row:chosen)prepared.add(FeedReadiness.key(row.candidate));
                 List<FeedStore.Row> eligible=SourceFilter.apply(unread,sourceFilter);
                 if(eligible.stream().filter(row->prepared.contains(FeedReadiness.key(row.candidate))).count()<refreshAdmissionGoal){
                     admission=accepted;
@@ -273,10 +291,11 @@ final class DiscoveryController implements AutoCloseable {
             finishRefreshAdmission();finishFirstScreenAdmission();
             if(explicitRefreshRunning){this.anchor="";position=0;offset=0;listener.newPresentation();}
 
-            for(FeedStore.Row row:target)accepted.admittedKeys.add(FeedReadiness.key(row.candidate));
+            for(FeedStore.Row row:chosen)accepted.admittedKeys.add(FeedReadiness.key(row.candidate));
             publish(accepted,anchor,unread);
             if(explicitRefreshRunning)android.util.Log.d("NewFeedRefresh",
-                    "page rows="+rows.size()+" cached="+proofTarget.size()+" waitMs="+(SystemClock.elapsedRealtime()-refreshDeadlineStart()));
+                    "page rows="+rows.size()+" cached="+proofTarget.size()+" waitMs="+(SystemClock.elapsedRealtime()-refreshDeadlineStart())
+                            +" platforms="+rows.stream().map(row->row.candidate.source.name()).distinct().toList());
             listener.beforeFeedDraw(drawn);
             if(bodySupplyQueued){cancelBodySupply();queueBodySupply();}
         });
@@ -286,24 +305,21 @@ final class DiscoveryController implements AutoCloseable {
         long request=explicitRefreshEpoch,epoch=admissionEpoch;
         String filter=SourceFilter.source(next.info.optString("filter"));
         String mode=next.info.optString("mode");
-        long profile=next.info.optLong("profileVersion");
+        long sourceVersion=next.info.optLong("sourceVersion");
         int limit=windowSize();
         List<FeedStore.Row> staged=new ArrayList<>(next.rows);
-        if(reserveProfile==profile)staged.addAll(reserve.plan(filter));
-        if(visibleProfileVersion==profile&&visibleMode.equals(mode))staged.addAll(allRows);
+        if(reserveSourceVersion==sourceVersion)staged.addAll(reserve.plan(filter));
+        if(visibleSourceVersion==sourceVersion&&visibleMode.equals(mode))staged.addAll(allRows);
         Set<String> showing=new HashSet<>();
         for(FeedStore.Row row:rows)for(HotCandidate member:row.entries)showing.add(member.id);
         refreshAdmissionRecovered=true;
         admissionCommitting=true;
         work(()->{
-            staged.addAll(store.recentRefreshRows(filter,mode,profile,limit));
+            staged.addAll(store.recentRefreshRows(filter,mode,limit));
             // An exhausted recommendation window can have too few usable rows
             // even when freshly collected sources still have unread candidates.
-            long now=System.currentTimeMillis();
-            JSONObject currentProfile=store.profile(now);
-            if(currentProfile.optLong("version")==profile){
-                List<FeedStore.Row> fresh=InterestPool.eligible(CandidateOrder.arrange(
-                        store.candidates(RecommendationWindow.POOL_SIZE,0),currentProfile.getJSONArray("feedback"),"newest".equals(mode)));
+            if(store.version("sources")==sourceVersion){
+                List<FeedStore.Row> fresh=CandidateOrder.arrange(store.candidates(RecommendationWindow.POOL_SIZE,0),"newest".equals(mode));
                 staged.addAll("newest".equals(mode)?fresh:FeedSourceBalance.spread(fresh));
             }
             List<FeedStore.Row> merged=new ArrayList<>();
@@ -325,7 +341,7 @@ final class DiscoveryController implements AutoCloseable {
             if(admission==next&&!admissionCommitting)restoreAdmission();
         },()->request==explicitRefreshEpoch&&epoch==admissionEpoch);
     }
-    private long reserveProfile=-1,reserveRequest,lastPoolRefresh=SystemClock.elapsedRealtime();
+    private long reserveSourceVersion=-1,reserveRequest,lastPoolRefresh=SystemClock.elapsedRealtime();
     private final Runnable poolUpdate=this::updatePoolIfDue;
     private void armPoolUpdate(){
         main.removeCallbacks(poolUpdate);
@@ -334,7 +350,7 @@ final class DiscoveryController implements AutoCloseable {
     private void updatePoolIfDue(){
         if(closed||!foreground||!feedPage||!autoRefresh)return;
         if(SystemClock.elapsedRealtime()-lastPoolRefresh<FeedReserve.UPDATE_MS){armPoolUpdate();return;}
-        if(!ready||loading||interacting||explicitRefreshRunning||ReaderStartup.pending()||!RecommendationPolicy.restriction(activity).isEmpty()){main.postDelayed(poolUpdate,5000);return;}
+        if(!ready||loading||interacting||explicitRefreshRunning||ReaderStartup.pending()||!PrefetchPolicy.restriction(activity).isEmpty()){main.postDelayed(poolUpdate,5000);return;}
         prefetchBudget.reserve(SystemClock.elapsedRealtime(),warmupLimit());watchCachePolicy();armPrefetchExpiry();refresh();
     }
     private void stageReserve(long id){
@@ -342,8 +358,8 @@ final class DiscoveryController implements AutoCloseable {
         work(()->read(id),next->{
             if(request!=reserveRequest||generation!=feedGeneration||closed||!foreground||next.info==null)return;
             if(!SourceFilter.source(sourceFilter).equals(SourceFilter.source(next.info.optString("filter"))))return;
-            if(reserveProfile!=next.info.optLong("profileVersion"))reserve.clear();
-            reserveProfile=next.info.optLong("profileVersion");
+            if(reserveSourceVersion!=next.info.optLong("sourceVersion"))reserve.clear();
+            reserveSourceVersion=next.info.optLong("sourceVersion");
             reserve.stage(availableBodies(next.future),sourceFilter);if(next.remaining>0)exhausted(false);else if(pending==id){pending=0;state();}cacheAcceptedBatch(false);
         });
     }
@@ -355,16 +371,16 @@ final class DiscoveryController implements AutoCloseable {
     private boolean cachePublicationChanged;
     private DataStorageBudget.FreeSpace storageSpace;
     private final ActionPrefetchBudget prefetchBudget=new ActionPrefetchBudget();
-    private RecommendationPolicy.Watch cachePolicy;
+    private PrefetchPolicy.Watch cachePolicy;
     private void watchCachePolicy(){
         if(cachePolicy!=null)return;
-        cachePolicy=new RecommendationPolicy.Watch(activity,reason->{main.removeCallbacks(expirePrefetch);expireCache();});cachePolicy.start();
+        cachePolicy=new PrefetchPolicy.Watch(activity,reason->{main.removeCallbacks(expirePrefetch);expireCache();});cachePolicy.start();
     }
     private void stopCachePolicy(){if(cachePolicy!=null){cachePolicy.close();cachePolicy=null;}}
     private final Runnable expirePrefetch=this::expireCache;
     private void expireCache(){prefetchBudget.clear();stopCachePolicy();pausePreload();
         if(admission!=null){admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};cancelExplicitRefresh();state();listener.error(this.rows.isEmpty()?"正文尚未准备好，请稍后刷新":"下一轮尚未准备好，当前内容保留");}
-        scheduleRecommendation(false);}
+        }
     private boolean prefetchScheduled;
     private final Runnable prefetch=()->{prefetchScheduled=false;prefetchWindow();};
     private void schedulePrefetchTick(long delay){
@@ -377,22 +393,12 @@ final class DiscoveryController implements AutoCloseable {
     private final boolean autoRefresh;
     private boolean closed,foreground,ready,autoStarted,loading,newest;
     private long snapshot,pending;
-    private long visibleSourceVersion,visibleProfileVersion;
+    private long visibleSourceVersion;
     private volatile int feedGeneration;
     private volatile long progressEpoch;
     private long explicitRefreshEpoch;
     private boolean explicitRefreshRunning,recommendationExhausted;
-    private volatile long recommendationEpoch;
-    private long completedSource=-1,completedProfile=-1;
-    private LocalRecommendation recommendation;
-    private Consumer<String> trialFailure;
-    private final ExecutorService maintenance=Executors.newSingleThreadExecutor();
-    private Future<?> modelRepair;
-    private long repairEpoch;
-    private RecommendationState recommendationState=RecommendationState.INITIAL;
     private boolean interacting;
-    private long lastRecommendation;
-    private final Runnable recommend=this::beginRecommendation;
     // Coalesce fast sources without waiting for the slowest source. Existing
     // visible cards still change only through the explicit pending-update path.
     private final Runnable partialSupply=()->{if(!closed&&foreground)prepare(false);};
@@ -421,7 +427,6 @@ final class DiscoveryController implements AutoCloseable {
         this.activity=activity;this.listener=listener;this.autoRefresh=autoRefresh;
         if(restoredSource!=null)sourceFilter=SourceFilter.source(restoredSource);
         imagePreloader=new ImagePreloader(activity,()->canPrefetch()&&storageSpace!=null&&storageSpace.allowsPrefetch());
-        imagePreloader.observeIdle(()->scheduleRecommendation(false));
         preloader=new ArticlePreloader(activity,()->{},null,FeedReserve.CAPACITY,this::bodiesIdle,true).wholeTopics();
         preloader.observePrepared(this::bodyPrepared);preloader.observeFailure(this::bodyFailed);
         String database=activity.getIntent().getStringExtra("test_database");
@@ -442,7 +447,7 @@ final class DiscoveryController implements AutoCloseable {
             // A configuration change may precede the asynchronous filter commit.
             // Restore the user's selected source before rebuilding the snapshot.
             if(previous!=null&&restoredSource==null)sourceFilter=SourceFilter.source(previous.optString("filter"));
-            if(previous==null||!sourceFilter.equals(previous.optString("filter"))||previous.optLong("sourceVersion")!=store.version("sources")||previous.optLong("profileVersion")!=store.profile(System.currentTimeMillis()).getLong("version")){
+            if(previous==null||!sourceFilter.equals(previous.optString("filter"))||previous.optLong("sourceVersion")!=store.version("sources")){
                 id=build(previous!=null&&"newest".equals(previous.optString("mode")));
                 if(id>0&&previous!=null)store.anchor(id,previous.optString("anchor"),previous.optInt("offset"));
             }
@@ -458,16 +463,17 @@ final class DiscoveryController implements AutoCloseable {
                 }
             }
             return read(id);
-        },loaded->{ready=true;accept(loaded,false);readSources();readInterestSetup();maybeStart();if(!loading)scheduleRecommendation(false);});
+        },loaded->{ready=true;accept(loaded,false);readSources();maybeStart();});
+        if(!diagnostic)storage.execute(this::removeRetiredFiles);
     }
     /** Search the entire enabled active pool, including read and not-yet-presented rows.
-     * No unread(), home batch, current source filter, collection, or model work here. */
+     * No unread(), home batch, current source filter, or collection here. */
     void searchPool(String query,Consumer<HotPoolSearch.Result> then,Runnable failure){
         if(closed)return;long request=++searchRequest;
         storage.execute(()->{
             if(request!=searchRequest)return;
             try{
-                List<FeedStore.Row> pool=HotPoolSearch.pool(store.candidates(5000,0),store.profile(System.currentTimeMillis()).getJSONArray("feedback"));
+                List<FeedStore.Row> pool=HotPoolSearch.pool(store.candidates(5000,0));
                 if(request!=searchRequest)return;
                 HotPoolSearch.Result result=HotPoolSearch.search(pool,query);
                 main.post(()->{if(!closed&&request==searchRequest)then.accept(result);});
@@ -484,8 +490,22 @@ final class DiscoveryController implements AutoCloseable {
         storage.execute(()->{try{T result=operation.call();main.post(()->{if(!closed)ArticleSessionSnapshot.run(()->then.accept(result));});}
             // Success callbacks retain their existing operation-specific guards.
             // A late failure must likewise belong to the current action before
-            // it can cancel its spinner, collection or model state.
-            catch(Exception ex){main.post(()->{if(!closed&&generation==feedGeneration&&refreshRequest==explicitRefreshEpoch&&failureCurrent.getAsBoolean()){loading=false;cancelExplicitRefresh();if(recommendationState.phase==RecommendationState.Phase.RUNNING){cancelRecommendation();recommendationStatus(RecommendationState.Phase.PAUSED,"本机内容暂时无法更新，请稍后重试");}state();listener.error("本机内容暂时无法更新，请稍后重试");}});}});
+            // it can cancel the current refresh.
+            catch(Exception ex){main.post(()->{if(!closed&&generation==feedGeneration&&refreshRequest==explicitRefreshEpoch&&failureCurrent.getAsBoolean()){loading=false;cancelExplicitRefresh();state();listener.error("本机内容暂时无法更新，请稍后重试");}});}});
+    }
+    private void removeRetiredFiles(){
+        activity.deleteDatabase("recommendation-trials.db");
+        removeRetiredDirectory(new java.io.File(activity.getFilesDir(),"local-models"));
+        removeRetiredDirectory(new java.io.File(activity.getCacheDir(),"trial-exports"));
+    }
+    private static void removeRetiredDirectory(java.io.File directory){
+        if(!directory.isDirectory())return;
+        try(java.util.stream.Stream<java.nio.file.Path> files=java.nio.file.Files.walk(directory.toPath())){
+            for(java.nio.file.Path path:files.sorted(Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList()))
+                java.nio.file.Files.deleteIfExists(path);
+        }catch(java.io.IOException|java.io.UncheckedIOException failure){
+            android.util.Log.w("NewStorage","Retired files could not be removed");
+        }
     }
     private Snapshot read(long id)throws Exception{
         Snapshot result=new Snapshot();result.pages=store.recommendationPages();
@@ -494,32 +514,12 @@ final class DiscoveryController implements AutoCloseable {
         result.rows=store.unread(result.rows);result.future=SourceFilter.apply(store.unpresented(result.rows,System.currentTimeMillis()),result.info==null?"all":result.info.optString("filter"));result.remaining=result.future.size();
         return result;
     }
-    private String selectionModelRevision;
     private long build(boolean latest)throws Exception{
-        return build(latest,Collections.emptyList());
-    }
-    private long build(boolean latest,List<FeedStore.Row> preserve)throws Exception{
-        long now=System.currentTimeMillis(),source=store.version("sources");JSONObject profile=store.profile(now);
-        List<FeedStore.Row> ordered=store.unread(CandidateOrder.arrange(store.candidates(RecommendationWindow.POOL_SIZE,0),profile.getJSONArray("feedback"),latest));
-        {
-            List<FeedStore.Row> chronological=latest?new ArrayList<>(ordered):Collections.emptyList();
-            ordered.sort(Comparator.comparing(row->row.eventId));
-            SemanticOrder.Profile interests=new SemanticOrder.Profile(profile.getJSONArray("feedback"));
-            Map<String,float[]> vectors=new HashMap<>();
-            if(selectionModelRevision==null)try{selectionModelRevision=new ModelFiles(activity).revision();}catch(Exception unavailable){selectionModelRevision="";}
-            if(!selectionModelRevision.isEmpty()){
-                Map<String,String> inputs=new HashMap<>();for(SemanticOrder.Sample sample:interests.samples)inputs.put(sample.key,sample.text);
-                for(FeedStore.Row row:ordered)inputs.put(SemanticOrder.key(row.candidate.modelText()),row.candidate.modelText());
-                android.database.sqlite.SQLiteDatabase db=store.getWritableDatabase();db.beginTransaction();try{
-                    for(String key:inputs.keySet()){float[] vector=store.vector(FeedStore.vectorKey(key,selectionModelRevision,"wordpiece-v1"),now);if(vector!=null)vectors.put(key,vector);}db.setTransactionSuccessful();
-                }finally{db.endTransaction();}
-            }
-            ordered=store.selectRecommendations(SemanticOrder.fuse(SemanticOrder.rank(ordered,interests,vectors),Collections.emptyMap(),interests.platforms),now);
-            if(latest)ordered=CandidateOrder.preserveVisibleOrder(ordered,chronological);
-        }
-        if(!latest&&preserve.isEmpty())ordered=FeedSourceBalance.spread(ordered);
-        if(!preserve.isEmpty())ordered=CandidateOrder.preserveVisibleGroups(ordered,preserve,profile.getJSONArray("feedback"));
-        return store.commitRanking(source,profile.getLong("version"),now,latest?"newest":new PlatformPreference(profile.getJSONArray("feedback")).empty()?"cold":"platform",sourceFilter,ordered);
+        long now=System.currentTimeMillis(),source=store.version("sources");
+        List<FeedStore.Row> ordered=store.unread(CandidateOrder.arrange(store.candidates(RecommendationWindow.POOL_SIZE,0),latest));
+        ordered=store.selectRecommendations(ordered,now);
+        if(!latest)ordered=FeedSourceBalance.spread(ordered);
+        return store.commitRanking(source,now,latest?"newest":"cold",sourceFilter,ordered);
     }
     private void accept(Snapshot next,boolean keepAnchor){accept(next,keepAnchor,()->{});}
     private void accept(Snapshot next,boolean keepAnchor,Runnable drawn){
@@ -527,7 +527,7 @@ final class DiscoveryController implements AutoCloseable {
             if(expireRefreshAdmissionIfDue())return;
             admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};
             if(autoRefresh&&next.info!=null){
-                cancelRecommendation();
+
                 admission=next;admissionAnchor=false;afterAdmission=drawn;refreshAdmission=true;
                 if(refreshAdmissionStarted==0){
                     refreshAdmissionStarted=SystemClock.elapsedRealtime();
@@ -577,7 +577,7 @@ final class DiscoveryController implements AutoCloseable {
         // Only the page selected by admission may be displayed from this snapshot.
         if(!next.admittedKeys.isEmpty())eligible.removeIf(row->!next.admittedKeys.contains(FeedReadiness.key(row.candidate)));
         rows=FeedBatch.first(eligible,listener.feedCapacity(eligible));
-        visibleMode=next.info.optString("mode");newest="newest".equals(visibleMode);visibleSourceVersion=next.info.optLong("sourceVersion");visibleProfileVersion=next.info.optLong("profileVersion");
+        visibleMode=next.info.optString("mode");newest="newest".equals(visibleMode);visibleSourceVersion=next.info.optLong("sourceVersion");
         List<Item> publishedItems=new ArrayList<>();for(FeedStore.Row row:rows)publishedItems.add(row.candidate.readerItem());
         if(ReaderStartup.pending())deferredPublication=publishedItems;
         else ArticleSessionSnapshot.run(()->new ArticleDiskCache(activity).publishItems(publishedItems));
@@ -587,18 +587,15 @@ final class DiscoveryController implements AutoCloseable {
         pending=0;long accepted=snapshot;boolean balanced="all".equals(sourceFilter)&&!newest;List<FeedStore.Row> delivered=new ArrayList<>(rows);work(()->{store.activateSnapshot(accepted);store.recordPresentation(delivered,System.currentTimeMillis(),balanced);return null;},ignored->{});
         listener.feed(Collections.unmodifiableList(rows),position,offset,newest);exhausted(next.remaining<=rows.size());state();
         viewport(position);
-        if(reserveProfile!=visibleProfileVersion)reserve.clear();reserve.accepted(rows);reserveProfile=visibleProfileVersion;reserve.stage(availableBodies(next.future),sourceFilter);
+        if(reserveSourceVersion!=visibleSourceVersion)reserve.clear();reserve.accepted(rows);reserveSourceVersion=visibleSourceVersion;reserve.stage(availableBodies(next.future),sourceFilter);
         cacheAcceptedBatch(explicitRefreshRunning);
-    }
-    private void prepare(boolean apply){
-        prepare(apply,false);
     }
     private void finishCollectedSupply(){
         int generation=feedGeneration;
         work(()->{
             Snapshot latest=new Snapshot();latest.id=store.latestSnapshot();latest.info=store.snapshotInfo(latest.id);
-            long profile=store.profile(System.currentTimeMillis()).getLong("version"),source=store.version("sources");
-            if(latest.info!=null&&(latest.info.optLong("sourceVersion")!=source||latest.info.optLong("profileVersion")!=profile))latest.info=null;
+            long source=store.version("sources");
+            if(latest.info!=null&&latest.info.optLong("sourceVersion")!=source)latest.info=null;
             return latest;
         },latest->{
             if(generation!=feedGeneration||!foreground||loading)return;
@@ -613,20 +610,15 @@ final class DiscoveryController implements AutoCloseable {
             // An earlier partial batch may already represent every committed
             // source. Reuse it; a final failure is not a new content update.
             if(latest.id!=snapshot){pending=latest.id;stageReserve(pending);if(rows.isEmpty())applyPending(false);else{state();viewport(viewport);}}
-            scheduleRecommendation(false);
+
         });
     }
-    private void prepare(boolean apply,boolean retainOrder){
+    private void prepare(boolean apply){
         if(apply&&admission!=null){finishFirstScreenAdmission();admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};}
         if(!apply&&admission!=null){bodySupplyQueued=true;return;}
         if(!apply&&explicitRefreshRunning){main.removeCallbacks(partialSupply);main.postDelayed(partialSupply,250);return;}
-        cancelBodySupply();readInterestSetup();
-        // A rebuilt neutral snapshot needs semantic ordering again, even when
-        // switching back from chronological mode with unchanged data versions.
-        completedSource=-1;completedProfile=-1;
-        cancelRecommendation();boolean latest=newest;int generation=++feedGeneration;pending=0;
-        List<FeedStore.Row> preserve=retainOrder?new ArrayList<>(allRows):Collections.emptyList();
-        work(()->{long id=build(latest,preserve);return id>0?read(id):new Snapshot();},next->{
+        cancelBodySupply();boolean latest=newest;int generation=++feedGeneration;pending=0;
+        work(()->{long id=build(latest);return id>0?read(id):new Snapshot();},next->{
             if(next.info==null||generation!=feedGeneration)return;
             if(apply){
                 Set<String> allowed=new HashSet<>();for(FeedStore.Row row:next.rows)allowed.add(row.candidate.id);
@@ -634,12 +626,12 @@ final class DiscoveryController implements AutoCloseable {
                 List<FeedStore.Row> future=new ArrayList<>();for(FeedStore.Row row:allRows)if(allowed.contains(row.candidate.id))future.add(row);allRows=future;
                 if(!rows.equals(retained)){rows=retained;position=Math.min(position,Math.max(0,rows.size()-1));listener.feed(Collections.unmodifiableList(rows),position,offset,newest);}
             }
-            pending=next.id;stageReserve(pending);if(apply||rows.isEmpty())applyPending(apply);else{state();viewport(viewport);}scheduleRecommendation(false);
+            pending=next.id;stageReserve(pending);if(apply||rows.isEmpty())applyPending(apply);else{state();viewport(viewport);}
         });
     }
     private List<FeedStore.Row> refreshPlan(String filter){
         List<FeedStore.Row> plan=reserve.plan(filter);
-        if(plan.size()<2)return plan;
+        if(plan.size()<2||"all".equals(filter)&&!newest)return plan;
         Set<String> cached=new HashSet<>();
         long now=System.currentTimeMillis();
         ArticleSessionSnapshot.run(()->{
@@ -709,7 +701,7 @@ final class DiscoveryController implements AutoCloseable {
             // instead of computing the old pool then repeating the whole action.
             long latestId=store.latestSnapshot();JSONObject info=latestId>id?store.snapshotInfo(latestId):null;
             if(info!=null&&filter.equals(info.optString("filter"))&&latest=="newest".equals(info.optString("mode"))
-                    &&info.optLong("sourceVersion")==store.version("sources")&&info.optLong("profileVersion")==store.profile(System.currentTimeMillis()).getLong("version"))prepared.snapshot=latestId;
+                    &&info.optLong("sourceVersion")==store.version("sources"))prepared.snapshot=latestId;
             try{return ArticleProgressPreparation.read(store,prepared.snapshot,System.currentTimeMillis());}catch(Exception unavailable){return prepared;}
         },prepared->{
             if(request!=explicitRefreshEpoch)return;
@@ -721,7 +713,7 @@ final class DiscoveryController implements AutoCloseable {
         });
     }
     private void refreshWithProgress(long request,int generation,long capturedPending,long id,boolean collect,String filter,boolean latest,int attempt,ArticleProgressBinding.CacheContext context,long progressGeneration,Map<String,ArticleProgressBinding.Scope> progressScopes,List<ArticleFollowupEvidence.Proof> followups){
-        List<FeedStore.Row> preferred=refreshPlan(filter);long plannedProfile=reserveProfile;
+        List<FeedStore.Row> preferred=refreshPlan(filter);long plannedSourceVersion=reserveSourceVersion;
         work(()->{
             try{
                 if(progressGeneration!=progressEpoch||!context.current())return new Snapshot();
@@ -734,7 +726,7 @@ final class DiscoveryController implements AutoCloseable {
                 if(refreshed<0){long rebuilt=build(latest);if(rebuilt>0)refreshed=store.refreshSnapshot(rebuilt,filter,System.currentTimeMillis(),lookup);}
                 if(refreshed>0&&!preferred.isEmpty()){
                     JSONObject info=store.snapshotInfo(refreshed);
-                    if(info!=null&&info.optLong("profileVersion")==plannedProfile){long promoted=store.promoteReserve(refreshed,filter,preferred,System.currentTimeMillis());if(promoted>0)refreshed=promoted;}
+                    if(info!=null&&info.optLong("sourceVersion")==plannedSourceVersion){long promoted=store.promoteReserve(refreshed,filter,preferred,System.currentTimeMillis());if(promoted>0)refreshed=promoted;}
                 }
                 return autoRefresh?read(refreshed):completeNextPage(refreshed,filter,latest);
             }catch(Exception failure){return new Snapshot();}
@@ -803,10 +795,10 @@ final class DiscoveryController implements AutoCloseable {
         long id=pending;int generation=feedGeneration;if(id<=0)return;
         work(()->{
             Snapshot next=read(id);
-            long profile=store.profile(System.currentTimeMillis()).getLong("version"),source=store.version("sources");
-            // Commit-time validation alone is insufficient: feedback or source
+            long source=store.version("sources");
+            // Commit-time validation alone is insufficient: source
             // collection may advance while the user keeps browsing the old list.
-            if(next.info!=null&&(next.info.optLong("profileVersion")!=profile||next.info.optLong("sourceVersion")!=source))next.info=null;
+            if(next.info!=null&&next.info.optLong("sourceVersion")!=source)next.info=null;
             return next;
         },value->{
             if(generation!=feedGeneration)return;
@@ -814,49 +806,15 @@ final class DiscoveryController implements AutoCloseable {
             // read. Consume the current pending identity instead of letting
             // the old accept (or stale-version rebuild) discard that result.
             if(pending!=id){if(pending>0)applyPending(keepAnchor);return;}
-            if(value.info==null){pending=0;if(modelRepair==null)recommendationStatus(RecommendationState.Phase.IDLE,"来源或偏好已更新，旧结果未应用；正在准备最新结果");prepare(false);state();return;}
+            if(value.info==null){pending=0;prepare(false);state();return;}
             accept(value,keepAnchor);
         });
     }
-    void sort(boolean newest){cacheWindow.reset();this.newest=newest;prepare(true);}
     String sourceFilter(){return SourceFilter.source(sourceFilter);}
-    JSONObject trialSnapshot(){try{return RecommendationTrialStore.freeze(new ArrayList<>(rows),snapshot,visibleSourceVersion,visibleProfileVersion,sourceFilter,visibleMode,System.currentTimeMillis());}catch(org.json.JSONException failure){throw new IllegalStateException(failure);}}
-    void cancelTrialComparison(){if(trialFailure!=null)cancelRecommendation();}
-    private long trialAppEpoch()throws Exception{return activity.getPackageManager().getPackageInfo(activity.getPackageName(),0).lastUpdateTime;}
-    void prepareProspectiveTrial(Consumer<JSONObject> success,Consumer<String> failure){
-        cancelBodySupply();
-        if(closed||!ready||!foreground||loading||modelRepair!=null){failure.accept("请等来源更新完成后再试。");return;}
-        work(()->{try{return store.evaluationBaseline(System.currentTimeMillis(),new ModelFiles(activity).revision(),trialAppEpoch());}
-            catch(IllegalArgumentException error){return new JSONObject().put("error",error.getMessage());}},value->{if(value.has("error"))failure.accept(value.optString("error"));else success.accept(value);});
-    }
-    void trialComparison(Consumer<RecommendationComparison> success,Consumer<String> failure){trialComparison(null,success,failure);}
-    void trialComparison(JSONObject baseline,Consumer<RecommendationComparison> success,Consumer<String> failure){
-        if(closed||!ready||!foreground||loading||modelRepair!=null){failure.accept("请等来源更新完成后再试。");return;}
-        String restriction=RecommendationPolicy.restriction(activity);if(!restriction.isEmpty()){failure.accept(restriction);return;}
-        pausePreload();cancelRecommendation();trialFailure=failure;long epoch=recommendationEpoch;
-        recommendationStatus(RecommendationState.Phase.RUNNING,"正在准备本轮对比");
-        work(()->{RankingInput input=new RankingInput();JSONObject profile=store.profile(System.currentTimeMillis());input.profile=profile.getLong("version");input.source=store.version("sources");input.interests=new SemanticOrder.Profile(profile.getJSONArray("feedback"));List<FeedStore.Row> available=CandidateOrder.forModels(store.candidates(RecommendationWindow.POOL_SIZE,0),profile.getJSONArray("feedback"));try{input.rows=baseline==null?new ArrayList<>(available.subList(0,Math.min(100,available.size()))):store.evaluationCandidates(baseline,System.currentTimeMillis(),new ModelFiles(activity).revision(),trialAppEpoch());if(!input.rows.isEmpty())input.learning=store.comparisonLearning(input.rows,System.currentTimeMillis(),input.profile,input.source);}catch(IllegalArgumentException error){input.error=error.getMessage();input.rows=Collections.emptyList();}return input;},input->{
-            if(epoch!=recommendationEpoch||trialFailure==null||!foreground)return;
-            if(input.rows.isEmpty()||input.interests.empty()){trialFailure=null;recommendationStatus(RecommendationState.Phase.IDLE,"本轮对比尚未准备");failure.accept(input.error!=null?input.error:input.rows.isEmpty()?(baseline==null?"请先刷新来源获取热门内容。":"准备之后还没有足够的新话题，请刷新来源后再试。旧话题和本组已评价候选不会重复加入。"):"请先选择一些想多看或少看的内容，再开始对比。");return;}
-            RecommendationComparison[] captured={null};
-            recommendation=new LocalRecommendation(activity,store,storage,input.rows,input.interests,feedGeneration,input.profile,input.source,new LocalRecommendation.Listener(){
-                public void status(String message){if(epoch==recommendationEpoch)recommendationStatus(RecommendationState.Phase.RUNNING,message);}
-                public void comparison(RecommendationComparison value){captured[0]=value;}
-                public void complete(List<FeedStore.Row> ordered,boolean semantic,int encoded,int total,int refined,String status){
-                    if(epoch!=recommendationEpoch||trialFailure==null)return;recommendation=null;
-                    if(captured[0]==null){trialFailure=null;recommendationStatus(RecommendationState.Phase.PAUSED,status);failure.accept("本轮计算尚未完成，已保留计算缓存，可以稍后重试。");return;}
-                    work(()->store.version("sources")==input.source&&store.profile(System.currentTimeMillis()).getLong("version")==input.profile,current->{
-                        if(epoch!=recommendationEpoch||trialFailure==null||!foreground)return;trialFailure=null;recommendationStatus(RecommendationState.Phase.IDLE,"本轮对比已结束，当前阅读列表保留");
-                        if(current){try{RecommendationComparison value=captured[0].withLearning(input.learning,System.currentTimeMillis());success.accept(baseline==null?value:value.withProtocol(baseline));}catch(IllegalArgumentException error){failure.accept(error.getMessage());}}else failure.accept("来源或偏好刚刚变化，请重新开始对比。");
-                    },()->epoch==recommendationEpoch&&trialFailure!=null&&foreground);
-                }
-            });recommendation.requestComparison().start();
-        },()->epoch==recommendationEpoch&&trialFailure!=null&&foreground);
-    }
     int recommendationPages(){return recommendationPages;}
     void setRecommendationPages(int pages){
         RecommendationWindow.sizeForPages(pages);
-        cancelExplicitRefresh();finishFirstScreenAdmission();pausePreload();cancelRecommendation();
+        cancelExplicitRefresh();finishFirstScreenAdmission();pausePreload();
         admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};
         reserveRequest++;feedGeneration++;pending=0;
         work(()->store.setRecommendationPages(pages),changed->{
@@ -874,26 +832,12 @@ final class DiscoveryController implements AutoCloseable {
     private int windowSize(){return RecommendationWindow.sizeForPages(recommendationPages);}
     private int warmupLimit(){return Math.min(FeedReserve.CAPACITY,
             Math.max(windowSize(),admission==null?FeedBatch.SIZE:2*FeedBatch.SIZE));}
-    void filterSource(String selected){
-        cacheWindow.reset();
-        filterSelection(selected);
-    }
-    private void filterSelection(String selected){
-        String filter=SourceFilter.source(selected);if(filter.equals(sourceFilter))return;
-        pausePreload();cancelRecommendation();sourceFilter=filter;int generation=++feedGeneration;pending=0;
-        List<FeedStore.Row> frozen=new ArrayList<>(allRows);String mode=visibleMode;long source=visibleSourceVersion,profile=visibleProfileVersion;
-        anchor="";position=0;offset=0;
-        work(()->store.commitRanking(source,profile,System.currentTimeMillis(),mode,filter,frozen),id->{
-            if(generation!=feedGeneration)return;if(id<0){prepare(true);return;}pending=id;applyPending(false);
-        });
-    }
     void start(){
         if(foreground)return;
         // Returning from an article updates read styling, not membership or order.
         // The next explicit refresh applies the durable unread filter.
         foreground=true;interacting=false;cacheAction();tryAdmission();armPoolUpdate();maybeStart();viewport(viewport);cacheAcceptedBatch(false);
-        String restriction=RecommendationPolicy.restriction(activity);if(!restriction.isEmpty())recommendationStatus(RecommendationState.Phase.PAUSED,restriction);
-        if(ready){scheduleRecommendation(false);readSources();work(()->new long[]{store.version("sources"),store.profile(System.currentTimeMillis()).getLong("version")},versions->{if(versions[0]!=visibleSourceVersion||versions[1]!=visibleProfileVersion)prepare(false);});}
+        if(ready){readSources();work(()->store.version("sources"),version->{if(version!=visibleSourceVersion)prepare(false);});}
     }
     private void maybeStart(){
         if(ReaderStartup.pending()||!ready||!foreground||autoStarted||!autoRefresh||states.isEmpty())return;autoStarted=true;
@@ -904,12 +848,12 @@ final class DiscoveryController implements AutoCloseable {
     void readerReady(){if(!closed){
         ArticleSessionSnapshot.run(()->{if(deferredPublication!=null){new ArticleDiskCache(activity).publishItems(deferredPublication);deferredPublication=null;}});
         tryAdmission();if(admission!=null&&!admissionCommitting)restoreAdmission();
-        maybeStart();viewport(viewport);cacheAcceptedBatch(false);scheduleRecommendation(false);
+        maybeStart();viewport(viewport);cacheAcceptedBatch(false);
     }}
     void refresh(){refresh(HotSourceCatalog.HOT);}
-    void refresh(Collection<Source> targets){if(!ready||!foreground)return;cacheAction();lastPoolRefresh=SystemClock.elapsedRealtime();armPoolUpdate();main.removeCallbacks(partialSupply);feedGeneration++;pending=0;pausePreload();cancelRecommendation();loading=true;state();collector.refresh(targets);}
-    void retryBrowser(Source source){if(!ready||!foreground)return;main.removeCallbacks(partialSupply);feedGeneration++;pending=0;pausePreload();cancelRecommendation();loading=true;state();collector.retryInBrowser(source);}
-    void stop(){if(!foreground)return;main.removeCallbacks(poolUpdate);reserveRequest++;progressEpoch++;cancelExplicitRefresh();if(firstScreenAdmissionStarted>=0){finishFirstScreenAdmission();admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};}cacheWindow.stop();foreground=false;cacheBatchKey="";cancelBodySupply();prefetchBudget.clear();stopCachePolicy();main.removeCallbacks(expirePrefetch);main.removeCallbacks(partialSupply);feedGeneration++;pending=0;pausePreload();cancelRepair();cancelRecommendation();collector.cancel();loading=false;state();persistAnchor();}
+    void refresh(Collection<Source> targets){if(!ready||!foreground)return;cacheAction();lastPoolRefresh=SystemClock.elapsedRealtime();armPoolUpdate();main.removeCallbacks(partialSupply);feedGeneration++;pending=0;pausePreload();loading=true;state();collector.refresh(targets);}
+    void retryBrowser(Source source){if(!ready||!foreground)return;main.removeCallbacks(partialSupply);feedGeneration++;pending=0;pausePreload();loading=true;state();collector.retryInBrowser(source);}
+    void stop(){if(!foreground)return;main.removeCallbacks(poolUpdate);reserveRequest++;progressEpoch++;cancelExplicitRefresh();if(firstScreenAdmissionStarted>=0){finishFirstScreenAdmission();admission=null;admissionEpoch++;admissionCommitting=false;afterAdmission=()->{};}cacheWindow.stop();foreground=false;cacheBatchKey="";cancelBodySupply();prefetchBudget.clear();stopCachePolicy();main.removeCallbacks(expirePrefetch);main.removeCallbacks(partialSupply);feedGeneration++;pending=0;pausePreload();collector.cancel();loading=false;state();persistAnchor();}
     void remember(int position,int offset){this.position=position;this.offset=offset;anchor=position>=0&&position<rows.size()?rows.get(position).eventId:"";}
     private void persistAnchor(){long id=snapshot;String value=anchor;int y=offset;if(id>0)work(()->{store.anchor(id,value,y);return null;},ignored->{});}
     private void state(){listener.state(loading||admission!=null,pending>0);}
@@ -925,41 +869,13 @@ final class DiscoveryController implements AutoCloseable {
                 &&state.optLong("lastSuccessAt")<now-FeedReserve.UPDATE_MS)refresh(Collections.singletonList(source));
     }
     void readSources(){work(()->{Map<Source,JSONObject> result=new EnumMap<>(Source.class);for(Source source:HotSourceCatalog.HOT)result.put(source,store.sourceState(source));return result;},value->{states=value;listener.sources(value);maybeStart();});}
-    void enable(Source source,boolean enabled){pausePreload();cancelRecommendation();collector.cancel();loading=false;feedGeneration++;pending=0;work(()->{store.enable(source,enabled);return null;},ignored->{readSources();prepare(true);if(enabled)refresh(Collections.singletonList(source));});}
-    void feedback(FeedStore.Row row,String action){
-        pausePreload();
-        String id=UUID.randomUUID().toString();boolean enough="ENOUGH".equals(action),block="BLOCK".equals(action);feedGeneration++;pending=0;state();
-        cancelRecommendation();work(()->store.feedback(id,action,enough||block?"event":"sample",enough||block?EventTargets.capture(row,enough):CandidateOrder.versionTarget(row.candidate),System.currentTimeMillis(),null,row.candidate.modelText(),row.candidate.source),ignored->{prepare(true,enough||block);listener.error(block?"已屏蔽这条内容，可在反馈记录中撤销":"已记下，可在偏好中撤销");});
-    }
-    void platformFeedback(Source source,boolean more){
-        pausePreload();cancelRecommendation();feedGeneration++;pending=0;state();
-        work(()->store.feedback(UUID.randomUUID().toString(),more?"MORE":"LESS","source",source.name(),System.currentTimeMillis(),null,source.label,source),ignored->{prepare(true);listener.error("已记下"+source.label+"的平台偏好，可在反馈记录中撤销");});
-    }
-    void separate(FeedStore.Row row){cancelRecommendation();feedGeneration++;pending=0;String id=UUID.randomUUID().toString();String target=EventTargets.capture(row,false);work(()->store.feedback(id,"SEPARATE","event",target,System.currentTimeMillis(),null,row.candidate.title),ignored->{prepare(true,true);listener.error("已分开显示，可在反馈记录中撤销");});}
-    void feedbackHistory(Consumer<JSONArray> callback){work(()->store.activeFeedback(System.currentTimeMillis()),callback);}
-    void follow(String description,int days){
-        String sample=HotCandidate.clean(description,240);
-        if(sample.codePointCount(0,sample.length())<2){listener.error("请写下至少两个字的关注内容");return;}
-        if(days!=0&&days!=1&&days!=7&&days!=30)throw new IllegalArgumentException("Unsupported follow duration");
-        cancelRecommendation();feedGeneration++;pending=0;state();
-        long now=System.currentTimeMillis();Long expires=days==0?null:now+days*86_400_000L;
-        String id=UUID.randomUUID().toString();
-        work(()->store.feedback(id,"FOLLOW","sample",SemanticOrder.key(sample),now,expires,sample),ignored->{prepare(false);listener.error(days==0?"已添加长期关注，可在反馈记录中结束":"已关注 "+days+" 天，可在反馈记录中提前结束");});
-    }
-    void undo(String id){
-        cancelRecommendation();feedGeneration++;pending=0;
-        work(()->store.undo(id,System.currentTimeMillis()),ignored->{
-            prepare(true);listener.error("已撤销这条反馈");
-        });
-    }
-    void resetProfile(){cancelRecommendation();feedGeneration++;pending=0;work(()->{store.resetProfile();return null;},ignored->{prepare(true);listener.error("已重置偏好");});}
+    void enable(Source source,boolean enabled){pausePreload();collector.cancel();loading=false;feedGeneration++;pending=0;work(()->{store.enable(source,enabled);return null;},ignored->{readSources();prepare(true);if(enabled)refresh(Collections.singletonList(source));});}
     void clearRecommendationCache(){
         storageSpace=null;
         pausePreload();
-        cancelRecommendation();collector.cancel();loading=false;feedGeneration++;pending=0;state();
+        collector.cancel();loading=false;feedGeneration++;pending=0;state();
         work(()->{store.clearDerivedCache();return store.reclaimCacheSpace();},reclaimed->{
             anchor="";position=0;offset=0;readSources();prepare(true);
-            recommendationStatus(RecommendationState.Phase.IDLE,"推荐缓存已清理，刷新来源后可重新整理");
             listener.error(reclaimed?"推荐缓存已清理并释放存储空间":"推荐缓存已清理，部分存储空间暂未释放，可稍后重试");
         });
     }
@@ -972,40 +888,12 @@ final class DiscoveryController implements AutoCloseable {
             catch(Exception error){return false;}
         },cleared->{clearingBodies=false;listener.error(cleared?"阅读缓存已清理，阅读进度保留":"部分阅读缓存未能清理，可稍后重试");});
     }
-    String recommendationStatus(){return recommendationState.detail;}
-    private void recommendationStatus(RecommendationState.Phase phase,String detail){
-        if(closed||recommendationState.phase==phase&&recommendationState.detail.equals(detail))return;
-        recommendationState=new RecommendationState(phase,detail);listener.recommendationState(recommendationState);
-    }
-    void readInterestSetup(){work(()->store.needsInterestSetup(System.currentTimeMillis()),listener::interestSetup);}
-    List<HotCandidate> interestCandidates(){return InterestSetup.candidates(allRows);}
-    void finishInterestSetup(List<HotCandidate> candidates,Map<String,Boolean> choices){
-        pausePreload();cancelRecommendation();feedGeneration++;pending=0;
-        List<HotCandidate> frozen=new ArrayList<>(candidates);Map<String,Boolean> selected=new LinkedHashMap<>(choices);
-        work(()->{store.finishInterestSetup(frozen,selected,System.currentTimeMillis());return null;},ignored->{readInterestSetup();prepare(false);listener.error(selected.isEmpty()?"可以先浏览，随时在设置里选择兴趣":"已记录 "+selected.size()+" 条选择，可在反馈记录中撤销");});
-    }
-    void readLearningState(Consumer<Boolean> callback){work(store::readLearningEnabled,callback);}
-    void readLearning(boolean enabled){cancelRecommendation();feedGeneration++;pending=0;work(()->{store.readLearningEnabled(enabled,System.currentTimeMillis());return null;},ignored->{prepare(false);listener.error(enabled?"已开启阅读弱参考":"已关闭，并撤回阅读产生的弱参考");});}
     void storageStatus(Consumer<String> callback){work(()->DataStorageBudget.measure(activity.getDataDir()),value->callback.accept(value.description()));}
-    void repairModels(){
-        if(closed||!foreground||modelRepair!=null)return;
-        pausePreload();
-        cancelRecommendation();completedSource=-1;completedProfile=-1;
-        recommendationStatus(RecommendationState.Phase.REPAIRING,"正在校验离线模型，损坏的文件将从安装包恢复");listener.error(recommendationStatus());
-        long epoch=++repairEpoch;
-        modelRepair=maintenance.submit(()->{
-            String result;boolean success;try{new ModelFiles(activity).repair();result="离线模型校验完成，可继续整理";success=true;}
-            catch(Exception ex){result=Thread.currentThread().isInterrupted()?"模型校验已暂停，可稍后重试":"模型修复未完成，请检查存储空间后重试";success=false;}
-            String message=result;boolean repaired=success;main.post(()->{if(closed||epoch!=repairEpoch)return;modelRepair=null;recommendationStatus(repaired?RecommendationState.Phase.IDLE:RecommendationState.Phase.PAUSED,message);listener.error(message);});
-        });
-    }
-    private void cancelRepair(){repairEpoch++;if(modelRepair!=null){modelRepair.cancel(true);modelRepair=null;recommendationStatus(RecommendationState.Phase.PAUSED,"模型校验已暂停，可稍后重试");}}
-    void requestRecommendation(){cancelBodySupply();cancelRecommendation();completedSource=-1;completedProfile=-1;newest=false;feedGeneration++;scheduleRecommendation(true);}
     void interacting(boolean value){if(value!=interacting)cacheAction();interacting=value;if(value){
         // A short scroll must not repeatedly restart a slow source page. Finish
-        // the single in-flight body, but launch no new body/image/model work.
-        prefetchEpoch++;main.removeCallbacks(preparedImages);cancelPrefetchTick();imagePreloader.pause();preloader.finishWindow();cancelRecommendation();
-    }else{viewport(viewport);scheduleRecommendation(false);}}
+        // the single in-flight body, but launch no new body or image work.
+        prefetchEpoch++;main.removeCallbacks(preparedImages);cancelPrefetchTick();imagePreloader.pause();preloader.finishWindow();
+    }else{viewport(viewport);}}
     void scrollState(int state){if(state==0)cacheWindow.idle();else{if(state==android.widget.AbsListView.OnScrollListener.SCROLL_STATE_TOUCH_SCROLL&&explicitRefreshRunning)cancelExplicitRefresh();cacheWindow.gesture(state==2,SystemClock.elapsedRealtime());}interacting(state!=0);}
     void scrollViewport(int first,int count,int top){cacheWindow.viewport(first,top,SystemClock.elapsedRealtime());visibleCount=Math.max(1,count);viewport(first);}
     void exposed(Collection<String> events){
@@ -1020,7 +908,7 @@ final class DiscoveryController implements AutoCloseable {
             for(HotCandidate member:accepted){ArticleProgressBinding.Scope scope=scopes.get(member.id);if(scope!=null&&scope.current())try{history.presented(member.id,scope.key,at,System.currentTimeMillis());}catch(RuntimeException ignored){/* Exposure facts remain committed if derivative body storage fails. */}}
         }catch(RuntimeException ignored){/* Fail open as unseen; never invent feedback or retry in the background. */}});
     }
-    void feedPage(boolean value){if(value&&!feedPage)cacheAction();feedPage=value;armPoolUpdate();if(!value){progressEpoch++;cancelExplicitRefresh();pausePreload();cancelRecommendation();}else{tryAdmission();if(admission!=null&&!admissionCommitting)restoreAdmission();viewport(viewport);}}
+    void feedPage(boolean value){if(value&&!feedPage)cacheAction();feedPage=value;armPoolUpdate();if(!value){progressEpoch++;cancelExplicitRefresh();pausePreload();}else{tryAdmission();if(admission!=null&&!admissionCommitting)restoreAdmission();viewport(viewport);}}
     private void cacheAction(){
         if(closed||!foreground)return;
         prefetchBudget.action(SystemClock.elapsedRealtime());watchCachePolicy();
@@ -1122,7 +1010,7 @@ final class DiscoveryController implements AutoCloseable {
         return null;
     }
     private void queueBodySupply(){
-        if(closed||!foreground||trialFailure!=null||bodySupplyQueued)return;
+        if(closed||!foreground||bodySupplyQueued)return;
         bodySupplyQueued=true;main.postDelayed(preparedSupply,500);
     }
     private void flushBodySupply(){
@@ -1131,7 +1019,7 @@ final class DiscoveryController implements AutoCloseable {
     }
     private void cancelBodySupply(){bodySupplyQueued=false;main.removeCallbacks(preparedSupply);}
     private void pausePreload(){prefetchEpoch++;main.removeCallbacks(preparedImages);cancelPrefetchTick();imagePreloader.pause();preloader.pause();}
-    private void bodiesIdle(){imagePreloader.start();scheduleRecommendation(false);}
+    private void bodiesIdle(){imagePreloader.start();}
     private void prefetchWindow(){
         if(!canPrefetch())return;
         long epoch=prefetchEpoch;
@@ -1141,7 +1029,7 @@ final class DiscoveryController implements AutoCloseable {
             storageSpace=value;spaceCheckedAt=SystemClock.elapsedRealtime();startPrefetch();
         });
     }
-    private boolean canPrefetch(){return prefetchBudget.active(SystemClock.elapsedRealtime())&&!ReaderStartup.pending()&&trialFailure==null&&autoRefresh&&feedPage&&!closed&&foreground&&!interacting&&collector.allowsPrefetch()&&!clearingBodies&&modelRepair==null&&recommendation==null&&RecommendationPolicy.restriction(activity).isEmpty();}
+    private boolean canPrefetch(){return prefetchBudget.active(SystemClock.elapsedRealtime())&&!ReaderStartup.pending()&&autoRefresh&&feedPage&&!closed&&foreground&&!interacting&&collector.allowsPrefetch()&&!clearingBodies&&PrefetchPolicy.restriction(activity).isEmpty();}
     private void startPrefetch(){
         if(!canPrefetch()||storageSpace==null)return;
         if(!storageSpace.allowsPrefetch()){imagePreloader.pause();preloader.pause();return;}
@@ -1174,6 +1062,13 @@ final class DiscoveryController implements AutoCloseable {
         List<Item> bodyWindow=ArticleWarmupOrder.arrange(current,urgent?0:viewportSize,
                 next,future.subList(nextSize,future.size()),browser);
         List<Item> priority=urgent?new ArrayList<>(next):Collections.emptyList();
+        // A signed-in dynamic source can otherwise sit behind every native body
+        // in each rotated page and repeatedly lose the opportunity to prepare.
+        for(Item item:next){
+            if(item.source!=Source.ZHIHU)continue;
+            if(SourceSession.authenticatedZhihu(item.url)&&bodyWindow.remove(item))bodyWindow.add(0,item);
+            break;
+        }
         int imagePriority=current.size();
         if(listener.preparesTopics()){
             imagePriority-=current.stream().filter(TopicPreparation::supports).count();
@@ -1184,55 +1079,8 @@ final class DiscoveryController implements AutoCloseable {
         imagePreloader.offer(imageWindow,imagePriority);
         preloader.offer(bodyWindow,limit,true,priority);
     }
-    void memoryPressure(){cancelBodySupply();prefetchBudget.clear();stopCachePolicy();main.removeCallbacks(expirePrefetch);cancelRepair();suspendRecommendation("内存紧张，已暂停整理");}
-    void suspendRecommendation(String reason){pausePreload();cancelRecommendation();lastRecommendation=SystemClock.elapsedRealtime();recommendationStatus(RecommendationState.Phase.PAUSED,reason);}
-    private void cancelRecommendation(){recommendationEpoch++;main.removeCallbacks(recommend);if(recommendation!=null){recommendation.close();recommendation=null;}Consumer<String> interrupted=trialFailure;trialFailure=null;if(recommendationState.phase==RecommendationState.Phase.RUNNING)recommendationStatus(RecommendationState.Phase.PAUSED,"本次整理已暂停，当前列表仍可阅读");if(interrupted!=null)interrupted.accept("本轮对比已停止，已保存的计算缓存会保留。");}
-    private void scheduleRecommendation(boolean explicit){
-        main.removeCallbacks(recommend);if(closed||!ready||!foreground||interacting||newest||loading||admission!=null||modelRepair!=null||trialFailure!=null)return;
-        long delay=explicit?0:Math.max(800,lastRecommendation+15_000-SystemClock.elapsedRealtime());main.postDelayed(recommend,delay);
-    }
-    private static final class RankingInput {String error;JSONObject learning;long source,profile;List<FeedStore.Row> rows;SemanticOrder.Profile interests;}
-    private void beginRecommendation(){
-        if(ReaderStartup.pending()||closed||!feedPage||!foreground||interacting||newest||loading||bodySupplyQueued||modelRepair!=null||preloader.busy()||imagePreloader.busy()||trialFailure!=null)return;
-        String restriction=RecommendationPolicy.restriction(activity);if(!restriction.isEmpty()){recommendationStatus(RecommendationState.Phase.PAUSED,restriction);return;}
-        cancelRecommendation();int generation=feedGeneration;long epoch=recommendationEpoch;
-        work(()->{
-            // A cancelled request may still be waiting behind real storage work.
-            // Reject it before profile expiry/IO and before building model rows;
-            // the UI callback check alone only prevented stale publication.
-            if(epoch!=recommendationEpoch||generation!=feedGeneration)return null;
-            RankingInput input=new RankingInput();long now=System.currentTimeMillis();JSONObject profile=store.profile(now);
-            input.profile=profile.getLong("version");input.source=store.version("sources");
-            List<HotCandidate> candidates=store.candidates(RecommendationWindow.POOL_SIZE,0);
-            if(epoch!=recommendationEpoch||generation!=feedGeneration)return null;
-            input.interests=new SemanticOrder.Profile(profile.getJSONArray("feedback"));input.rows=CandidateOrder.forModels(candidates,profile.getJSONArray("feedback"));input.rows.sort(Comparator.comparing(row->row.eventId));return input;
-        },input->{
-            if(input==null||epoch!=recommendationEpoch||generation!=feedGeneration||!foreground||!feedPage||interacting||newest||closed||loading||preloader.busy()||imagePreloader.busy())return;
-            if(input.source==completedSource&&input.profile==completedProfile){recommendationStatus(RecommendationState.Phase.READY,"本轮结果已准备，可继续浏览或查看更新");return;}
-            if(input.rows.isEmpty()){recommendationStatus(RecommendationState.Phase.IDLE,"暂无可整理话题，请先刷新来源");return;}
-            lastRecommendation=SystemClock.elapsedRealtime();
-            imagePreloader.pause();
-            recommendation=new LocalRecommendation(activity,store,storage,input.rows,input.interests,generation,input.profile,input.source,new LocalRecommendation.Listener(){
-                public void status(String status){if(epoch==recommendationEpoch)recommendationStatus(RecommendationState.Phase.RUNNING,status);}
-                public void complete(List<FeedStore.Row> ordered,boolean semantic,int encoded,int total,int refined,String status){
-                    if(epoch!=recommendationEpoch||generation!=feedGeneration||!foreground||newest)return;
-                    boolean complete=recommendation!=null&&recommendation.fullyComputed();
-                    boolean continueAutomatically=recommendation!=null&&recommendation.canContinueAutomatically();
-                    String resources=recommendation==null?"":recommendation.resourceDescription();
-                    recommendation=null;String detail=status+" · 已缓存向量 "+encoded+"/"+total+"，本轮精排 "+refined+" 条\n"+resources;
-                    String filter=sourceFilter;
-                    work(()->store.commitRanking(input.source,input.profile,System.currentTimeMillis(),semantic?"personal":input.interests.platforms.empty()?"cold":"platform",filter,FeedSourceBalance.spread(store.selectRecommendations(ordered,System.currentTimeMillis(),semantic&&complete))),id->{
-                        if(epoch!=recommendationEpoch||generation!=feedGeneration||!foreground)return;
-                        if(id<0){recommendationStatus(RecommendationState.Phase.PAUSED,"来源或偏好已更新，当前列表保留，可继续整理");scheduleRecommendation(false);return;}
-                        if(complete){completedSource=input.source;completedProfile=input.profile;}pending=id;stageReserve(pending);recommendationStatus(complete?RecommendationState.Phase.READY:semantic?RecommendationState.Phase.PARTIAL:RecommendationState.Phase.PAUSED,detail);state();viewport(viewport);
-                        // Completion must not depend on a cache/layout callback renewing work.
-                        if(continueAutomatically)scheduleRecommendation(false);
-                    },()->epoch==recommendationEpoch&&foreground);
-                }
-            });recommendation.start();
-        },()->epoch==recommendationEpoch&&foreground);
-    }
+    void memoryPressure(){cancelBodySupply();prefetchBudget.clear();stopCachePolicy();main.removeCallbacks(expirePrefetch);pausePreload();}
     @Override public void close(){
-        if(closed)return;main.removeCallbacks(poolUpdate);reserveRequest++;progressEpoch++;cancelExplicitRefresh();cancelBodySupply();prefetchBudget.clear();stopCachePolicy();main.removeCallbacks(expirePrefetch);main.removeCallbacks(partialSupply);pausePreload();preloader.close();imagePreloader.close();cancelRepair();maintenance.shutdownNow();cancelRecommendation();persistAnchor();collector.close();closed=true;storage.execute(store::close);storage.shutdown();
+        if(closed)return;main.removeCallbacks(poolUpdate);reserveRequest++;progressEpoch++;cancelExplicitRefresh();cancelBodySupply();prefetchBudget.clear();stopCachePolicy();main.removeCallbacks(expirePrefetch);main.removeCallbacks(partialSupply);pausePreload();preloader.close();imagePreloader.close();persistAnchor();collector.close();closed=true;storage.execute(store::close);storage.shutdown();
     }
 }

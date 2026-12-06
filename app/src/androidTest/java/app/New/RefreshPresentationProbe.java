@@ -91,7 +91,7 @@ final class RefreshPresentationProbe {
         check(firstFrameContent.get()==1,"that same first frame contains the replacement headline in the actual first card view");
         ui(()->list.getViewTreeObserver().removeOnDrawListener(drawn));
         int[] after=reportPool("after-refresh");
-        check(after[0]==70-size&&after[1]==70&&after[2]==70,"refresh retains all seventy candidates and selected identities while its snapshot holds exactly the unshown remainder");
+        check(after[0]==70-size&&after[1]==70,"refresh retains all seventy candidates while its snapshot holds exactly the unshown remainder");
         int refreshedSize=onUi(()->fitsOneSwipe())?list.getCount():0;swipeUp();await("second batch bottom",()->!list.canScrollVertically(1));Thread.sleep(300);
         check(refreshedSize>0&&onUi(()->list.getCount()==refreshedSize),"the refreshed batch also fits one swipe without automatic pagination");
         DiscoveryActivity previous=home;DiscoveryController previousController=controller;
@@ -105,13 +105,13 @@ final class RefreshPresentationProbe {
             home=(DiscoveryActivity)replacement;controller=(DiscoveryController)field(home,"controller");list=(ListView)field(home,"list");serial=(ExecutorService)field(controller,"storage");store=(FeedStore)field(controller,"store");
             await("recreated home draws its bounded batch",()->home.hasWindowFocus()&&(boolean)field(controller,"ready")&&list.getChildCount()>0);
             int[] reopened=reportPool("after-recreate");
-            check(onUi(()->list.getCount()>0&&list.getCount()<20&&fitsOneSwipe()&&((List<?>)field(controller,"allRows")).size()==70-size)&&reopened[0]==70-size&&reopened[1]==70&&reopened[2]==70,"real activity recreation preserves the batch, every selected identity and the exact unshown remainder");
+            check(onUi(()->list.getCount()>0&&list.getCount()<20&&fitsOneSwipe()&&((List<?>)field(controller,"allRows")).size()==70-size)&&reopened[0]==70-size&&reopened[1]==70,"real activity recreation preserves the batch and the exact unshown remainder");
             check(onUi(()->!(boolean)field(previousController,"explicitRefreshRunning")&&field(previous,"refreshDraw")==null&&!(boolean)field(home,"refreshing")),"recreation cancels the old queued refresh and does not revive its animation in the new home");
         }finally{test.removeMonitor(monitor);release.countDown();}
     }
     private int[] reportPool(String label)throws Exception{
-        int[] facts=serial.submit(()->{try(android.database.Cursor c=store.getWritableDatabase().rawQuery("SELECT COUNT(*) FROM recommendation_window WHERE selected=1",null)){c.moveToFirst();return new int[]{store.snapshotInfo((long)field(controller,"snapshot")).getInt("count"),store.candidates(300,0).size(),c.getInt(0)};}}).get(5,TimeUnit.SECONDS);
-        report.append("POOL ").append(label).append(" snapshot=").append(facts[0]).append(" candidates=").append(facts[1]).append(" selected=").append(facts[2]).append(" controller=").append(((List<?>)field(controller,"allRows")).size()).append('\n');return facts;
+        int[] facts=serial.submit(()->new int[]{store.snapshotInfo((long)field(controller,"snapshot")).getInt("count"),store.candidates(300,0).size()}).get(5,TimeUnit.SECONDS);
+        report.append("POOL ").append(label).append(" snapshot=").append(facts[0]).append(" candidates=").append(facts[1]).append(" controller=").append(((List<?>)field(controller,"allRows")).size()).append('\n');return facts;
     }
     private void animationCase(long original)throws Exception{
         RefreshIndicatorDrawable indicator=(RefreshIndicatorDrawable)field(home,"refreshIndicator");android.widget.TextView button=(android.widget.TextView)field(home,"updates");
@@ -147,7 +147,7 @@ final class RefreshPresentationProbe {
         long current=(long)field(controller,"snapshot");List<FeedStore.Row> ranked=new ArrayList<>((List<FeedStore.Row>)field(controller,"allRows"));
         CountDownLatch gate=new CountDownLatch(1),entered=new CountDownLatch(1);long[] staged={0};
         ui(()->state(0,true));
-        serial.submit(()->{entered.countDown();try{gate.await(5,TimeUnit.SECONDS);org.json.JSONObject info=store.snapshotInfo(current);staged[0]=store.commitRanking(info.getLong("sourceVersion"),info.getLong("profileVersion"),System.currentTimeMillis(),info.getString("mode"),info.getString("filter"),ranked);home.runOnUiThread(()->state(staged[0],true));}catch(Exception e){throw new IllegalStateException(e);}});
+        serial.submit(()->{entered.countDown();try{gate.await(5,TimeUnit.SECONDS);org.json.JSONObject info=store.snapshotInfo(current);staged[0]=store.commitRanking(info.getLong("sourceVersion"),System.currentTimeMillis(),info.getString("mode"),info.getString("filter"),ranked);home.runOnUiThread(()->state(staged[0],true));}catch(Exception e){throw new IllegalStateException(e);}});
         if(!entered.await(3,TimeUnit.SECONDS))throw new IllegalStateException("queued rebuild gate");
         ui(()->((View)field(home,"updates")).performClick());gate.countDown();
         await("refresh adopts queued rebuild",()->!(boolean)field(controller,"explicitRefreshRunning")&&(long)field(controller,"snapshot")!=current);
@@ -161,7 +161,7 @@ final class RefreshPresentationProbe {
     @SuppressWarnings("unchecked") void run(){String database="test-ui-refresh-boundary-"+UUID.randomUUID()+".db";try{
         if(animation&&(!List.of("app.New.discoveryprobe","app.New.topicprobe").contains(test.getTargetContext().getPackageName())||!Build.MODEL.startsWith("sdk_gphone")))throw new IllegalStateException("Animation fixture requires isolated emulator");
         int count=pull||animation||batch?70:3;long now=System.currentTimeMillis();List<HotCandidate> items=new ArrayList<>();for(int n=0;n<count;n++)items.add(new HotCandidate(Source.THEPAPER,"https://www.thepaper.cn/newsDetail_forward_"+(99800000+n),"刷新展示边界受控中文话题"+n,"","",false,n+1,null,now));
-        try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){for(Source source:Source.values())seed.enable(source,source==Source.THEPAPER);seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),items,now);seed.finishInterestSetup(List.of(),Map.of(),now);}
+        try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){for(Source source:Source.values())seed.enable(source,source==Source.THEPAPER);seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),items,now);}
         home=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_database",database).putExtra("test_skip_fetch",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));controller=(DiscoveryController)field(home,"controller");list=(ListView)field(home,"list");serial=(ExecutorService)field(controller,"storage");store=(FeedStore)field(controller,"store");
         await("actual focused list",()->home.hasWindowFocus()&&(boolean)field(controller,"ready")&&!((List<?>)field(home,"feed")).isEmpty()&&list.getChildCount()>=3);ui(()->controller.interacting(true));List<FeedStore.Row> rows=new ArrayList<>((List<FeedStore.Row>)field(home,"feed"));long original=(long)field(controller,"snapshot");
         if(batch)batchCase(rows,original);else if(animation)animationCase(original);else if(pull){pullCase(rows,original);queuedRebuildCase();}else exposureCase(rows,original);

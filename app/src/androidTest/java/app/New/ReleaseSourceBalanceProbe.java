@@ -27,7 +27,7 @@ final class ReleaseSourceBalanceProbe {
     void run(){
         try{
             if(!"app.New".equals(test.getTargetContext().getPackageName())||!"PHY110".equals(Build.MODEL))throw new IllegalStateException("authorized ordinary phone only");
-            long feedback=scalar("SELECT COUNT(*) FROM feedback");
+
             home=test.startActivitySync(new Intent().setClassName("app.New","app.New.DiscoveryActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             ui(()->home.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
             long until=SystemClock.elapsedRealtime()+35000;while((active()==0||!idle())&&SystemClock.elapsedRealtime()<until)Thread.sleep(100);
@@ -51,7 +51,7 @@ final class ReleaseSourceBalanceProbe {
             JSONObject body=new JSONObject();until=SystemClock.elapsedRealtime()+35000;
             do{WebView[] own={null};ui(()->own[0]=reading(reader.getWindow().getDecorView()));if(own[0]!=null){body=dom(own[0]);if(body.optInt("parts")>0&&body.optInt("chars")>300)break;}Thread.sleep(120);}while(SystemClock.elapsedRealtime()<until);
             check(body.optInt("parts")>0&&body.optInt("chars")>300&&!body.optBoolean("overflow"),"NYT real native reader renders prose without horizontal overflow: "+body);ui(reader::finish);reader=null;
-            check(feedback==scalar("SELECT COUNT(*) FROM feedback"),"verification generated no taste feedback");
+
         }catch(Throwable error){failures++;report.append("ERROR ").append(error).append('\n');}
         finally{ui(()->{if(reader!=null)reader.finish();if(home!=null)home.finish();});}
         report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');Bundle out=new Bundle();out.putString("stream",report.toString());test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,out);

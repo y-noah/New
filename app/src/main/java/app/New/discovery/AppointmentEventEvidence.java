@@ -53,7 +53,7 @@ final class AppointmentEventEvidence {
                 if(decision!=EventClaimEvidence.Decision.CANDIDATE&&decision!=EventClaimEvidence.Decision.ALREADY_GROUPED){valid=false;break;}
             }
             if(!valid)continue;
-            // Co-observed evidence only; captured member IDs retain feedback.
+            // All sources must have observed the same appointment on the same day.
             long day=Math.floorDiv(members.get(0).candidate.observedAt+8*3600_000L,86_400_000L);
             for(EventClaimEvidence.Prepared entry:members)if(Math.floorDiv(entry.candidate.observedAt+8*3600_000L,86_400_000L)!=day){valid=false;break;}
             if(!valid)continue;String identity="group-"+HotCandidate.hash(VERSION+"\n"+family.getKey()+"\n"+day);

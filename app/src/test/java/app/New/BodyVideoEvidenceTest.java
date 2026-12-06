@@ -21,7 +21,7 @@ public class BodyVideoEvidenceTest {
         HotCandidate video=new HotCandidate(before.source,before.originalUrl,before.title,before.snippet,before.rawHeat,true,before.sourceRank,null,100,ContentLanguage.Body.UNKNOWN,"",0,200);
         HotCandidate restored=HotCandidate.fromJson(video.json());assertEquals(200,restored.videoEvidenceAt);assertTrue(restored.video);assertEquals(before.textHash,restored.textHash);assertEquals(before.id,restored.id);
         org.json.JSONObject old=video.json();old.remove("videoEvidenceAt");assertEquals(0,HotCandidate.fromJson(old).videoEvidenceAt);
-        assertTrue(CandidateOrder.arrange(java.util.List.of(restored),new org.json.JSONArray(),false).isEmpty());
+        assertTrue(CandidateOrder.arrange(java.util.List.of(restored),false).isEmpty());
     }
     private static Document prose(String label){
         Document d=new Document();d.url="https://bbs.hupu.com/123.html";Section main=new Section("main",label,false);main.blocks.add(new Block("text","完整的来源主帖内容".repeat(30)));d.sections.add(main);d.blocks.addAll(main.blocks);return d;
@@ -45,6 +45,6 @@ public class BodyVideoEvidenceTest {
     @Test public void negativeTypeWatermarkRoundTripsAndKeepsCandidateEligible()throws Exception{
         HotCandidate text=new HotCandidate(Source.HUPU,"https://bbs.hupu.com/123.html","中文图文主帖","","",false,1,null,100,ContentLanguage.Body.UNKNOWN,"",0,300);
         HotCandidate restored=HotCandidate.fromJson(text.json());assertFalse(restored.video);assertEquals(300,restored.videoEvidenceAt);assertEquals(text.textHash,restored.textHash);
-        assertEquals(1,CandidateOrder.arrange(java.util.List.of(restored),new org.json.JSONArray(),false).size());
+        assertEquals(1,CandidateOrder.arrange(java.util.List.of(restored),false).size());
     }
 }

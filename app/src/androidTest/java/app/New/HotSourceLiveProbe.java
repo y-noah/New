@@ -62,7 +62,7 @@ final class HotSourceLiveProbe {
             if(completed&&production&&sources.equals(HotSourceCatalog.HOT)&&errors.get()==0){
                 List<HotCandidate> collected=storage.submit(()->store.candidates(5000,0)).get(5,TimeUnit.SECONDS);
                 org.json.JSONArray pool=new org.json.JSONArray();for(HotCandidate candidate:collected)pool.put(candidate.json());
-                List<FeedStore.Row> neutral=CandidateOrder.arrange(collected,new org.json.JSONArray(),false);
+                List<FeedStore.Row> neutral=CandidateOrder.arrange(collected,false);
                 int groupedEntries=0,merged=0;for(FeedStore.Row row:neutral){groupedEntries+=row.entries.size();if(row.entries.size()>1)merged++;}
                 report.append("neutralTextCards=").append(neutral.size()).append(" eligibleEntries=").append(groupedEntries).append(" mergedCards=").append(merged).append("; algorithmic grouping, not human event labels\n");
                 org.json.JSONObject corpus=new org.json.JSONObject().put("schema",1).put("capturedAt",System.currentTimeMillis()).put("purpose","public hot candidates; no user preference labels").put("candidates",pool);

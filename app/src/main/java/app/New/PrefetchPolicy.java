@@ -1,4 +1,4 @@
-package app.New.ai;
+package app.New;
 
 import android.app.ActivityManager;
 import android.content.*;
@@ -6,8 +6,8 @@ import android.os.*;
 import java.util.function.Consumer;
 
 /** Public system signals only. No polling service, hidden temperature API or wakelock. */
-public final class RecommendationPolicy {
-    private RecommendationPolicy(){}
+final class PrefetchPolicy {
+    private PrefetchPolicy(){}
     public static final long MEMORY_RECOVERY_MS=30_000;
     private static volatile long memoryResumeAt;
     /** Process-wide admission guard; no timer or automatic restart on recovery. */
@@ -41,12 +41,12 @@ public final class RecommendationPolicy {
         @Override public void close(){if(closed)return;closed=true;if(registered){context.unregisterReceiver(receiver);registered=false;}if(thermalRegistered&&Build.VERSION.SDK_INT>=29){power.removeThermalStatusListener(thermal);thermalRegistered=false;}}
     }
     public static String restriction(Context context){
-        if(SystemClock.elapsedRealtime()<memoryResumeAt)return "内存恢复中，已暂停整理";
+        if(SystemClock.elapsedRealtime()<memoryResumeAt)return "内存恢复中，已暂停后台读取";
         PowerManager power=(PowerManager)context.getSystemService(Context.POWER_SERVICE);
-        if(power!=null){if(!power.isInteractive())return "屏幕关闭，已暂停整理";if(power.isPowerSaveMode())return "省电模式下暂缓整理";if(Build.VERSION.SDK_INT>=29&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_MODERATE)return "手机温度升高，已暂停整理";}
+        if(power!=null){if(!power.isInteractive())return "屏幕关闭，已暂停后台读取";if(power.isPowerSaveMode())return "省电模式下暂缓后台读取";if(Build.VERSION.SDK_INT>=29&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_MODERATE)return "手机温度升高，已暂停后台读取";}
         Intent battery=context.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        if(battery!=null){int level=battery.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),scale=battery.getIntExtra(BatteryManager.EXTRA_SCALE,100);if(level>=0&&scale>0&&100L*level/scale<20)return "电量较低，已暂停整理";}
-        ActivityManager manager=(ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();if(manager!=null){manager.getMemoryInfo(memory);if(memory.lowMemory)return "内存紧张，已暂停整理";}
+        if(battery!=null){int level=battery.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),scale=battery.getIntExtra(BatteryManager.EXTRA_SCALE,100);if(level>=0&&scale>0&&100L*level/scale<20)return "电量较低，已暂停后台读取";}
+        ActivityManager manager=(ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();if(manager!=null){manager.getMemoryInfo(memory);if(memory.lowMemory)return "内存紧张，已暂停后台读取";}
         return "";
     }
 }

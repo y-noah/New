@@ -49,14 +49,14 @@ final class ExplicitFeedCacheActionProbe {
 
             ui(this::clear);int before=calls;
             FeedStore store=(FeedStore)field(controller,"store");List<FeedStore.Row> rows=new ArrayList<>((List<FeedStore.Row>)field(controller,"allRows"));Collections.reverse(rows);
-            long passive=worker.submit(()->store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now+1,"cold","all",rows)).get(5,TimeUnit.SECONDS);
+            long passive=worker.submit(()->store.commitRanking(store.version("sources"),now+1,"cold","all",rows)).get(5,TimeUnit.SECONDS);
             // A passive collection result stages pending work. applyPending is
             // the presentation path used by explicit settings/refresh actions.
             ui(()->{publish(passive);controller.viewport(0);});
             check(onUi(()->(long)field(controller,"snapshot")==frozen),"unprepared passive snapshot cannot replace the visible list");
             Thread.sleep(1100);
             check(onUi(()->!active()&&calls==before),"automatic snapshot application and layout do not grant cache credit");
-            Collections.reverse(rows);long clicked=worker.submit(()->store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now+2,"cold","all",rows)).get(5,TimeUnit.SECONDS);
+            Collections.reverse(rows);long clicked=worker.submit(()->store.commitRanking(store.version("sources"),now+2,"cold","all",rows)).get(5,TimeUnit.SECONDS);
             ui(()->{clear();publish(clicked);((View)field(activity,"updates")).performClick();});
             check(onUi(this::active),"real update button grants a finite cache window after old credit was explicitly cleared");
             // Explicit presentation may commit a new identity to cool down
@@ -69,7 +69,7 @@ final class ExplicitFeedCacheActionProbe {
             // prefetch debounce. The old controller never launches under these callbacks.
             long waitStarted=SystemClock.elapsedRealtime(),end=waitStarted+15000;while(SystemClock.elapsedRealtime()<end&&onUi(()->calls==before)){ui(()->controller.viewport(0));Thread.sleep(100);}
             report.append("TRANSPORT_WAIT_MS ").append(SystemClock.elapsedRealtime()-waitStarted).append('\n');
-            ui(()->report.append("PREFETCH_AFTER_CLICK calls=").append(calls).append(" before=").append(before).append(" readerPending=").append(ReaderStartup.pending()).append(" interacting=").append(field(controller,"interacting")).append(" loading=").append(field(controller,"loading")).append(" recommendation=").append(field(controller,"recommendation")!=null).append(" collectorAllows=").append(((HotSourceCollector)field(controller,"collector")).allowsPrefetch()).append(" restriction=").append(app.New.ai.RecommendationPolicy.restriction(activity)).append("\n"));
+            ui(()->report.append("PREFETCH_AFTER_CLICK calls=").append(calls).append(" before=").append(before).append(" readerPending=").append(ReaderStartup.pending()).append(" interacting=").append(field(controller,"interacting")).append(" loading=").append(field(controller,"loading")).append(" recommendation=").append(field(controller,"recommendation")!=null).append(" collectorAllows=").append(((HotSourceCollector)field(controller,"collector")).allowsPrefetch()).append(" restriction=").append(PrefetchPolicy.restriction(activity)).append("\n"));
             check(onUi(()->calls>before),"accepted update starts new body transport without scrolling");
             int afterClick=calls;long expiry=SystemClock.elapsedRealtime()+((ActionPrefetchBudget)field(controller,"prefetchBudget")).remaining(SystemClock.elapsedRealtime())+1000;
             while(SystemClock.elapsedRealtime()<expiry){ui(()->controller.viewport(0));Thread.sleep(250);}

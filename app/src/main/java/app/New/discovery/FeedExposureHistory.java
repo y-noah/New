@@ -4,7 +4,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import java.util.*;
 
-/** Worker-owned, bounded presentation facts; never writes preference/model tables. */
+/** Worker-owned, bounded presentation and reading facts. */
 final class FeedExposureHistory {
     static final long TTL_MS=7L*24*60*60_000;
     static final int MAX_KEYS=10000,MAX_VISIBLE=64;

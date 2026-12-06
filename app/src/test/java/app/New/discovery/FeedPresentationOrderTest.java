@@ -22,9 +22,4 @@ public class FeedPresentationOrderTest {
         FeedStore.Row first=row(1),alternate=row(2),unseen=row(3);FeedStore.Row group=new FeedStore.Row(first.eventId,first.candidate,"",List.of(first.candidate,alternate.candidate));
         assertEquals(List.of(unseen,group),FeedPresentationOrder.arrange(List.of(group,unseen),Map.of(alternate.candidate.id,500L),1000));
     }
-    @Test public void deliveredPositiveCannotJumpAheadOfUnseenNeutralFromTheSameSource(){
-        FeedStore.Row liked=row(1).withInterestBand(0),unseen=row(2).withInterestBand(1),negative=row(3).withInterestBand(2);
-        assertEquals(List.of(unseen,liked,negative),FeedPresentationOrder.arrange(List.of(liked,unseen,negative),Map.of(liked.candidate.id,900L),1000));
-        assertEquals(List.of(liked,unseen,negative),FeedPresentationOrder.arrange(List.of(liked,unseen,negative),Collections.emptyMap(),1000));
-    }
 }

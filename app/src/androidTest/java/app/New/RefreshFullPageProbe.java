@@ -110,7 +110,7 @@ final class RefreshFullPageProbe {
     private long stageSnapshot(String database,List<FeedStore.Row> rows)throws Exception{
         try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
             long now=System.currentTimeMillis();
-            return store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),
+            return store.commitRanking(store.version("sources"),
                     now,"cold","all",rows);
         }
     }
@@ -142,9 +142,8 @@ final class RefreshFullPageProbe {
                     try{return visible(controller).equals(oldIds)&&!ReaderStartup.pending();}
                     catch(Exception failure){throw new IllegalStateException(failure);}
                 });
-                ui(()->controller.suspendRecommendation("受控刷新验证"));
                 Method read=DiscoveryController.class.getDeclaredMethod("read",long.class);read.setAccessible(true);
-                Method recover=DiscoveryController.class.getDeclaredMethod("recoverRefreshSupply");recover.setAccessible(true);
+                Method admit=DiscoveryController.class.getDeclaredMethod("tryAdmission");admit.setAccessible(true);
                 Method bodyScope=DiscoveryController.class.getDeclaredMethod("bodyScope",HotCandidate.class);bodyScope.setAccessible(true);
                 FeedReadiness readiness=(FeedReadiness)field(DiscoveryController.class,"readiness").get(controller);
                 prepare(activity,controller,readiness,bodyScope,new ArticleDiskCache(activity),cached);
@@ -156,9 +155,13 @@ final class RefreshFullPageProbe {
                 Field recovered=field(DiscoveryController.class,"refreshAdmissionRecovered");
                 ui(()->{
                     fixtureAdmission(controller,pending,false);
-                    // Exercise local recovery without timing synthetic disk writes or ranking setup.
+                    // Cross the real recovery threshold, then let the queued work settle
+                    // without spending the simulated deadline on the instrumentation fixture.
+                    refreshClock(controller,700);
+                    admit.invoke(controller);
+                    if(!recovered.getBoolean(controller))
+                        throw new IllegalStateException("Cold ranking did not start local recovery");
                     refreshClock(controller,-10_000);
-                    recover.invoke(controller);
                 });
                 if(cachedCount==FeedBatch.SIZE){
                     List<String> expected=cached.stream().map(row->row.candidate.id).toList();
@@ -317,10 +320,9 @@ final class RefreshFullPageProbe {
                     store.upsertSnapshot(source,store.beginRefresh(source),
                             all.stream().filter(candidate->candidate.source==source).toList(),now);
                 }
-                long profile=store.profile(now).getLong("version");
-                initialId=store.commitRanking(store.version("sources"),profile,now,"cold","all",old);
+                initialId=store.commitRanking(store.version("sources"),now,"cold","all",old);
                 store.activateSnapshot(initialId);
-                nextId=store.commitRanking(store.version("sources"),profile,now+1,"cold","all",incoming);
+                nextId=store.commitRanking(store.version("sources"),now+1,"cold","all",incoming);
             }
             activity=test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class)
                     .putExtra("test_skip_fetch",true).putExtra("test_database",database)
@@ -332,7 +334,6 @@ final class RefreshFullPageProbe {
                 catch(IllegalAccessException error){throw new IllegalStateException(error);}
             });
             List<String> oldIds=old.stream().map(row->row.eventId).toList();
-            ui(()->controller.suspendRecommendation("受控刷新验证"));
             check(visible(controller).equals(oldIds),"existing normal page starts with 15 unique rows");
 
             Method read=DiscoveryController.class.getDeclaredMethod("read",long.class);read.setAccessible(true);

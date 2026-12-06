@@ -16,7 +16,7 @@ final class ReadHistoryStressProbe {
     private long rebuild(FeedStore store,List<FeedStore.Row> candidates,long now)throws Exception{
         List<FeedStore.Row> selected=store.selectRecommendations(candidates,now);
         check(selected.size()<=RecommendationWindow.SIZE,"rebuild keeps the recommendation window bounded");
-        return store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"cold","all",FeedSourceBalance.spread(selected));
+        return store.commitRanking(store.version("sources"),now,"cold","all",FeedSourceBalance.spread(selected));
     }
     private void retainsOldReadFacts(String database,ArticleReadHistory history,long now){
         HotCandidate old=new HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/99009100",
@@ -72,7 +72,6 @@ final class ReadHistoryStressProbe {
                     long restoredId=rebuild(store,restored,at);store.activateSnapshot(restoredId);
                     check(all(store,restoredId).stream().noneMatch(r->consumed.contains(ArticleReadIdentity.key(r.candidate))),"round "+round+" cache clear and recollection do not restore read originals");
                 }
-                check(store.activeFeedback(at).length()==0,"round "+round+" no synthetic preferences from reads");
                 if(!batch.isEmpty())check(new ArticleReadHistory(test.getTargetContext(),database).seen(batch.get(0).candidate),"round "+round+" record survives new owner/cache clear");
                 maxMs=Math.max(maxMs,SystemClock.elapsedRealtime()-began);
                 if(round%20==19){Bundle progress=new Bundle();progress.putString("stream","mixed-source rounds="+(round+1)+" failures="+failures+"\n");test.sendStatus(0,progress);}

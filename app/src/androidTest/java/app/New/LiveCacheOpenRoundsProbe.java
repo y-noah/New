@@ -5,7 +5,6 @@ import android.content.*;
 import android.os.*;
 import android.webkit.WebView;
 import app.New.discovery.*;
-import app.New.ai.RecommendationPolicy;
 import java.io.*;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
@@ -47,7 +46,7 @@ final class LiveCacheOpenRoundsProbe {
     private String warmStatus(){
         List<FeedStore.Row> rows=batch();String[] status={""};ui(()->{
             int cached=0;for(FeedStore.Row row:rows)if(repo.cachedArticle(row.candidate.readerItem())!=null)cached++;
-            status[0]=" cached="+cached+" readerPending="+ReaderStartup.pending()+" preloaderBusy="+((ArticlePreloader)field(controller,"preloader")).busy()+" budgetMs="+((ActionPrefetchBudget)field(controller,"prefetchBudget")).remaining(SystemClock.elapsedRealtime())+" collecting="+field(controller,"loading")+" modelBusy="+(field(controller,"recommendation")!=null)+" foreground="+field(controller,"foreground")+" restriction="+RecommendationPolicy.restriction(home);
+            status[0]=" cached="+cached+" readerPending="+ReaderStartup.pending()+" preloaderBusy="+((ArticlePreloader)field(controller,"preloader")).busy()+" budgetMs="+((ActionPrefetchBudget)field(controller,"prefetchBudget")).remaining(SystemClock.elapsedRealtime())+" collecting="+field(controller,"loading")+" modelBusy="+(field(controller,"recommendation")!=null)+" foreground="+field(controller,"foreground")+" restriction="+PrefetchPolicy.restriction(home);
         });return status[0];
     }
     private Document cachedBody(Item item){
@@ -224,9 +223,9 @@ final class LiveCacheOpenRoundsProbe {
                 for(int n=0;n<Math.min(30,items.size());n++){Item item=items.get(n);if(!item.video&&UrlPolicy.belongs(source,item.url))pool.add(new HotCandidate(source,item.url,item.title,item.snippet,item.detail,false,item.hotRank>0?item.hotRank:n+1,item.publishedAt,observed,ContentLanguage.Body.UNKNOWN,item.sourceTag));}
             }
             if(pool.size()<FeedBatch.SIZE)throw new IOException("Insufficient live supply: "+pool.size());
-            try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){for(Source source:Source.values()){List<HotCandidate> subset=new ArrayList<>();for(HotCandidate item:pool)if(item.source==source)subset.add(item);seed.enable(source,!subset.isEmpty());if(!subset.isEmpty())seed.upsertSnapshot(source,seed.beginRefresh(source),subset,observed);}seed.finishInterestSetup(List.of(),Map.of(),observed);if(strict)seed.readLearningEnabled(false,observed);}
+            try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){for(Source source:Source.values()){List<HotCandidate> subset=new ArrayList<>();for(HotCandidate item:pool)if(item.source==source)subset.add(item);seed.enable(source,!subset.isEmpty());if(!subset.isEmpty())seed.upsertSnapshot(source,seed.beginRefresh(source),subset,observed);}}
             home=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_database",database).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));controller=(DiscoveryController)field(home,"controller");storage=(ExecutorService)field(controller,"storage");
-            emit("CONTEXT autoRefresh="+field(controller,"autoRefresh")+" restriction="+RecommendationPolicy.restriction(home));
+            emit("CONTEXT autoRefresh="+field(controller,"autoRefresh")+" restriction="+PrefetchPolicy.restriction(home));
             await("initial feed",()->(boolean)field(controller,"ready")&&!((List<?>)field(controller,"rows")).isEmpty(),15000);
             if(strict)runStrict();
             else for(int round=1;round<=roundCount;round++){

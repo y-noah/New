@@ -60,11 +60,4 @@ public class HotPoolSearchTest {
         assertEquals(0,HotPoolSearch.search(List.of(),"测试").poolSize);
         FeedStore.Row hit=row(1,"𠮷野家发布新品","");assertEquals(List.of(hit),HotPoolSearch.search(List.of(hit),"𠮷野家").rows);
     }
-    @Test public void explicitLookupIgnoresEnoughButHonorsBlocks()throws Exception{
-        HotCandidate enough=row(1,"芯片公司新公告","").candidate,blocked=row(2,"芯片行业新消息","").candidate;
-        JSONArray feedback=new JSONArray().put(new JSONObject().put("scope","event").put("action","ENOUGH").put("target",enough.id))
-            .put(new JSONObject().put("scope","event").put("action","BLOCK").put("target",blocked.id));
-        HotPoolSearch.Result result=HotPoolSearch.search(HotPoolSearch.pool(List.of(enough,blocked),feedback),"芯片");
-        assertEquals(1,result.rows.size());assertSame(enough,result.rows.get(0).candidate);assertEquals(2,feedback.length());
-    }
 }

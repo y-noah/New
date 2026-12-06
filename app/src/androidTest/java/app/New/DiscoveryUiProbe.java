@@ -30,13 +30,6 @@ final class DiscoveryUiProbe {
     private ListView list(){return (ListView)field(activity,"list");}
     private View find(View root,String text){if(root instanceof TextView&&(text.contentEquals(((TextView)root).getText())||text.contentEquals(root.getContentDescription()==null?"":root.getContentDescription())))return root;if(root instanceof ViewGroup)for(int n=0;n<((ViewGroup)root).getChildCount();n++){View result=find(((ViewGroup)root).getChildAt(n),text);if(result!=null)return result;}return null;}
     private void click(String label){ui(()->{if(label.equals("设置")){for(int n=0;n<3&&!"feed".equals(field(activity,"page"));n++)activity.onBackPressed();}View view=find(activity.getWindow().getDecorView(),label);if(view==null)throw new IllegalStateException("Button absent: "+label);view.performClick();});}
-    private void longPressCard(String title){
-        ui(()->{
-            View card=find(list(),title);
-            while(card!=null&&card!=list()&&!card.isLongClickable())card=(View)card.getParent();
-            if(card==null||card==list()||!card.performLongClick())throw new IllegalStateException("Card long press absent: "+title);
-        });
-    }
     private boolean sourceListed(Source source){
         ListAdapter adapter=list().getAdapter();
         for(int n=0;n<adapter.getCount();n++)if(find(adapter.getView(n,null,list()),source.label+" · "+source.category)!=null)return true;
@@ -78,7 +71,7 @@ final class DiscoveryUiProbe {
                 List<HotCandidate> candidates=new ArrayList<>();long now=System.currentTimeMillis();
                 for(int n=0;n<100;n++)candidates.add(new HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/990000"+n,"测试样本 "+(n+1)+" · 为什么城市树荫会影响夏季的体感温度？",n%3==0?"这是用于检查卡片排版、阅读返回和缓存位置的合成摘要。":"","",false,n+1,n==99?now-1000:null,now));
                 long revision=store.beginRefresh(Source.ZHIHU);store.upsertSnapshot(Source.ZHIHU,revision,candidates,now);
-                long id=store.commitRanking(store.version("sources"),store.version("profile"),now,"cold","all",CandidateOrder.arrange(candidates,new org.json.JSONArray(),false));store.activateSnapshot(id);store.anchor(id,candidates.get(anchorPosition).id,-8);
+                long id=store.commitRanking(store.version("sources"),now,"cold","all",CandidateOrder.arrange(candidates,false));store.activateSnapshot(id);store.anchor(id,candidates.get(anchorPosition).id,-8);
             }
             Intent intent=new Intent(instrumentation.getTargetContext(),DiscoveryActivity.class).putExtra("test_skip_fetch",true).putExtra("test_database",database).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK);
             activity=(DiscoveryActivity)instrumentation.startActivitySync(intent);track();await(()->rows().size()==FeedBatch.SIZE);instrumentation.waitForIdleSync();Thread.sleep(150);
@@ -95,87 +88,17 @@ final class DiscoveryUiProbe {
             if(reader!=null){check(((Item)field(reader,"current")).url.equals(selected.candidate.originalUrl),"reader receives exact source URL");check(reader.getIntent().getBooleanExtra("direct_reader",false),"direct reader returns to discovery rather than old board");instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);await(reader::isFinishing);}
             instrumentation.waitForIdleSync();Thread.sleep(150);ui(()->check(list().getFirstVisiblePosition()==anchorPosition,"system BACK preserves card scroll anchor"));
             ui(()->check(find(activity.getWindow().getDecorView(),"稍后读")==null,"removed read-later entry does not return after reading"));
-            FeedStore.Row blocked=rows().get(0);
-            List<String> beforeBlock=new ArrayList<>();for(FeedStore.Row row:rows())beforeBlock.add(row.eventId);
-            ui(()->controller().feedback(blocked,"BLOCK"));
-            await(()->rows().stream().noneMatch(r->r.eventId.equals(blocked.eventId)));
-            List<String> remaining=new ArrayList<>();for(FeedStore.Row row:rows())if(beforeBlock.contains(row.eventId))remaining.add(row.eventId);
-            beforeBlock.retainAll(remaining);
-            check(!remaining.isEmpty()&&remaining.equals(beforeBlock),"content block preserves the relative order of retained cards");
-            undoFeedback("BLOCK");
-            FeedStore.Row enough=rows().get(0);
-            ui(()->controller().feedback(enough,"ENOUGH"));
-            await(()->rows().stream().noneMatch(r->r.eventId.equals(enough.eventId)));
-            undoFeedback("ENOUGH");
-            List<String> beforeFilter=new ArrayList<>();for(FeedStore.Row row:rows())beforeFilter.add(row.eventId);
-            ui(()->check(find(activity.getWindow().getDecorView(),"科技")==null&&find(activity.getWindow().getDecorView(),"其他")==null,"home has no category controls"));
-            click("设置");dialogClick("高级与诊断");dialogClick("筛选来源");dialogClick("微博");await(()->rows().isEmpty()&&controller().sourceFilter().equals("WEIBO"));
-            check(rows().isEmpty(),"source filter shows an empty subset without substituting other platforms");
-            click("设置");dialogClick("高级与诊断");dialogClick("筛选来源");dialogClick("全部来源");await(()->rows().size()==FeedBatch.SIZE);
-            List<String> afterFilter=new ArrayList<>();for(FeedStore.Row row:rows())afterFilter.add(row.eventId);
-            check(beforeFilter.equals(afterFilter),"clearing source filter preserves frozen order");
-            CountDownLatch filterBlocked=new CountDownLatch(1),releaseFilter=new CountDownLatch(1);
-            ((ExecutorService)field(controller(),"storage")).submit(()->{filterBlocked.countDown();try{releaseFilter.await(10,TimeUnit.SECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
-            check(filterBlocked.await(3,TimeUnit.SECONDS),"source restoration fixture holds the pending filter commit on the real storage queue");
-            DiscoveryActivity replacement;
-            try{
-                click("设置");dialogClick("高级与诊断");dialogClick("筛选来源");dialogClick("知乎");await(()->controller().sourceFilter().equals("ZHIHU"));
-                ui(()->{list().setSelectionFromTop(restoredPosition,-5);});instrumentation.waitForIdleSync();Thread.sleep(100);
-                Instrumentation.ActivityMonitor recreated=instrumentation.addMonitor(DiscoveryActivity.class.getName(),null,false);ui(activity::recreate);
-                try{replacement=(DiscoveryActivity)instrumentation.waitForMonitorWithTimeout(recreated,5000);}finally{instrumentation.removeMonitor(recreated);}
-                check(replacement!=null,"configuration-style recreation creates a new home");
-            }finally{releaseFilter.countDown();}
-            if(replacement!=null){activity=replacement;track();await(()->rows().size()==FeedBatch.SIZE);instrumentation.waitForIdleSync();Thread.sleep(150);ui(()->check(list().getFirstVisiblePosition()==restoredPosition,"recreation restores committed card anchor"));}
-            check(controller().sourceFilter().equals("ZHIHU"),"source filter survives activity recreation with reading anchor");
-            ui(()->{controller().sort(true);controller().sort(false);controller().sort(true);});await(()->(boolean)field(activity,"newest")&&rows().get(0).candidate.sourceRank==100);Thread.sleep(150);ui(()->check((boolean)field(activity,"newest")&&rows().get(0).candidate.sourceRank==100,"rapid sort changes keep the latest order and known dates ahead of unknown dates"));
-            ui(()->controller().sort(false));await(()->!(boolean)field(activity,"newest")&&rows().get(0).candidate.sourceRank==1);
             String oldTitle=rows().get(0).candidate.title;List<HotCandidate> changed=new ArrayList<>();for(FeedStore.Row row:rows()){HotCandidate c=row.candidate;changed.add(new HotCandidate(c.source,c.originalUrl,c.sourceRank==1?"测试样本 · 新一轮内容应等待用户查看更新":c.title,c.snippet,c.rawHeat,c.video,c.sourceRank,c.publishedAt,System.currentTimeMillis()));}
             FeedStore store=(FeedStore)field(controller(),"store");ExecutorService worker=(ExecutorService)field(controller(),"storage");worker.submit(()->{long revision=store.beginRefresh(Source.ZHIHU);store.upsertSnapshot(Source.ZHIHU,revision,changed,System.currentTimeMillis());}).get(5,TimeUnit.SECONDS);
             ui(()->{try{Method prepare=DiscoveryController.class.getDeclaredMethod("prepare",boolean.class);prepare.setAccessible(true);prepare.invoke(controller(),false);}catch(Exception ex){throw new IllegalStateException(ex);}});
             await(()->Boolean.TRUE.equals(field(activity,"updateAvailable")));check(rows().get(0).candidate.title.equals(oldTitle),"new candidates remain pending while the visible snapshot stays unchanged");click("查看更新");await(()->rows().stream().anyMatch(row->row.candidate.title.contains("新一轮内容")));check(rows().stream().noneMatch(row->row.candidate.title.equals(oldTitle)),"the refresh control applies the new headline");
-            click("设置");dialogClick("内容来源");ui(()->check(sourceListed(Source.ITHOME)&&sourceListed(Source.THEPAPER)&&list().getCount()==HotSourceCatalog.HOT.size(),"source management lists the current catalog including IT之家 and 澎湃"));click("返回");click("返回");ui(()->list().setSelectionFromTop(0,0));instrumentation.waitForIdleSync();Thread.sleep(200);
+            click("内容来源");ui(()->check(sourceListed(Source.ITHOME)&&sourceListed(Source.THEPAPER)&&list().getCount()==HotSourceCatalog.HOT.size(),"source management lists the current catalog including IT之家 and 澎湃"));click("返回");ui(()->list().setSelectionFromTop(0,0));instrumentation.waitForIdleSync();Thread.sleep(200);
             android.graphics.Bitmap screenshot=instrumentation.getUiAutomation().takeScreenshot();File output=new File(instrumentation.getTargetContext().getExternalFilesDir(null),"discovery-cards.png");try(FileOutputStream stream=new FileOutputStream(output)){check(screenshot!=null&&screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"native card screenshot captured for visual review");}if(screenshot!=null)screenshot.recycle();
             check(!(boolean)field(controller(),"loading"),"cached home is idle after controlled interactions");
-            // Seed a legacy saved item directly: the removed UI must not be restored,
-            // but cache cleanup must continue to preserve existing user data.
-            worker.submit(()->app.New.discovery.LegacySavedFixture.recordHistoricalInterest(store,selected.eventId,selected.candidate,System.currentTimeMillis())).get(5,TimeUnit.SECONDS);
-            // Hold the actual storage queue between preparation and its main-thread callback.
-            worker.submit(()->store.feedback("race-sample","MORE","sample",selected.candidate.id,System.currentTimeMillis(),null,selected.candidate.modelText())).get(5,TimeUnit.SECONDS);
-            CountDownLatch releasePreparation=new CountDownLatch(1),preparationBlocked=new CountDownLatch(1);
-            worker.submit(()->{preparationBlocked.countDown();try{releasePreparation.await(5,TimeUnit.SECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
-            check(preparationBlocked.await(5,TimeUnit.SECONDS),"recommendation preparation race uses a blocked real storage queue");
-            try{ui(()->{try{Method begin=DiscoveryController.class.getDeclaredMethod("beginRecommendation");begin.setAccessible(true);begin.invoke(controller());controller().suspendRecommendation("测试暂停");}catch(Exception ex){throw new IllegalStateException(ex);}});}finally{releasePreparation.countDown();}
-            worker.submit(()->{}).get(5,TimeUnit.SECONDS);instrumentation.waitForIdleSync();
-            ui(()->check(field(controller(),"recommendation")==null&&controller().recommendationStatus().equals("测试暂停"),"suspended queued preparation cannot revive model work"));
+
             ui(()->controller().clearRecommendationCache());await(()->rows().isEmpty());
-            check(worker.submit(()->store.activeFeedback(System.currentTimeMillis()).length()==2&&store.candidates(100,0).isEmpty()).get(5,TimeUnit.SECONDS),"cache clear empties visible recommendations and retains preferences");
-            click("设置");dialogClick("阅读偏好");dialogClick("添加关注内容");
-            instrumentation.waitForIdleSync();android.view.accessibility.AccessibilityNodeInfo input=editable(instrumentation.getUiAutomation().getRootInActiveWindow());
-            Bundle text=new Bundle();text.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"空间站的科学实验");
-            check(input!=null&&input.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,text),"follow editor accepts an explicit interest description");
-            dialogClick("选择期限");dialogClick("7 天");
-            final org.json.JSONObject[] followed={null};await(()->{try{return worker.submit(()->{org.json.JSONArray feedback=store.activeFeedback(System.currentTimeMillis());for(int n=0;n<feedback.length();n++)if("FOLLOW".equals(feedback.optJSONObject(n).optString("action"))){followed[0]=feedback.optJSONObject(n);return true;}return false;}).get(2,TimeUnit.SECONDS);}catch(Exception ex){throw new IllegalStateException(ex);}});
-            check(followed[0].optString("sample").equals("空间站的科学实验")&&followed[0].optLong("expires")-followed[0].optLong("at")==7*86_400_000L,"duration selection persists exactly seven days without modifying interest text");
-            ui(()->controller().undo(followed[0].optString("id")));worker.submit(()->{}).get(5,TimeUnit.SECONDS);instrumentation.waitForIdleSync();
-            check(worker.submit(()->store.activeFeedback(System.currentTimeMillis()).length()==2).get(5,TimeUnit.SECONDS),"ending temporary follow retains unrelated preferences");
-            click("返回");click("返回");
-            String groupTitle="空间站完成一项新的科学实验验证",groupSummary="空间站乘组在实验舱完成了新的科学实验，记录实验数据并传回地面研究团队。";long groupTime=System.currentTimeMillis();
-            HotCandidate zh=new HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/99008888",groupTitle,groupSummary,"",false,1,groupTime,groupTime);
-            HotCandidate wb=new HotCandidate(Source.WEIBO,"https://weibo.com/99008888",groupTitle,groupSummary,"",false,1,groupTime,groupTime);
-            worker.submit(()->{store.resetProfile();long z=store.beginRefresh(Source.ZHIHU);store.upsertSnapshot(Source.ZHIHU,z,Arrays.asList(zh),groupTime);long w=store.beginRefresh(Source.WEIBO);store.upsertSnapshot(Source.WEIBO,w,Arrays.asList(wb),groupTime);}).get(5,TimeUnit.SECONDS);
-            ui(()->controller().filterSource("all"));
-            ui(()->controller().sort(false));await(()->rows().size()==1&&rows().get(0).entries.size()==2);
-            longPressCard(groupTitle);dialogClick("分开显示这些来源");await(()->rows().size()==2);
-            check(rows().stream().allMatch(r->r.entries.size()==1),"group separation menu restores individual source cards");
-            undoFeedback("SEPARATE");
-            await(()->rows().size()==1&&rows().get(0).entries.size()==2);
-            Document groupedDocument=new Document();groupedDocument.url=zh.originalUrl;groupedDocument.title=zh.title;groupedDocument.blocks.add(new Block("text","测试多来源阅读返回，仅使用本机缓存。"));
-            ui(()->{Repository repository=new Repository(activity);repository.cacheArticle(groupedDocument);repository.close();});
-            longPressCard(groupTitle);
-            dialogClick("查看各来源");Instrumentation.ActivityMonitor groupedReader=instrumentation.addMonitor(MainActivity.class.getName(),null,false);dialogClick(Source.ZHIHU.label+" · "+groupTitle);
-            Activity opened=instrumentation.waitForMonitorWithTimeout(groupedReader,5000);instrumentation.removeMonitor(groupedReader);
-            check(opened!=null&&((Item)field(opened,"current")).url.equals(zh.originalUrl),"group source picker opens the selected original URL");
-            if(opened!=null){instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);await(opened::isFinishing);}instrumentation.waitForIdleSync();
+            check(worker.submit(()->store.candidates(100,0).isEmpty()).get(5,TimeUnit.SECONDS),
+                    "cache clear empties visible recommendations and cached candidates");
             CountDownLatch prefetched=new CountDownLatch(1);java.util.concurrent.atomic.AtomicInteger fetched=new java.util.concurrent.atomic.AtomicInteger();List<Item> ahead=new ArrayList<>();String suffix=""+System.nanoTime();
             for(int n=0;n<30;n++)ahead.add(new Item(Source.ZHIHU,"预取测试"+n,"https://www.zhihu.com/question/"+suffix+n,""));
             ArticlePreloader[] proactive={null};ui(()->{proactive[0]=new ArticlePreloader(activity,()->{},new ArticlePreloader.Loader(){public void cancel(){}public void load(Item item,Repository.Result<Document> callback){fetched.incrementAndGet();Document doc=new Document();doc.url=item.url;doc.title=item.title;doc.blocks.add(new Block("text","未点击前已经准备好的正文内容。"));callback.success(doc);}},20,prefetched::countDown);proactive[0].offer(ahead);});
@@ -193,13 +116,12 @@ final class DiscoveryUiProbe {
             prefetchThermal(ahead.get(29),3);
             prefetchHandoff();
             prefetchStorageBudget();
-            interestSetupFlow();
             ui(()->{
                 Repository cache=new Repository(activity);long oldEpoch=Repository.articleCacheEpoch();cache.invalidateArticles();
                 Document stale=new Document();stale.url=slow.url;stale.title=slow.title;stale.blocks.add(new Block("text","旧会话结果不得重新填充缓存。"));
                 check(!cache.cacheArticle(stale,oldEpoch)&&cache.cachedArticle(slow)==null,"invalidated session rejects late cache writes from earlier requests");
                 check(cache.cacheArticle(stale,Repository.articleCacheEpoch())&&cache.cachedArticle(slow)!=null,"current session can refill the cache after invalidation");cache.close();
-                controller().interacting(true);controller().stop();controller().start();check(!(boolean)field(controller(),"interacting"),"returning to foreground releases the previous reader interaction gate");check(((Handler)field(controller(),"main")).hasCallbacks((Runnable)field(controller(),"recommend")),"foreground return schedules local ranking independently of automatic source refresh");
+                controller().interacting(true);controller().stop();controller().start();check(!(boolean)field(controller(),"interacting"),"returning to foreground releases the previous reader interaction gate");
             });
         }catch(Throwable ex){failures++;report.append("ERROR ").append(ex.getClass().getSimpleName()).append(": ").append(ex.getMessage()).append('\n');}
         finally{
@@ -207,18 +129,6 @@ final class DiscoveryUiProbe {
             instrumentation.getTargetContext().deleteDatabase(database);
         }
         report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');Bundle result=new Bundle();result.putString("stream",report.toString());instrumentation.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
-    }
-    private void undoFeedback(String action)throws Exception{
-        long before=(long)field(controller(),"visibleProfileVersion");
-        CountDownLatch observed=new CountDownLatch(1);
-        ui(()->controller().feedbackHistory(history->{
-            for(int n=0;n<history.length();n++){
-                org.json.JSONObject item=history.optJSONObject(n);
-                if(action.equals(item.optString("action"))){controller().undo(item.optString("id"));observed.countDown();return;}
-            }
-        }));
-        check(observed.await(5,TimeUnit.SECONDS),action+" is available for undo");
-        await(()->(long)field(controller(),"visibleProfileVersion")>before);
     }
     private void prefetchHandoff()throws Exception{
         Item item=new Item(Source.ZHIHU,"交接测试","https://www.zhihu.com/question/"+System.nanoTime(),"");
@@ -257,22 +167,6 @@ final class DiscoveryUiProbe {
             check(abandonedClosed.await(7,TimeUnit.SECONDS),"unclaimed handoff expires and cancels its request");
             ui(()->check(ArticleHandoff.claim(token[0],abandoned,activity,()->{})==null,"expired handoff cannot be reclaimed"));
         }finally{ui(()->{ArticleHandoff.cancel(token[0]);loader[0].close();});}
-    }
-    private void interestSetupFlow()throws Exception{
-        try(FeedStore store=new FeedStore(instrumentation.getTargetContext(),activity.getIntent().getStringExtra("test_database"))){
-            int before=store.activeFeedback(System.currentTimeMillis()).length();List<String> frozen=new ArrayList<>();for(FeedStore.Row row:rows())frozen.add(row.eventId);
-            click("设置");dialogClick("阅读偏好");dialogClick("从热门话题选择兴趣");dialogClick("想看");
-            Instrumentation.ActivityMonitor monitor=instrumentation.addMonitor(DiscoveryActivity.class.getName(),null,false);ui(activity::recreate);
-            DiscoveryActivity replacement=(DiscoveryActivity)instrumentation.waitForMonitorWithTimeout(monitor,5000);instrumentation.removeMonitor(monitor);
-            check(replacement!=null,"setup dialog supports configuration-style recreation");
-            if(replacement==null)throw new IllegalStateException("Setup recreation absent");activity=replacement;track();await(()->field(activity,"setupChoices")!=null);
-            check(((Map<?,?>)field(activity,"setupChoices")).size()==1,"unsaved setup selection survives Activity recreation");dialogClick("保存选择");
-            await(()->store.activeFeedback(System.currentTimeMillis()).length()==before+1);
-            check(store.activeFeedback(System.currentTimeMillis()).length()==before+1,"setup dialog commits the selected actual candidate only");
-            List<String> after=new ArrayList<>();for(FeedStore.Row row:rows())after.add(row.eventId);check(after.equals(frozen),"setup selection does not jump the visible frozen feed");
-            long version=store.version("profile");click("设置");dialogClick("阅读偏好");dialogClick("从热门话题选择兴趣");dialogClick("先浏览");
-            await(()->!store.needsInterestSetup(System.currentTimeMillis()));check(store.version("profile")==version,"setup skip does not generate negative or positive feedback");
-        }
     }
     private void prefetchStorageBudget()throws Exception{
         DataStorageBudget.Snapshot measured=DataStorageBudget.measure(instrumentation.getTargetContext().getDataDir());

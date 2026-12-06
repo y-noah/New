@@ -8,11 +8,27 @@ import static app.New.Models.*;
 
 /** Platform defaults for the supported source views. */
 final class SourceSession {
-    static boolean authenticatedZhihu(String url){return authenticatedZhihuCookie(CookieManager.getInstance().getCookie(url));}
-    static boolean authenticatedZhihuCookie(String cookie){
-        if(cookie==null)return false;
-        for(String field:cookie.split(";")){String value=field.trim();int at=value.indexOf('=');if(at>0&&"z_c0".equals(value.substring(0,at).trim())&&!value.substring(at+1).trim().isEmpty())return true;}
-        return false;
+    static boolean authenticatedZhihu(String url){
+        return UrlPolicy.belongs(Source.ZHIHU,url)&&authenticatedZhihuCookie(CookieManager.getInstance().getCookie(url));
+    }
+    static boolean authenticatedZhihuCookie(String cookie){return !cookieValue(cookie,"z_c0").isEmpty();}
+    static boolean authenticatedWeibo(String url){
+        if(!VideoPolicy.weiboTopic(url))return false;
+        CookieManager cookies=CookieManager.getInstance();
+        return authenticatedWeiboCookie(cookies.getCookie(url))
+                ||authenticatedWeiboCookie(cookies.getCookie(WeiboPost.searchPeer(url)));
+    }
+    static boolean authenticatedWeiboCookie(String cookie){
+        String mobile=cookieValue(cookie,"MLOGIN");
+        return "1".equals(mobile)||(!"0".equals(mobile)&&!cookieValue(cookie,"SUB").isEmpty());
+    }
+    private static String cookieValue(String cookie,String name){
+        if(cookie==null)return "";
+        for(String field:cookie.split(";")){
+            int at=field.indexOf('=');
+            if(at>0&&name.equals(field.substring(0,at).trim()))return field.substring(at+1).trim();
+        }
+        return "";
     }
     static boolean desktop(Context context,Source source){
         return context.getSharedPreferences("source-session",0).getBoolean(source.name()+"-desktop",source!=Source.WEIBO);

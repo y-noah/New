@@ -40,7 +40,7 @@ public class ContentCategoryTest {
         HotCandidate tagged=new HotCandidate(Source.V2EX,"https://www.v2ex.com/t/123","中文话题","摘要","",false,1,null,1,ContentLanguage.Body.UNKNOWN,"node:books");
         HotCandidate plain=new HotCandidate(Source.V2EX,tagged.originalUrl,tagged.title,tagged.snippet,"",false,1,null,1);
         assertEquals(ContentCategory.CULTURE,ContentCategory.of(HotCandidate.fromJson(tagged.json())));
-        assertEquals(tagged.textHash,plain.textHash);assertEquals(tagged.modelText(),plain.modelText());assertEquals("node:books",tagged.readerItem().sourceTag);
+        assertEquals(tagged.textHash,plain.textHash);assertEquals(tagged.title,plain.title);assertEquals("node:books",tagged.readerItem().sourceTag);
         assertEquals(ContentCategory.OTHER,ContentCategory.of(plain));
     }
 }

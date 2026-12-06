@@ -37,21 +37,25 @@ final class LegacyNavigationRemovalProbe {
         return false;
     }
     void run(){
-        String database="test-legacy-navigation-"+UUID.randomUUID()+".db";
+        String database="test-ui-"+UUID.randomUUID()+".db";
         try{
             home=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_skip_fetch",true).putExtra("test_database",database).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));test.waitForIdleSync();
-            click("设置");click("内容来源");
-            ui(()->{ListView sources=list(home.getWindow().getDecorView());View row=sources==null?null:sources.getChildAt(0);View card=row instanceof ViewGroup&&((ViewGroup)row).getChildCount()>0?((ViewGroup)row).getChildAt(0):null;check(card!=null&&card.performClick(),"open actual source card menu");});
+            click("内容来源");
+            ui(()->{
+                ListView sources=list(home.getWindow().getDecorView());
+                View target=sources==null?null:find(sources,"知乎 · 热榜");
+                while(target!=null&&!target.isClickable()&&target.getParent() instanceof View)target=(View)target.getParent();
+                check(target!=null&&target.performClick(),"open actual source details menu");
+            });
             AccessibilityNodeInfo root=window("登录 / 打开来源页");
             check(root!=null,"source menu has an accessibility window");
             if(root!=null){
                 check(root.findAccessibilityNodeInfosByText("浏览该平台榜单").isEmpty(),"removed board entry is absent from source menu");
-                for(String action:new String[]{"登录 / 打开来源页","刷新候选","通过网页读取","多看这个平台","少看这个平台"})check(!root.findAccessibilityNodeInfosByText(action).isEmpty(),"source control remains reachable: "+action);
+                for(String action:new String[]{"登录 / 打开来源页","刷新候选","通过网页读取"})check(!root.findAccessibilityNodeInfosByText(action).isEmpty(),"source control remains reachable: "+action);
                 check(!root.findAccessibilityNodeInfosByText("查看最近更新").isEmpty()||!root.findAccessibilityNodeInfosByText("查看失败详情").isEmpty(),"source status remains reachable for both successful and failed updates");
             }
             back();check(window("内容来源")!=null,"source menu closes to source controls");back();
-            check(shown("阅读外观"),"source controls return to grouped settings");
-            back();check(shown("设置"),"settings returns to the single feed");
+            check(shown("设置")&&shown("内容来源"),"source controls return directly to the single feed");
             ui(()->check(find(home.getWindow().getDecorView(),"平台选择")==null,"single feed has no old platform bar"));
             Instrumentation.ActivityMonitor monitor=test.addMonitor(MainActivity.class.getName(),null,false);
             try{

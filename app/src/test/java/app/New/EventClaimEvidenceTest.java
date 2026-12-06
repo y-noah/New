@@ -32,7 +32,7 @@ public class EventClaimEvidenceTest {
             assertNotEquals(generic,CANDIDATE,decision(generic+"逝世",generic+"同志逝世"));
         assertEquals(INSUFFICIENT,EventClaimEvidence.evaluate(candidate(Models.Source.CLS,"陈明逝世",now,null),candidate(Models.Source.WEIBO,"陈明同志逝世",now+2*86400000L,null)));
         List<HotCandidate> pair=Arrays.asList(candidate(Models.Source.CLS,"陈明逝世",now,null),candidate(Models.Source.WEIBO,"陈明同志逝世",now,null));
-        assertEquals("Admission alone does not merge",2,CandidateOrder.arrange(pair,new JSONArray(),false).size());
+        assertEquals("Admission alone does not merge",2,CandidateOrder.arrange(pair,false).size());
     }
     @Test public void typedReleaseSpecificationsAllowOmissionWithoutInventingFacts(){
         String full="4399 元起：星河发布 Nova pad 12 平板，9.5 寸 90Hz OLED 屏、X30 Pro 芯片、支持 IP68 防尘防水";
@@ -40,7 +40,7 @@ public class EventClaimEvidenceTest {
         assertEquals(CANDIDATE,decision(full,shorter));assertEquals(CANDIDATE,decision(shorter,full));
         assertEquals(CANDIDATE,decision(full,"星河发布 Nova pad 12，起售价4399元"));
         assertEquals(CANDIDATE,decision("星河发布 Nova pad 12，起售价4399元，X30 Pro芯片","4399元起：星河 Nova pad 12 发布，X30 Pro芯片"));
-        assertEquals("Admission does not create an event group",2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,full,now,null),candidate(Models.Source.WEIBO,shorter,now,null)),new JSONArray(),false).size());
+        assertEquals("Admission does not create an event group",2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,full,now,null),candidate(Models.Source.WEIBO,shorter,now,null)),false).size());
         assertEquals(INSUFFICIENT,EventClaimEvidence.evaluate(candidate(Models.Source.CLS,full,now,null),candidate(Models.Source.WEIBO,shorter,now-86_400_001L,null)));
     }
     @Test public void typedReleaseKeepsExplicitActorModelPriceAndEverySharedSpecification(){
@@ -68,7 +68,7 @@ public class EventClaimEvidenceTest {
         for(String other:new String[]{"张明可能刷新中国首富财富纪录","张明没有刷新中国首富财富纪录","张明计划刷新中国首富财富纪录","张明刷新中国首富财富纪录？","某人6700亿刷新中国首富财富纪录","张明6700亿再次刷新中国首富财富纪录","张明6700亿刷新2026年中国首富财富纪录"})
             assertNotEquals(CANDIDATE,decision(shorter,other));
         assertEquals(INSUFFICIENT,EventClaimEvidence.evaluate(candidate(Models.Source.CLS,full,now,null),candidate(Models.Source.WEIBO,shorter,now-86_400_001L,null)));
-        assertEquals(2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,full,now,null),candidate(Models.Source.WEIBO,shorter,now,null)),new JSONArray(),false).size());
+        assertEquals(2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,full,now,null),candidate(Models.Source.WEIBO,shorter,now,null)),false).size());
     }
     @Test public void completeApologyParaphraseRequiresLiteralActorAndRecipient(){
         String plain="海岚联赛官方向中国球迷致歉",full="海岚联赛官方：代表联盟所有俱乐部向中国球迷致以诚挚的歉意";
@@ -77,7 +77,7 @@ public class EventClaimEvidenceTest {
         assertEquals(CONFLICT,decision(plain,full.replace("海岚联赛","星河联赛")));
         assertEquals(CONFLICT,decision(plain,full.replace("中国球迷","英国球迷")));
         assertEquals(CONFLICT,decision(full,full.replace("联盟所有俱乐部","个人").replace("诚挚的","")));
-        assertEquals("Frame admission alone never merges cards",2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,plain,now,null),candidate(Models.Source.WEIBO,full,now,null)),new JSONArray(),false).size());
+        assertEquals("Frame admission alone never merges cards",2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,plain,now,null),candidate(Models.Source.WEIBO,full,now,null)),false).size());
     }
     @Test public void apologyExpansionCannotInferMissingSlotsOrDiscardUncertaintyAndExtraEvents(){
         String plain="海岚联赛官方向中国球迷致歉";
@@ -95,7 +95,7 @@ public class EventClaimEvidenceTest {
         assertEquals(CONFLICT,decision(full,full.replace("一审","二审")));
         assertEquals(CONFLICT,decision(full,full.replace("死缓","死刑")));
         assertEquals(CONFLICT,decision(full,full.replace("某省原党委委员","某企业原董事长")));
-        assertEquals("Judgment admission never merges without verification",2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,full,now,null),candidate(Models.Source.THEPAPER,"受贿2.75亿余元 李文远一审被判死缓",now,null)),new JSONArray(),false).size());
+        assertEquals("Judgment admission never merges without verification",2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,full,now,null),candidate(Models.Source.THEPAPER,"受贿2.75亿余元 李文远一审被判死缓",now,null)),false).size());
     }
     @Test public void uncertainOrIncompleteJudgmentCannotInferThePersonOrSentence(){
         String full="受贿2.75亿余元，某省原党委委员李文远一审被判死缓";
@@ -105,7 +105,7 @@ public class EventClaimEvidenceTest {
     @Test public void concreteSharedClaimIsOnlyAdmittedForVerification(){
         HotCandidate a=candidate(Models.Source.ZHIHU,"王沪宁陪同朝鲜最高领导人金正恩访问丹东",now,null),b=candidate(Models.Source.WEIBO,"王沪宁陪同金正恩访问丹东",now,null);
         assertEquals(CANDIDATE,EventClaimEvidence.evaluate(a,b));
-        assertEquals("Admission is not a merge proof",2,CandidateOrder.arrange(Arrays.asList(a,b),new JSONArray(),false).size());
+        assertEquals("Admission is not a merge proof",2,CandidateOrder.arrange(Arrays.asList(a,b),false).size());
     }
     @Test public void stoppedActionsRequireExactExplicitSubjectAndObjectBeforeVerification(){
         assertEquals(CANDIDATE,decision("星河台全面叫停涉张明赛事和广告播出","星河台叫停涉张明赛事和广告播出"));
@@ -119,7 +119,7 @@ public class EventClaimEvidenceTest {
         for(String title:new String[]{"星河、海城：终止与张明合作","多家企业终止与张明合作","星河饮料集团是否终止与张明合作","星河饮料集团计划终止与张明合作","星河饮料集团：回应终止与张明合作","星河饮料集团：终止与张明合作，或需赔偿"})
             assertNotEquals(title,CANDIDATE,decision("星河饮料集团：终止与张明合作",title));
         assertNotEquals(CANDIDATE,decision("星河台叫停涉张明赛事和广告播出","星河台删除张明相关报道"));
-        assertEquals("Exact stopped claim only permits model verification",2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,"星河台全面叫停涉张明赛事和广告播出",now,null),candidate(Models.Source.WEIBO,"星河台叫停涉张明赛事和广告播出",now,null)),new JSONArray(),false).size());
+        assertEquals("Exact stopped claim only permits model verification",2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,"星河台全面叫停涉张明赛事和广告播出",now,null),candidate(Models.Source.WEIBO,"星河台叫停涉张明赛事和广告播出",now,null)),false).size());
     }
     @Test public void completeInvolvedBroadcastFramePreservesActorObjectAndScope(){
         assertEquals(CANDIDATE,decision("星河台叫停涉张明赛事和广告播出","星河台已经全面叫停涉及张明的赛事和广告播出"));
@@ -129,7 +129,7 @@ public class EventClaimEvidenceTest {
         assertEquals(CONFLICT,decision("星河台叫停涉张明赛事和广告播出","星河台叫停涉及张明赛事和广告播出"));
         assertNotEquals(CANDIDATE,decision("星河台叫停涉张明赛事和广告播出","星河台计划叫停涉及张明的赛事和广告播出"));
         assertEquals(CONFLICT,decision("星河台叫停涉张明3场赛事和广告播出","星河台叫停涉及张明4场的赛事和广告播出"));
-        assertEquals(2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,"星河台叫停涉张明赛事和广告播出",now,null),candidate(Models.Source.WEIBO,"星河台已经全面叫停涉及张明的赛事和广告播出",now,null)),new JSONArray(),false).size());
+        assertEquals(2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,"星河台叫停涉张明赛事和广告播出",now,null),candidate(Models.Source.WEIBO,"星河台已经全面叫停涉及张明的赛事和广告播出",now,null)),false).size());
     }
     @Test public void stoppedActionsRetainNumbersTimeAndProtectedFacts(){
         assertEquals(CONFLICT,decision("星河台叫停3场赛事播出","星河台叫停4场赛事播出"));
@@ -200,7 +200,7 @@ public class EventClaimEvidenceTest {
         assertEquals(CONFLICT,decision("Kimi致歉补偿25%","Kimi致歉补偿15%"));
         assertEquals(INSUFFICIENT,decision("某候选人赢得连任","某候选人第二轮投票开始"));
         assertEquals(INSUFFICIENT,decision("Kimi致歉公布补偿方案","Kimi产品使用体验"));
-        assertEquals("New admission never merges without actual verification",2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,"Kimi致歉，公布补偿方案",now,null),candidate(Models.Source.WEIBO,"Kimi致歉并宣布补偿方案",now,null)),new JSONArray(),false).size());
+        assertEquals("New admission never merges without actual verification",2,CandidateOrder.arrange(Arrays.asList(candidate(Models.Source.CLS,"Kimi致歉，公布补偿方案",now,null),candidate(Models.Source.WEIBO,"Kimi致歉并宣布补偿方案",now,null)),false).size());
     }
     @Test public void directPredicateNegationCannotBeMistakenForTheCompletedAction(){
         for(String[] pair:new String[][]{

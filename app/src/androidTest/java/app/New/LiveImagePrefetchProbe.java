@@ -74,8 +74,6 @@ final class LiveImagePrefetchProbe {
             HotCandidate target=selected;String targetImage=image;byte[] expected=acquired;
             check(true,"an actual current public hot article gains a new disk image before any card is opened, without injected acquisition");
             report.append("target=").append(target.originalUrl).append(" sourceRank=").append(target.sourceRank).append(" bodyInitiallyInMemory=").append(warmBodies.contains(target.originalUrl)).append(" imageBytes=").append(expected.length).append(" automaticImagePrepareMs=").append(SystemClock.elapsedRealtime()-started).append('\n');
-            check(storage.submit(()->((FeedStore)field(controller,"store")).activeFeedback(System.currentTimeMillis()).length()==0).get(5,TimeUnit.SECONDS),"real body and image prefetch creates no interest event");
-            ui(()->controller.suspendRecommendation("公开配图离线复用诊断"));
             radiosChanged=true;shell("svc wifi disable");shell("svc data disable");await("both radios offline",repo::offline,10000);
             ReaderImages offline=new ReaderImages(u->android.webkit.CookieManager.getInstance().getCookie(u),(url,ref,cookies)->{throw new IOException("Offline reader must reuse disk");},8192);offline.attach(test.getTargetContext());
             check(Arrays.equals(expected,offline.load(targetImage,target.originalUrl)),"with actual network disabled a new ReaderImages instance restores the same proactively acquired bytes");

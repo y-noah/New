@@ -21,7 +21,7 @@ final class PrefetchLifecycleProbe {
     private void ui(Runnable r){test.runOnMainSync(r);}
     private boolean onUi(BooleanSupplier condition){boolean[] value={false};ui(()->value[0]=condition.getAsBoolean());return value[0];}
     private void check(boolean good,String label){checks++;if(!good)failures++;report.append(good?"PASS ":"FAIL ").append(label).append('\n');}
-    private void await(String stage,BooleanSupplier condition)throws Exception{long end=SystemClock.elapsedRealtime()+8000;while(!onUi(condition)){if(SystemClock.elapsedRealtime()>end){ui(()->report.append("SCHEDULER ready=").append(field(controller,"ready")).append(" foreground=").append(field(controller,"foreground")).append(" page=").append(field(controller,"feedPage")).append(" interacting=").append(field(controller,"interacting")).append(" remaining=").append(((ActionPrefetchBudget)field(controller,"prefetchBudget")).remaining(SystemClock.elapsedRealtime())).append(" readerPending=").append(ReaderStartup.pending()).append(" readerFailed=").append(ReaderStartup.failed()).append(" busy=").append(((ArticlePreloader)field(controller,"preloader")).busy()).append(" restriction=").append(app.New.ai.RecommendationPolicy.restriction(activity)).append(" phase=").append(((RecommendationState)field(controller,"recommendationState")).detail).append('\n'));throw new IllegalStateException("Prefetch deadline: "+stage);}Thread.sleep(30);}}
+    private void await(String stage,BooleanSupplier condition)throws Exception{long end=SystemClock.elapsedRealtime()+8000;while(!onUi(condition)){if(SystemClock.elapsedRealtime()>end){ui(()->report.append("SCHEDULER ready=").append(field(controller,"ready")).append(" foreground=").append(field(controller,"foreground")).append(" page=").append(field(controller,"feedPage")).append(" interacting=").append(field(controller,"interacting")).append(" remaining=").append(((ActionPrefetchBudget)field(controller,"prefetchBudget")).remaining(SystemClock.elapsedRealtime())).append(" readerPending=").append(ReaderStartup.pending()).append(" readerFailed=").append(ReaderStartup.failed()).append(" busy=").append(((ArticlePreloader)field(controller,"preloader")).busy()).append(" restriction=").append(PrefetchPolicy.restriction(activity)).append('\n'));throw new IllegalStateException("Prefetch deadline: "+stage);}Thread.sleep(30);}}
     private void shell(String command)throws Exception{try(ParcelFileDescriptor fd=test.getUiAutomation().executeShellCommand(command);java.io.InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(fd)){byte[] buffer=new byte[1024];while(in.read(buffer)!=-1){}}}
     private void inject(){
         controller=(DiscoveryController)field(activity,"controller");workers.add((ExecutorService)field(controller,"storage"));
@@ -56,17 +56,17 @@ final class PrefetchLifecycleProbe {
             Fetch trimmed=calls.get(calls.size()-1);int trimCount=calls.size(),trimCancels=cancellations;long trimmedAt=SystemClock.elapsedRealtime();
             ui(()->activity.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW));
             check(onUi(()->!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())&&!((ArticlePreloader)field(controller,"preloader")).busy()&&cancellations>trimCancels),"real Activity memory trim cancels pending speculation and clears its action lease");
-            check(onUi(()->app.New.ai.RecommendationPolicy.restriction(activity.getApplicationContext()).contains("内存恢复")),"memory recovery admission is shared by other foreground pipelines in the App process");
+            check(onUi(()->PrefetchPolicy.restriction(activity.getApplicationContext()).contains("内存恢复")),"memory recovery admission is shared by other foreground pipelines in the App process");
             for(int n=0;n<8;n++){ui(()->controller.viewport((int)field(controller,"viewport")));Thread.sleep(250);}
             check(onUi(()->calls.size()==trimCount),"passive layout callbacks cannot restart prefetch immediately after memory trim");
-            ui(()->{scrollTo(far);controller.requestRecommendation();});Thread.sleep(1100);
+            ui(()->{scrollTo(far);});Thread.sleep(1100);
             check(onUi(()->calls.size()==trimCount&&field(controller,"recommendation")==null),"new scroll and explicit model request respect the memory recovery interval");
             ui(()->trimmed.result.success(body(trimmed)));
             check(onUi(()->cache[0].cachedArticle(trimmed.item)==null),"late response from memory-trimmed work cannot populate shared cache");
-            while(SystemClock.elapsedRealtime()<trimmedAt+app.New.ai.RecommendationPolicy.MEMORY_RECOVERY_MS+500)Thread.sleep(250);
+            while(SystemClock.elapsedRealtime()<trimmedAt+PrefetchPolicy.MEMORY_RECOVERY_MS+500)Thread.sleep(250);
             check(onUi(()->calls.size()==trimCount&&!((ArticlePreloader)field(controller,"preloader")).busy()&&field(controller,"recommendation")==null),"memory recovery has no timer that restarts speculation or models while idle");
             ui(()->activity.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN));
-            check(onUi(()->app.New.ai.RecommendationPolicy.restriction(activity).isEmpty()),"UI-hidden notification alone is not treated as new memory pressure after recovery");
+            check(onUi(()->PrefetchPolicy.restriction(activity).isEmpty()),"UI-hidden notification alone is not treated as new memory pressure after recovery");
             ui(()->scrollTo(0));await("fresh action after memory recovery",()->calls.size()>trimCount);
             check(true,"a new action after memory recovery can resume prefetch when system restrictions are clear");
             int beforeFarAgain=calls.size();ui(()->scrollTo(far));await("far window retried",()->calls.size()>beforeFarAgain);Fetch recreatedWork=calls.get(calls.size()-1);

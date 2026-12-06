@@ -52,7 +52,7 @@ final class SourceHotListProbe {
                         &&store.upsertSnapshot(Source.WEIBO,store.beginRefresh(Source.WEIBO),weibo,now),"both source snapshots are seeded");
                 List<FeedStore.Row> homeRows=new ArrayList<>();
                 for(HotCandidate candidate:weibo)homeRows.add(new FeedStore.Row(candidate.id,candidate,""));
-                long snapshot=store.commitRanking(store.version("sources"),store.version("profile"),now,"cold","WEIBO",homeRows);
+                long snapshot=store.commitRanking(store.version("sources"),now,"cold","WEIBO",homeRows);
                 store.activateSnapshot(snapshot);
             }
             new ArticleReadHistory(context,database).mark(cached,now);
@@ -60,7 +60,7 @@ final class SourceHotListProbe {
                     .putExtra("test_skip_fetch",true).putExtra("test_database",database)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
             await(()->listed(2,weibo.get(0).title),"home starts with the saved Weibo recommendation filter");
-            click("设置");click("内容来源");
+            click("内容来源");
             await(()->find(root(),"进入知乎热榜")!=null,"source settings show an explicit Zhihu entry");
             test.setInTouchMode(false);
             await(()->!list(root()).isInTouchMode(),"source settings receive keyboard navigation mode");
@@ -108,10 +108,9 @@ final class SourceHotListProbe {
             test.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
             await(()->home.hasWindowFocus()&&find(root(),"知乎热榜")!=null&&listed(19,cached.title),"reader Back restores the same complete source list");
             test.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
-            await(()->find(root(),"内容来源")!=null&&find(root(),"进入微博热榜")!=null,"source Back restores the source settings list");
+            await(()->find(root(),"内容来源")!=null&&find(root(),"进入微博热榜")!=null,"source Back restores the source list");
             click("进入微博热榜");
             await(()->find(root(),"微博热榜")!=null&&listed(2,weibo.get(0).title),"switching platforms shows only the selected hot list");
-            test.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
             test.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
             test.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
             await(()->find(root(),"设置")!=null&&listed(2,weibo.get(0).title),"returning home preserves its original filter and rows");

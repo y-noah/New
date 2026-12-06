@@ -1,10 +1,8 @@
 package app.New.discovery;
 import java.util.*;
-import org.json.*;
 
 /** Explicit thread identity, exact evidence, then substantial identical hot headlines. */
 public final class EventGroups {
-    public static final String VERSION="explicit-thread-metadata-v7-appointment";
     private EventGroups(){}
     public static boolean matches(FeedStore.Row row,String anchor){
         if(row.eventId.equals(anchor))return true;
@@ -37,7 +35,7 @@ public final class EventGroups {
     }
     /** Resolve only co-observed, unambiguous families. Never persist a guessed
      * headline alias on every complete record: a later conflicting excerpt must
-     * not inherit another event's feedback. Captured members retain both sides. */
+     * not be joined to an unrelated complete record. */
     private static Map<String,String> bridgeKeys(List<FeedStore.Row> rows){
         Map<String,String> resolved=new HashMap<>();Map<String,List<HotCandidate>> families=new HashMap<>();
         for(FeedStore.Row row:rows){HotCandidate c=row.candidate;resolved.put(c.id,key(c));if(c.source==app.New.Models.Source.V2EX)continue;String headline=headlineKey(c,false);if(!headline.equals(c.id))families.computeIfAbsent(headline,ignored->new ArrayList<>()).add(c);}
@@ -72,42 +70,23 @@ public final class EventGroups {
         // The old complete-evidence key used literal metadata, so decimal facts
         // are safe here even when legacy punctuation-stripped headlines are not.
         if(c.source==app.New.Models.Source.V2EX&&exact(c)||HeadlineIdentity.legacySafe(c.title)&&(exact(c)||!HeadlineIdentity.hasNumbers(c.title)))result.add(key(c,true));return result;}
-    static Set<String> versionAliases(HotCandidate c){
-        Set<String> result=new LinkedHashSet<>();for(String alias:aliases(c))result.add(alias+"@"+c.textHash);
-        if(c.source!=app.New.Models.Source.V2EX&&key(c).startsWith("group-")&&(c.snippet.codePointCount(0,c.snippet.length())<24||c.title.equals(c.snippet)||c.publishedAt==null))
-            result.add(key(c)+"@"+HotCandidate.metadataHash(HeadlineIdentity.core(c.title),c.snippet));
-        return result;
-    }
-    static Set<String> captureAliases(HotCandidate c,boolean versioned){
-        // Compatibility lookup can recognize an old text-only group, but new
-        // single-thread feedback must not propagate that alias to another ID.
-        if(c.source==app.New.Models.Source.V2EX)return Collections.singleton(key(c)+(versioned?"@"+c.textHash:""));
-        return versioned?versionAliases(c):aliases(c);
-    }
     private static String v2exThread(HotCandidate c){
         if(c.source!=app.New.Models.Source.V2EX)return null;
         java.net.URI uri=java.net.URI.create(c.canonicalUrl);String path=uri.getRawPath(),fragment=uri.getRawFragment();
         // The observed hot list appends a changing reply-count anchor, not a
         // different article. Retain original URLs/IDs and all unknown query/hash
-        // routes; do not change persisted feedback or frozen evaluation records.
+        // routes.
         if(!Arrays.asList("www.v2ex.com","v2ex.com").contains(uri.getHost())||uri.getPort()!=-1||uri.getRawQuery()!=null||path==null||!path.matches("/t/[1-9][0-9]*/?"))return null;
         if(fragment!=null&&!fragment.matches("reply[0-9]+"))return null;
         return "group-"+HotCandidate.hash("v2ex-thread-v1\n"+path.replaceFirst("/$",""));
     }
-    public static List<FeedStore.Row> group(List<FeedStore.Row> rows,JSONArray feedback){
-        Set<String> separate=new HashSet<>(),hidden=new HashSet<>();
-        for(int n=0;n<feedback.length();n++){JSONObject f=feedback.optJSONObject(n);if(f==null)continue;if("SEPARATE".equals(f.optString("action"))&&"event".equals(f.optString("scope")))separate.addAll(EventTargets.expand(f.optString("target")));if("event".equals(f.optString("scope"))&&Arrays.asList("BLOCK","ENOUGH").contains(f.optString("action")))hidden.addAll(EventTargets.expand(f.optString("target")));}
-        // Resolve before hiding members. Otherwise a captured complete member's
-        // ID would disappear first and its headline-only duplicates would leak.
+    public static List<FeedStore.Row> group(List<FeedStore.Row> rows){
         Map<String,String> resolved=bridgeKeys(rows);
-        Set<String> separatedKeys=new HashSet<>(separate);
-        for(FeedStore.Row row:rows){HotCandidate c=row.candidate;if(separate.contains(c.id)||!Collections.disjoint(separate,aliases(c)))separatedKeys.add(resolved.get(c.id));}
         Map<String,List<FeedStore.Row>> buckets=new LinkedHashMap<>();
-        for(FeedStore.Row row:rows){HotCandidate c=row.candidate;String key=resolved.get(c.id);if(hidden.contains(c.id)||hidden.contains(CandidateOrder.versionTarget(c))||hidden.contains(key)||!Collections.disjoint(hidden,aliases(c))||!Collections.disjoint(hidden,versionAliases(c)))continue;buckets.computeIfAbsent(separatedKeys.contains(key)?c.id:key,ignored->new ArrayList<>()).add(row);}
+        for(FeedStore.Row row:rows)buckets.computeIfAbsent(resolved.get(row.candidate.id),ignored->new ArrayList<>()).add(row);
         List<FeedStore.Row> result=new ArrayList<>();
         for(Map.Entry<String,List<FeedStore.Row>> bucket:buckets.entrySet()){
             List<FeedStore.Row> members=bucket.getValue();FeedStore.Row first=members.get(0);String key=bucket.getKey();
-            if(hidden.contains(key)||hidden.contains(key+"@"+first.candidate.textHash))continue;
             List<HotCandidate> entries=new ArrayList<>();for(FeedStore.Row member:members)entries.add(member.candidate);
             result.add(new FeedStore.Row(key,first.candidate,first.reason,entries));
         }

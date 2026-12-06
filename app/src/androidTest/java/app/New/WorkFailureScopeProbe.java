@@ -40,7 +40,7 @@ final class WorkFailureScopeProbe {
     void run(){String database="test-ui-work-failure-"+UUID.randomUUID()+".db";
         try{
             long now=System.currentTimeMillis();List<HotCandidate> items=new ArrayList<>();for(int n=0;n<8;n++)items.add(new HotCandidate(Source.THEPAPER,"https://www.thepaper.cn/newsDetail_forward_"+(now+n),"存储错误隔离受控文字样本"+n,"","",false,n+1,null,now));
-            try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){for(Source source:Source.values())seed.enable(source,source==Source.THEPAPER);seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),items,now);seed.finishInterestSetup(List.of(),Map.of(),now);}
+            try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){for(Source source:Source.values())seed.enable(source,source==Source.THEPAPER);seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),items,now);}
             home=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_database",database).putExtra("test_skip_fetch",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
             DiscoveryController original=(DiscoveryController)field(home,"controller");ExecutorService old=(ExecutorService)field(original,"storage");workers.add(old);ui(original::close);old.awaitTermination(8,TimeUnit.SECONDS);
             ui(()->{controller=new DiscoveryController(home,new DiscoveryController.Listener(){
@@ -63,28 +63,6 @@ final class WorkFailureScopeProbe {
             check(onUi(()->published&&!refreshing),"actual draw completion still ends the newer refresh");
             drained();ui(controller::stop);ui(()->{controller.start();controller.interacting(true);});drained();
 
-            int beforeSortErrors=errors.size(),beforeSortFeeds=feeds;CountDownLatch generation=blockedFailure();ui(()->controller.sort(false));generation.countDown();
-            boolean rebuilt=await(()->feeds>beforeSortFeeds);check(rebuilt&&onUi(()->errors.size()==beforeSortErrors),"old generation error cannot report failure against the rebuilt feed");drained();
-
-            int beforeCancelErrors=errors.size();CountDownLatch ranking=blockedFailure();ui(controller::requestRecommendation);ranking.countDown();drained();
-            check(onUi(()->errors.size()==beforeCancelErrors),"a newer explicit recommendation request cannot receive the old generation storage error");
-
-            long modelEpoch=(long)field(controller,"recommendationEpoch");int ownedErrors=errors.size();
-            CountDownLatch owned=blockedFailure(()->(long)field(controller,"recommendationEpoch")==modelEpoch);ui(()->controller.interacting(true));owned.countDown();drained();
-            check(onUi(()->errors.size()==ownedErrors),"model-owned failure is discarded after its own recommendation epoch is cancelled");
-            int unownedErrors=errors.size();CountDownLatch unowned=blockedFailure();ui(()->controller.interacting(true));unowned.countDown();drained();
-            check(onUi(()->errors.size()==unownedErrors+1),"unrelated interaction does not hide a current non-model storage failure");
-
-            // Hold the queue first, start a fresh request, then enqueue an error
-            // captured under that same request: this one must still end busy state.
-            CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);gates.add(release);
-            ((ExecutorService)field(controller,"storage")).submit(()->{entered.countDown();try{release.await(8,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}});if(!entered.await(3,TimeUnit.SECONDS))throw new IllegalStateException("Current gate absent");
-            long currentSnapshot=(long)field(controller,"snapshot");int currentErrors=errors.size(),currentFeeds=feeds;
-            ui(controller::refreshRecommendations);work(()->{throw new java.io.IOException("Controlled current storage failure");});check(onUi(()->refreshing),"current request starts its busy indication before storage work returns");release.countDown();
-            boolean failed=await(()->errors.size()>currentErrors&&!refreshing);drained();
-            check(failed&&onUi(()->(long)field(controller,"snapshot")==currentSnapshot&&feeds==currentFeeds),"current-context storage failure still ends busy state and keeps the readable feed");
-            check(onUi(()->successes==0),"failed work never invokes a success consumer");
-            check(onUi(()->field(controller,"recommendation")==null),"controlled error checks do not start an inference model");
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}
         finally{for(CountDownLatch gate:gates)gate.countDown();ui(()->{if(controller!=null)controller.close();if(home!=null)home.finish();});test.waitForIdleSync();for(ExecutorService worker:workers)try{worker.awaitTermination(8,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}test.getTargetContext().deleteDatabase(database);}
         report.append("scope=controlled local queue failure ownership; not live-source, device energy or personal relevance\nchecks=").append(checks).append(" failures=").append(failures).append('\n');Bundle result=new Bundle();result.putString("stream",report.toString());test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);

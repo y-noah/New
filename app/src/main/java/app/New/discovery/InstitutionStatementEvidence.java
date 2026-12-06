@@ -17,11 +17,11 @@ final class InstitutionStatementEvidence {
     // Exact department alias observed in the paired public THEPAPER/CLS reports.
     // This is NOT a global 央视=总台 rule and does not alias other departments.
     private static final Map<String,String> ACTORS=Map.of("央视体育青少中心","总台体育青少中心");
-    final String actor,stance,object,kind,extra,modelTitle;
+    final String actor,stance,object,kind,extra;
     private final Set<String> supportingConditions;
     private final String condition;
-    private InstitutionStatementEvidence(String actor,String stance,String object,String kind,String extra,String modelTitle,String snippet){
-        this.actor=actor;this.stance=stance;this.object=object;this.kind=kind;this.extra=extra;this.modelTitle=modelTitle;
+    private InstitutionStatementEvidence(String actor,String stance,String object,String kind,String extra,String snippet){
+        this.actor=actor;this.stance=stance;this.object=object;this.kind=kind;this.extra=extra;
         condition=conditionKey(extra,object);
         Set<String> conditions=new HashSet<>();if(!condition.isEmpty())conditions.add(condition);
         String excerpt=normalized(snippet);
@@ -48,7 +48,7 @@ final class InstitutionStatementEvidence {
         // Keep every statement clause verbatim in model input. Only the explicit
         // actor prefix/reporting role is canonicalized; no excerpt is appended.
         int colon=title.indexOf('：');if(colon<0)colon=title.indexOf(':');if(colon<0)return null;
-        return new InstitutionStatementEvidence(actor,claim.group(1),claim.group(2),claim.group(3),extra,actor+"："+title.substring(colon+1),snippet);
+        return new InstitutionStatementEvidence(actor,claim.group(1),claim.group(2),claim.group(3),extra,snippet);
     }
     private boolean supportedBy(InstitutionStatementEvidence other){
         if(extra.isEmpty())return true;
@@ -58,5 +58,4 @@ final class InstitutionStatementEvidence {
     }
     boolean sameCore(InstitutionStatementEvidence other){return actor.equals(other.actor)&&stance.equals(other.stance)&&object.equals(other.object)&&kind.equals(other.kind);}
     boolean supportedPair(InstitutionStatementEvidence other){return supportedBy(other)&&other.supportedBy(this);}
-    static String modelTitle(HotCandidate candidate){InstitutionStatementEvidence value=parse(candidate.title,"");return value==null?candidate.title:value.modelTitle;}
 }

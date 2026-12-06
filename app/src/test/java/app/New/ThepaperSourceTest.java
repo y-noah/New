@@ -16,7 +16,7 @@ public class ThepaperSourceTest {
         List<Item> rows=SourceParser.list(Source.THEPAPER,board(hot));assertEquals(2,rows.size());assertEquals("第一篇热门",rows.get(0).title);assertEquals(Long.valueOf(123456),rows.get(0).publishedAt);assertEquals("真实摘要",rows.get(0).snippet);assertTrue(rows.get(1).video);assertEquals("热榜 #2",rows.get(1).detail);assertEquals(1,VideoPolicy.filter(rows).size());
         assertTrue(app.New.discovery.HotSourceCatalog.defaultEnabled(Source.THEPAPER));
         List<app.New.discovery.HotCandidate> candidates=new ArrayList<>();for(Item item:rows)candidates.add(new app.New.discovery.HotCandidate(item.source,item.url,item.title,item.snippet,"",item.video,candidates.size()+1,item.publishedAt,1));
-        List<app.New.discovery.FeedStore.Row> feed=app.New.discovery.CandidateOrder.arrange(candidates,new JSONArray(),false);assertEquals(1,feed.size());assertEquals("第一篇热门",feed.get(0).candidate.title);
+        List<app.New.discovery.FeedStore.Row> feed=app.New.discovery.CandidateOrder.arrange(candidates,false);assertEquals(1,feed.size());assertEquals("第一篇热门",feed.get(0).candidate.title);
     }
     @Test public void missingHotOrErrorNeverUsesEditorialFeed()throws Exception{
         for(String raw:Arrays.asList("{\"resultCode\":0,\"data\":{\"hotNews\":[]}}","{\"resultCode\":1,\"data\":{\"editorHandpicked\":[]}}",board(new JSONArray())))try{SourceParser.list(Source.THEPAPER,raw);fail();}catch(JSONException|IllegalStateException expected){}

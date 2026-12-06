@@ -57,7 +57,7 @@ final class ExplicitVideoFlowProbe {
                 test.runOnMainSync(()->{acquisition[0].close();acquisition[0]=null;});
             }
             Item item=items.get(1);Document doc=reading;HotCandidate candidate=new HotCandidate(item.source,item.url,item.title,"","",true,1,null,System.currentTimeMillis());
-            check(CandidateOrder.arrange(List.of(candidate),new org.json.JSONArray(),false).isEmpty(),"known video remains excluded from personalized recommendations");
+            check(CandidateOrder.arrange(List.of(candidate),false).isEmpty(),"known video remains excluded from personalized recommendations");
             test.runOnMainSync(()->{try{
                 repo[0]=new Repository(activity);repo[0].rememberVideo(item);check(repo[0].hiddenVideo(item)&&repo[0].visibleItems(List.of(item)).isEmpty(),"source board filtering remains enabled for known video");repo[0].cacheArticle(doc);check(repo[0].cachedArticle(item)==doc,"explicit body is reusable in shared session-bound cache");
                 ReaderImages images=(ReaderImages)field(MainActivity.class,"images");images.attach(activity);

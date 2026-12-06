@@ -22,7 +22,7 @@ final class PendingAcceptanceRaceProbe {
     private void publish(DiscoveryController controller,long id){try{Field f=DiscoveryController.class.getDeclaredField("pending");f.setAccessible(true);f.setLong(controller,id);Method state=DiscoveryController.class.getDeclaredMethod("state");state.setAccessible(true);state.invoke(controller);}catch(Exception error){throw new IllegalStateException(error);}}
     private void check(boolean value,String label){checks++;if(!value)failures++;report.append(value?"PASS ":"FAIL ").append(label).append('\n');}
     @SuppressWarnings("unchecked") void run(){
-        for(String scenario:List.of("current-neutral","stale-profile","stale-source")){
+        for(String scenario:List.of("current-neutral","stale-source")){
             String database="test-ui-pending-race-"+UUID.randomUUID()+".db";DiscoveryActivity[] home={null};ExecutorService serial=null;CountDownLatch release=new CountDownLatch(1);
             try{
                 long now=System.currentTimeMillis();List<HotCandidate> candidates=List.of(new HotCandidate(Source.V2EX,"https://www.v2ex.com/t/990101","家庭NAS如何做好异地数据备份","","",false,1,null,now),new HotCandidate(Source.V2EX,"https://www.v2ex.com/t/990102","欧洲火星探测器公布新的地质发现","","",false,2,null,now));
@@ -34,25 +34,24 @@ final class PendingAcceptanceRaceProbe {
                 serial=(ExecutorService)field(controller,"storage");FeedStore store=(FeedStore)field(controller,"store");
                 Object originalFeed=field(home[0],"feed");long original=(long)field(controller,"snapshot");List<FeedStore.Row> rows=new ArrayList<>((List<FeedStore.Row>)originalFeed),reversed=new ArrayList<>(rows);Collections.reverse(reversed);
                 long[] ids=serial.submit(()->{
-                    long beforeProfile=store.profile(now).getLong("version"),beforeSource=store.version("sources");long old=store.commitRanking(beforeSource,beforeProfile,now,"cold","all",rows);
-                    if(scenario.equals("stale-profile"))store.feedback("controlled-race","MORE","sample",candidates.get(0).id,now,null,candidates.get(0).modelText(),Source.V2EX);
+                    long beforeSource=store.version("sources");long old=store.commitRanking(beforeSource,now,"cold","all",rows);
                     if(scenario.equals("stale-source")){
                         List<HotCandidate> updated=new ArrayList<>(candidates);updated.add(new HotCandidate(Source.V2EX,"https://www.v2ex.com/t/990103","城市雨洪管理和排水设施改造","","",false,3,null,now+1));
                         store.upsertSnapshot(Source.V2EX,store.beginRefresh(Source.V2EX),updated,now+1);
-                        reversed.clear();reversed.addAll(CandidateOrder.arrange(store.candidates(5000,0),new org.json.JSONArray(),false));Collections.reverse(reversed);
+                        reversed.clear();reversed.addAll(CandidateOrder.arrange(store.candidates(5000,0),false));Collections.reverse(reversed);
                     }
-                    long afterSource=store.version("sources"),afterProfile=store.profile(now+1).getLong("version");
-                    long newer=store.commitRanking(afterSource,afterProfile,now+1,"personal","all",reversed);
-                    return new long[]{old,newer,beforeProfile,beforeSource,afterProfile,afterSource};
+                    long afterSource=store.version("sources");
+                    long newer=store.commitRanking(afterSource,now+1,"cold","all",reversed);
+                    return new long[]{old,newer,beforeSource,afterSource};
                 }).get(5,TimeUnit.SECONDS);
-                check(ids[1]>ids[0]&&(scenario.equals("current-neutral")||scenario.equals("stale-profile")&&ids[4]>ids[2]||scenario.equals("stale-source")&&ids[5]>ids[3]),scenario+": actual SQLite commits have the intended current or advanced data version");
+                check(ids[1]>ids[0]&&(scenario.equals("current-neutral")||scenario.equals("stale-source")&&ids[3]>ids[2]),scenario+": actual SQLite commits have the intended current or advanced data version");
                 CountDownLatch entered=new CountDownLatch(1);serial.submit(()->{entered.countDown();try{if(!release.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Controlled storage barrier expired");}catch(InterruptedException error){Thread.currentThread().interrupt();}});
                 if(!entered.await(3,TimeUnit.SECONDS))throw new IllegalStateException("Storage barrier not entered");
                 ui(()->{publish(controller,ids[0]);((TextView)field(home[0],"updates")).performClick();publish(controller,ids[1]);});
                 check(onUi(()->field(home[0],"feed")==originalFeed&&(long)field(controller,"snapshot")==original),scenario+": pending publication and the real update click preserve visible cards while storage is blocked");
                 release.countDown();until=SystemClock.elapsedRealtime()+8000;
                 while(onUi(()->(long)field(controller,"snapshot")==original&&(long)field(controller,"pending")==ids[1])&&SystemClock.elapsedRealtime()<until)Thread.sleep(25);
-                check(onUi(()->(long)field(controller,"snapshot")==ids[1]&&"personal".equals(field(controller,"visibleMode"))),scenario+": a newer personal result superseding the clicked result is actually accepted");
+                check(onUi(()->(long)field(controller,"snapshot")==ids[1]&&"cold".equals(field(controller,"visibleMode"))),scenario+": a newer cold result superseding the clicked result is actually accepted");
                 check(onUi(()->(long)field(controller,"pending")==0&&((List<FeedStore.Row>)field(home[0],"feed")).get(0).eventId.equals(reversed.get(0).eventId)),scenario+": the accepted view uses the new order and clears only the result it consumed");
                 long active=serial.submit(store::activeSnapshot).get(5,TimeUnit.SECONDS);
                 check(active==ids[1],scenario+": SQLite active identity matches the newer result rather than the older read");

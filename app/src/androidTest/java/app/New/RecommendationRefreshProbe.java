@@ -30,11 +30,11 @@ final class RecommendationRefreshProbe {
         try{
             Source selected=discussion?Source.V2EX:Source.THEPAPER;
             long now=System.currentTimeMillis();List<HotCandidate> items=new ArrayList<>();for(int n=0;n<70;n++)items.add(new HotCandidate(selected,(discussion?"https://www.v2ex.com/t/":"https://www.thepaper.cn/newsDetail_forward_")+(99910000+n),"刷新候选受控中文话题"+n,"","",false,n+1,null,now));
-            try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){for(Source source:Source.values())seed.enable(source,source==selected);seed.upsertSnapshot(selected,seed.beginRefresh(selected),items,now);seed.finishInterestSetup(List.of(),Map.of(),now);}
+            try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){for(Source source:Source.values())seed.enable(source,source==selected);seed.upsertSnapshot(selected,seed.beginRefresh(selected),items,now);}
             home=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("test_database",database).putExtra("test_skip_fetch",true));controller=(DiscoveryController)field(home,"controller");
             await("initial feed",()->(boolean)field(controller,"ready")&&((List<?>)field(home,"feed")).size()>2);ui(()->controller.interacting(true));
             serial=(ExecutorService)field(controller,"storage");FeedStore store=(FeedStore)field(controller,"store");long original=(long)field(controller,"snapshot");List<FeedStore.Row> originalRows=new ArrayList<>((List<FeedStore.Row>)field(home,"feed"));int seenCount=Math.min(10,originalRows.size()-1);List<String> seen=new ArrayList<>();for(int n=0;n<seenCount;n++)seen.add(originalRows.get(n).eventId);
-            long profile=serial.submit(()->{store.recordExposed(original,seen,System.currentTimeMillis());store.recordConsumed(originalRows.get(1).candidate,System.currentTimeMillis());return store.version("profile");}).get(5,TimeUnit.SECONDS);
+            serial.submit(()->{store.recordExposed(original,seen,System.currentTimeMillis());store.recordConsumed(originalRows.get(1).candidate,System.currentTimeMillis());}).get(5,TimeUnit.SECONDS);
             barrier(serial,first);long beforeEpoch=(long)field(controller,"explicitRefreshEpoch");Object oldView=field(home,"feed");
             ui(()->{publish(original);long wall=System.nanoTime(),cpu=Debug.threadCpuTimeNanos();((View)field(home,"updates")).performClick();report.append("REFRESH_CLICK rows=").append(originalRows.size()).append(" synchronousWallMs=").append((System.nanoTime()-wall)/1000000.0).append(" synchronousCpuMs=").append((Debug.threadCpuTimeNanos()-cpu)/1000000.0).append('\n');((View)field(home,"updates")).performClick();});
             check(onUi(()->(long)field(controller,"explicitRefreshEpoch")==beforeEpoch+1&&field(home,"feed")==oldView),"rapid real dot clicks coalesce into one request while storage is blocked");
@@ -42,7 +42,7 @@ final class RecommendationRefreshProbe {
             long refreshed=(long)field(controller,"snapshot");List<FeedStore.Row> view=new ArrayList<>((List<FeedStore.Row>)field(home,"feed"));
             check(view.get(0).eventId.equals(originalRows.get(seenCount).eventId),"real update click brings first eligible unseen candidate to the front");
             check(view.stream().noneMatch(row->row.eventId.equals(originalRows.get(1).eventId))&&serial.submit(()->store.readSnapshot(refreshed,100,0).get(69).eventId.equals(originalRows.get(1).eventId)).get(5,TimeUnit.SECONDS),"qualified read moves to the end of the full pool and stays outside the next 20-row batch");
-            check(serial.submit(()->store.version("profile")==profile&&store.activeSnapshot()==refreshed).get(5,TimeUnit.SECONDS),"new view is active in SQLite without creating preference feedback");
+            check(serial.submit(()->store.activeSnapshot()==refreshed).get(5,TimeUnit.SECONDS),"new view is active in SQLite");
             ArticleProgressBinding.Scope[] progressScope={null};ui(()->progressScope[0]=ArticleProgressBinding.scope(home,originalRows.get(0).candidate));
             if(discussion)Thread.sleep(1100); // Source timestamps have second precision; new reply must follow real exposure.
             serial.submit(()->{long time=System.currentTimeMillis(),shown=store.recentExposure(List.of(originalRows.get(0)),time).get(originalRows.get(0).eventId).shownAt;

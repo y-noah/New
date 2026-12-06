@@ -5,6 +5,14 @@ import static app.New.Models.*;
 import static org.junit.Assert.*;
 
 public class SourceSessionTest {
+    @Test public void weiboSearchSessionRejectsExplicitVisitorState(){
+        assertFalse(SourceSession.authenticatedWeiboCookie(null));
+        assertFalse(SourceSession.authenticatedWeiboCookie("SUBP=visitor"));
+        assertFalse(SourceSession.authenticatedWeiboCookie("SUB=visitor; MLOGIN=0"));
+        assertTrue(SourceSession.authenticatedWeiboCookie("MLOGIN=1"));
+        assertTrue(SourceSession.authenticatedWeiboCookie("SUB=account"));
+    }
+
     @Test public void staleZhihuShellRecoveryRequiresAnActualAccountCookie(){
         assertFalse(SourceSession.authenticatedZhihuCookie(null));
         assertFalse(SourceSession.authenticatedZhihuCookie("_xsrf=visitor; z_c0=  "));

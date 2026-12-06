@@ -18,12 +18,10 @@ final class SourceExpansionProbe {
                 }
                 store.enable(Source.WEIBO,false);
                 store.enable(Source.INFOQ,false);
-                store.feedback("keep-less","LESS","source","V2EX",100,null,"",Source.V2EX);
             }
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
                 check.accept(!store.sourceState(Source.WEIBO).getBoolean("enabled")
                         &&!store.sourceState(Source.INFOQ).getBoolean("enabled"),"disabled sources stay disabled on reopen");
-                check.accept(store.activeFeedback(101).length()==1,"explicit platform feedback survives reopening");
             }
         }finally{test.getTargetContext().deleteDatabase(name);}
     }

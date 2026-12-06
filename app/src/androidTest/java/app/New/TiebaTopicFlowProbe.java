@@ -90,17 +90,14 @@ final class TiebaTopicFlowProbe {
     }
     private void feedback(String database,Document doc)throws Exception{
         app.New.discovery.HotCandidate candidate=new app.New.discovery.HotCandidate(Source.TIEBA,doc.url,item(1).title,item(1).snippet,"",false,1,null,System.currentTimeMillis());
-        Field f=ReadingInterestRecorder.class.getDeclaredField("writer");f.setAccessible(true);ExecutorService writer=(ExecutorService)f.get(null);
+        Field f=ReadingConsumption.class.getDeclaredField("writer");f.setAccessible(true);ExecutorService writer=(ExecutorService)f.get(null);
         CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
         writer.submit(()->{blocked.countDown();try{release.await(5,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}});check(blocked.await(2,TimeUnit.SECONDS),"reading feedback worker held before controlled account change");
-        try{ui(()->{ReadingInterestRecorder.record(owner,database,candidate,doc);CookieManager.getInstance().setCookie(POST,"qr_topic_account=changed; Path=/p/; Secure");});}finally{release.countDown();}
+        try{ui(()->{ReadingConsumption.record(owner,database,candidate,doc);CookieManager.getInstance().setCookie(POST,"qr_topic_account=changed; Path=/p/; Secure");});}finally{release.countDown();}
         writer.submit(()->{}).get(4,TimeUnit.SECONDS);
-        try(app.New.discovery.FeedStore store=new app.New.discovery.FeedStore(owner,database)){check(store.activeFeedback(System.currentTimeMillis()).length()==0,"queued reading cannot learn from old actual-post account");}
-        ui(()->{CookieManager.getInstance().setCookie(POST,"qr_topic_account=; Max-Age=0; Path=/p/; Secure");ReadingInterestRecorder.record(owner,database,candidate,doc);ReadingInterestRecorder.quickExit(owner,database,candidate,doc);});writer.submit(()->{}).get(4,TimeUnit.SECONDS);
-        try(app.New.discovery.FeedStore store=new app.New.discovery.FeedStore(owner,database)){
-            org.json.JSONArray events=store.activeFeedback(System.currentTimeMillis());check(events.length()==2,"qualified reading and quick exit can both retain original-topic identity");
-            check(events.toString().contains(candidate.id)&&!events.toString().contains("实际帖子标题"),"weak feedback attaches to original topic rather than borrowed post title");
-        }
+            check(!new ArticleReadHistory(owner,database).seen(candidate),"stale selected-post session remains unread");
+        ui(()->{CookieManager.getInstance().setCookie(POST,"qr_topic_account=; Max-Age=0; Path=/p/; Secure");ReadingConsumption.record(owner,database,candidate,doc);});writer.submit(()->{}).get(4,TimeUnit.SECONDS);
+        check(new ArticleReadHistory(owner,database).seen(candidate),"qualified reading preserves original-topic identity");
     }
     private void images(Document original)throws Exception{
         Document doc=AnswerStream.copy(original);String image="https://9.9.9.9/qr-topic-"+System.nanoTime()+".png";Block block=new Block("image",image);doc.sections.get(0).blocks.add(block);doc.blocks.add(block);

@@ -45,5 +45,4 @@ final class RateDecisionEvidence {
         for(Map.Entry<String,String> fact:facts.entrySet())if(other.facts.containsKey(fact.getKey())&&!fact.getValue().equals(other.facts.get(fact.getKey())))return false;
         return true;
     }
-    static String modelTitle(HotCandidate candidate){RateDecisionEvidence claim=parse(candidate.title);return claim==null?candidate.title:claim.bank+"维持利率不变";}
 }

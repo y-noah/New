@@ -79,7 +79,6 @@ public final class TopicThreadInstrumentation extends Instrumentation {
     private View find(View view,String label){if(label.contentEquals(view.getContentDescription()==null?"":view.getContentDescription())||view instanceof android.widget.TextView&&label.contentEquals(((android.widget.TextView)view).getText()))return view;if(view instanceof android.view.ViewGroup)for(int n=0;n<((android.view.ViewGroup)view).getChildCount();n++){View found=find(((android.view.ViewGroup)view).getChildAt(n),label);if(found!=null)return found;}return null;}
     @Override public void onStart(){
         if("true".equals(arguments.getString("image_failure"))){new ReaderImageFailureProbe(this).run();return;}
-        if("true".equals(arguments.getString("source_transitions"))){new SourceQuotaTransitionProbe(this).run();return;}
         if("true".equals(arguments.getString("reader_first_paint"))){new ReaderFirstPaintProbe(this).run();return;}
         if("true".equals(arguments.getString("finite_platforms"))){new FiniteRecommendationProbe(this,true).run();return;}
         if("true".equals(arguments.getString("finite_recommendations"))){new FiniteRecommendationProbe(this).run();return;}

@@ -20,13 +20,12 @@ final class ExposureHistoryProbe {
         try{
             try(FeedStore store=new FeedStore(context,name)){
                 store.upsertSnapshot(Source.THEPAPER,store.beginRefresh(Source.THEPAPER),List.of(a,b,c),now);
-                store.feedback("preserve-feedback","MORE","sample",a.id,now,null,a.modelText());store.putRerank("preserve-model",.75f,now);
-                snapshot=store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"cold","all",rows);store.activateSnapshot(snapshot);
+                snapshot=store.commitRanking(store.version("sources"),now,"cold","all",rows);store.activateSnapshot(snapshot);
             }
             try(FeedStore store=new FeedStore(context,name)){
-                SQLiteDatabase db=store.getWritableDatabase();long profile=store.version("profile"),sources=store.version("sources");
-                check(db.getVersion()==16&&scalar(db,"SELECT COUNT(*) FROM feed_exposure")==0,"current schema creates empty exposure history");
-                check(store.activeSnapshot()==snapshot&&store.readSnapshot(snapshot,20,0).size()==2&&store.activeFeedback(now).length()==1&&store.rerank("preserve-model",now)==.75f,"reopening preserves the snapshot, feedback and model cache");
+                SQLiteDatabase db=store.getWritableDatabase();long sources=store.version("sources");
+                check(db.getVersion()==17&&scalar(db,"SELECT COUNT(*) FROM feed_exposure")==0,"current schema creates empty exposure history");
+                check(store.activeSnapshot()==snapshot&&store.readSnapshot(snapshot,20,0).size()==2,"reopening preserves the snapshot and cached rows");
                 check(store.recordExposed(snapshot,List.of("unknown-event"),now)==0&&store.recordExposed(snapshot+100,List.of("shown-event"),now)==0,"unknown or nonexistent snapshot rows cannot manufacture exposure");
                 check(store.recordExposed(snapshot,List.of("shown-event","shown-event"),now)==1,"actual captured event is recorded once per batch");
                 Map<String,FeedRefreshOrder.Recent> history=store.recentExposure(rows,now);check(history.size()==1&&history.get("shown-event").shownAt==now&&history.get("shown-event").readAt==0,"only displayed event is seen; no click or read is invented");
@@ -34,7 +33,7 @@ final class ExposureHistoryProbe {
                 HotCandidate unrelated=candidate(4,now);check(store.recentExposure(List.of(new FeedStore.Row("unrelated",unrelated,"")),now).isEmpty(),"another source identity does not inherit guessed headline exposure");
                 store.recordConsumed(b,now+10);history=store.recentExposure(rows,now+10);check(history.get("shown-event").readAt==now+10&&history.get("shown-event").shownAt==now,"qualified read is a separate stronger presentation fact");
                 store.recordExposed(snapshot,List.of("shown-event"),now-100);check(store.recentExposure(rows,now+10).get("shown-event").shownAt==now,"late older callback cannot rewind or delete newer history");
-                check(store.version("profile")==profile&&store.version("sources")==sources&&store.activeFeedback(now+10).length()==1&&store.rerank("preserve-model",now+10)==.75f,"display/read history never changes preference/source versions or invalidates model cache");
+                check(store.version("sources")==sources,"display/read history preserves source version");
                 long before=scalar(db,"SELECT COUNT(*) FROM feed_exposure");
                 db.execSQL("CREATE TRIGGER reject_exposure BEFORE INSERT ON feed_exposure WHEN NEW.key='event:unseen-event' BEGIN SELECT RAISE(ABORT,'controlled storage failure'); END");boolean failed=false;
                 try{store.recordExposed(snapshot,List.of("shown-event","unseen-event"),now+100);}catch(RuntimeException expected){failed=true;}finally{db.execSQL("DROP TRIGGER reject_exposure");}
@@ -42,12 +41,12 @@ final class ExposureHistoryProbe {
                 List<String> excessive=new ArrayList<>();for(int n=0;n<65;n++)excessive.add("event-"+n);boolean rejected=false;try{store.recordExposed(snapshot,excessive,now);}catch(IllegalArgumentException expected){rejected=true;}check(rejected&&scalar(db,"SELECT COUNT(*) FROM feed_exposure")==before,"oversized exposure batch fails before mutation");
                 rejected=false;try{store.recordConsumed(a,Long.MAX_VALUE);}catch(IllegalArgumentException expected){rejected=true;}check(rejected&&scalar(db,"SELECT COUNT(*) FROM feed_exposure")==before,"invalid far-future timestamp cannot evict valid current history");
                 db.execSQL("UPDATE feed_exposure SET read_at=?,touched_at=? WHERE key=?",new Object[]{now+10000,now+10000,"member:"+b.id});history=store.recentExposure(rows,now+100);check(history.get("shown-event").readAt==0&&history.get("shown-event").shownAt==now,"clock rollback removes future read time while retaining valid prior exposure");
-                store.clearDerivedCache();check(store.recentExposure(rows,now+100).size()==1&&store.activeFeedback(now+100).length()==1,"clearing reusable caches preserves actual reading/display facts and preference feedback");
+                store.clearDerivedCache();check(store.recentExposure(rows,now+100).size()==1,"clearing reusable caches preserves actual reading/display facts");
                 check(store.recentExposure(rows,now+8L*24*60*60_000).isEmpty()&&scalar(db,"SELECT COUNT(*) FROM feed_exposure")==0,"seven-day retention is pruned on access without a background timer");
                 db.beginTransaction();try{for(int n=0;n<10020;n++)db.execSQL("INSERT INTO feed_exposure(key,shown_at,touched_at) VALUES (?,?,?)",new Object[]{"synthetic-"+n,now,now});db.setTransactionSuccessful();}finally{db.endTransaction();}
                 store.recordConsumed(a,now+1);check(scalar(db,"SELECT COUNT(*) FROM feed_exposure")==10000&&store.recentExposure(rows,now+1).get("shown-event").readAt==now+1,"write/access cleanup enforces 10000-key bound and preserves newest real member");
             }
-            try(FeedStore reopened=new FeedStore(context,name)){check(reopened.getWritableDatabase().getVersion()==16&&reopened.recentExposure(rows,now+1).get("shown-event").readAt==now+1,"read/exposure facts persist across close and reopen");}
+            try(FeedStore reopened=new FeedStore(context,name)){check(reopened.getWritableDatabase().getVersion()==17&&reopened.recentExposure(rows,now+1).get("shown-event").readAt==now+1,"read/exposure facts persist across close and reopen");}
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}
         finally{context.deleteDatabase(name);}
         report.append("checks=").append(checks).append(" failures=").append(failures).append('\n');Bundle result=new Bundle();result.putString("stream",report.toString());test.finish(failures==0?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);

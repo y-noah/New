@@ -15,7 +15,7 @@ public class ZhihuHotContextTest {
         assertEquals(plain,item.snippet);assertEquals("123万热度",item.detail);assertNull(item.publishedAt);
         Item restored=Item.from(item.json());assertEquals(plain,restored.snippet);
         HotCandidate candidate=new HotCandidate(restored.source,restored.url,restored.title,restored.snippet,restored.detail,false,1,null,100);
-        assertEquals(item.title+"\n"+plain,candidate.modelText());assertEquals(plain,candidate.readerItem().snippet);
+        assertEquals(item.title,candidate.title);assertEquals(plain,candidate.snippet);assertEquals(plain,candidate.readerItem().snippet);
         // Context remains metadata; fetching a hot list must not produce a body.
         assertFalse(SourceParser.article(Source.ZHIHU,"<h1>需要登录</h1>",item.url).hasContent());
     }

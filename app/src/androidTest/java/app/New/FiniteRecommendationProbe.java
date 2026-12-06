@@ -43,10 +43,10 @@ final class FiniteRecommendationProbe {
             Collections.reverse(ranked);
             try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){
                 seed.ensureCandidatePolicy();for(Source source:Source.values())seed.enable(source,source==Source.THEPAPER||multi&&List.of(Source.V2EX,Source.BBC,Source.ITHOME).contains(source));
-                for(Source source:Source.values()){List<HotCandidate> group=candidates.stream().filter(c->c.source==source).toList();if(!group.isEmpty())seed.upsertSnapshot(source,seed.beginRefresh(source),group,now);}seed.finishInterestSetup(List.of(),Map.of(),now);
-                List<FeedStore.Row> selected=seed.selectRecommendations(ranked,now,false);
+                for(Source source:Source.values()){List<HotCandidate> group=candidates.stream().filter(c->c.source==source).toList();if(!group.isEmpty())seed.upsertSnapshot(source,seed.beginRefresh(source),group,now);}
+                List<FeedStore.Row> selected=seed.selectRecommendations(ranked,now);
                 check(selected.size()==120&&selected.stream().allMatch(row->row.candidate.sourceRank>=181),"preference selection admits 120 relevant rows rather than top source heat ranks");
-                long id=seed.commitRanking(seed.version("sources"),seed.profile(now).getLong("version"),now,"personal","all",multi?FeedSourceBalance.spread(selected):selected);seed.activateSnapshot(id);
+                long id=seed.commitRanking(seed.version("sources"),now,"personal","all",multi?FeedSourceBalance.spread(selected):selected);seed.activateSnapshot(id);
             }
             test.getUiAutomation().setOnAccessibilityEventListener(event->{if(event.getEventType()==AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED&&event.getText().toString().contains("暂无新内容"))exhaustedToast=true;});
             home=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_database",database).putExtra("test_skip_fetch",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
@@ -73,12 +73,12 @@ final class FiniteRecommendationProbe {
             refresh();await("all selected content read",()->visible().isEmpty());
             check(!text(home.getWindow().getDecorView(),"暂无新内容"),"all-read empty state does not repeat the refresh toast as a footer");
             serial.submit(()->{
-                List<FeedStore.Row> again=store.selectRecommendations(ranked,System.currentTimeMillis(),true);
-                long id=store.commitRanking(store.version("sources"),store.profile(System.currentTimeMillis()).getLong("version"),System.currentTimeMillis(),"personal","all",again);
+                List<FeedStore.Row> again=store.selectRecommendations(ranked,System.currentTimeMillis());
+                long id=store.commitRanking(store.version("sources"),System.currentTimeMillis(),"personal","all",again);
                 long empty=store.presentationSnapshot(id,"all",List.of(),System.currentTimeMillis());
                 check(store.snapshotInfo(empty).optInt("count")==0,"re-ranking same pool cannot refill exhausted selection");
                 check(store.unpresented(again,System.currentTimeMillis()+8L*86400000).isEmpty(),"selection delivery survives expiry of seven-day presentation history");
-                long chronological=store.commitRanking(store.version("sources"),store.profile(System.currentTimeMillis()).getLong("version"),System.currentTimeMillis(),"newest","all",again);
+                long chronological=store.commitRanking(store.version("sources"),System.currentTimeMillis(),"newest","all",again);
                 long latest=store.refreshSnapshot(chronological,"all",System.currentTimeMillis());
                 check(store.snapshotInfo(latest).optInt("count")==0,"chronological display also stops when its selected content is exhausted");
                 return null;
@@ -89,7 +89,7 @@ final class FiniteRecommendationProbe {
             ui(()->{try{Method prepare=DiscoveryController.class.getDeclaredMethod("prepare",boolean.class);prepare.setAccessible(true);prepare.invoke(controller,false);}catch(Exception error){throw new IllegalStateException(error);}});
             await("new content prepared",()->(long)field(controller,"pending")>0||visible().size()==1&&visible().get(0).candidate.id.equals(newcomer.id));
             serial.submit(()->{List<FeedStore.Row> model=new ArrayList<>(ranked);model.add(0,new FeedStore.Row(newcomer.id,newcomer,"新内容兴趣匹配",List.of(newcomer),0));
-                List<FeedStore.Row> refined=store.selectRecommendations(model,System.currentTimeMillis(),true);
+                List<FeedStore.Row> refined=store.selectRecommendations(model,System.currentTimeMillis());
                 check(refined.size()==1&&refined.get(0).candidate.id.equals(newcomer.id),"new arrival retains its model allowance without reviving read selections or rejected tail");return null;
             }).get(10,TimeUnit.SECONDS);
             refresh();await("new title bound",()->visible().size()==1&&visible().get(0).candidate.id.equals(newcomer.id)&&text(home.getWindow().getDecorView(),newcomer.title));

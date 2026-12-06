@@ -40,15 +40,14 @@ final class ReadFactsProbe {
             long now=System.currentTimeMillis();List<HotCandidate> candidates=new ArrayList<>();List<FeedStore.Row> rows=new ArrayList<>();
             for(int n=0;n<45;n++){HotCandidate c=new HotCandidate(Source.V2EX,"https://www.v2ex.com/t/"+(90000000+n)+"#reply10","已读回归中文话题"+n,"真实控件与合成正文验证","",false,n+1,null,now);candidates.add(c);rows.add(new FeedStore.Row(c.id,c,""));}
             store.ensureCandidatePolicy();for(Source source:Source.values())store.enable(source,source==Source.V2EX);
-            store.upsertSnapshot(Source.V2EX,store.beginRefresh(Source.V2EX),candidates,now);store.finishInterestSetup(List.of(),Map.of(),now);long profile=store.profile(now).getLong("version");
-            long original=store.commitRanking(store.version("sources"),profile,now,"cold","all",rows);store.activateSnapshot(original);
+            store.upsertSnapshot(Source.V2EX,store.beginRefresh(Source.V2EX),candidates,now);
+            long original=store.commitRanking(store.version("sources"),now,"cold","all",rows);store.activateSnapshot(original);
             ArticleReadHistory history=new ArticleReadHistory(test.getTargetContext(),database);HotCandidate read=candidates.get(0);history.mark(read,now);
-            check(store.activeFeedback(now).length()==0&&store.profile(now).getLong("version")==profile,"read fact creates no preference feedback or profile mutation");
             HotCandidate changed=new HotCandidate(Source.V2EX,read.originalUrl.replace("reply10","reply90"),"原标题后来变化","新摘要","999",false,2,null,now+1);
             check(history.seen(changed),"reply-count/title/heat changes cannot bypass read identity");
             long next=store.presentationSnapshot(original,"all",rows.subList(0,15),now+2);check(all(store,next).size()==44&&all(store,next).stream().noneMatch(r->history.seen(r.candidate)),"cached reserve refresh excludes the original even when preferred");
             long slow=store.refreshSnapshot(original,"all",now+3);check(all(store,slow).size()==44,"ordinary refresh excludes the same original");
-            long rebuilt=store.commitRanking(store.version("sources"),profile,now+4,"personal","all",rows);check(all(store,rebuilt).size()==44,"model/new snapshot commit cannot reintroduce a read original");
+            long rebuilt=store.commitRanking(store.version("sources"),now+4,"cold","all",rows);check(all(store,rebuilt).size()==44,"model/new snapshot commit cannot reintroduce a read original");
             long promoted=store.promoteReserve(rebuilt,"all",rows.subList(0,15),now+5);check(all(store,promoted).size()==44,"reserve promotion cannot append read leftovers");
             HotCandidate other=new HotCandidate(Source.ZHIHU,"https://www.zhihu.com/question/90000000",read.title,"","",false,1,null,now);
             List<FeedStore.Row> group=history.unread(List.of(new FeedStore.Row("same-event",read,"",List.of(read,other))));
@@ -69,14 +68,6 @@ final class ReadFactsProbe {
             reader=(MainActivity)test.waitForMonitorWithTimeout(monitor,8000);test.removeMonitor(monitor);check(reader!=null,"actual card opens the reader");if(reader==null)throw new IllegalStateException("Reader did not open");
             deadline=SystemClock.elapsedRealtime()+10000;while(!history.seen(opened)&&SystemClock.elapsedRealtime()<deadline)Thread.sleep(40);
             check(history.seen(opened),"visible successful body marks read before twenty-second interest threshold");
-            long openDeadline=SystemClock.elapsedRealtime()+4000;
-            org.json.JSONArray feedback=store.activeFeedback(System.currentTimeMillis());
-            while(feedback.length()==0&&SystemClock.elapsedRealtime()<openDeadline){
-                Thread.sleep(40);
-                feedback=store.activeFeedback(System.currentTimeMillis());
-            }
-            check(feedback.length()==1&&"OPEN".equals(feedback.getJSONObject(0).optString("action")),"successful displayed open creates one platform-only observation");
-            check(new SemanticOrder.Profile(feedback).samples.isEmpty()&&new PlatformPreference(feedback).empty(),"one open stays neutral and does not create a content example");
             MainActivity shownReader=reader;test.runOnMainSync(shownReader::onBackPressed);test.waitForIdleSync();
             String[] labels={""};test.runOnMainSync(()->labels[0]=texts(((ListView)field(shownHome,"list")).getChildAt(0)));
             check(labels[0].contains("已读"),"Back immediately rebinds the visible card with read marker");
@@ -88,7 +79,7 @@ final class ReadFactsProbe {
             test.runOnMainSync(()->check(((List<FeedStore.Row>)field(shownHome,"feed")).stream().noneMatch(r->history.seen(r.candidate)),"actual refreshed cards contain no read original"));
             // Isolate repeated store refresh from optional asynchronous interest work.
             test.runOnMainSync(controller::stop);Thread.sleep(150);
-            List<FeedStore.Row> currentRows=CandidateOrder.arrange(store.candidates(5000,0),store.activeFeedback(System.currentTimeMillis()),false);long current=store.commitRanking(store.version("sources"),store.profile(System.currentTimeMillis()).getLong("version"),System.currentTimeMillis(),"cold","all",currentRows);store.activateSnapshot(current);
+            List<FeedStore.Row> currentRows=CandidateOrder.arrange(store.candidates(5000,0),false);long current=store.commitRanking(store.version("sources"),System.currentTimeMillis(),"cold","all",currentRows);store.activateSnapshot(current);
             for(int round=0;round<12;round++){long id=round%2==0?store.presentationSnapshot(store.activeSnapshot(),"all",rows,System.currentTimeMillis()):store.refreshSnapshot(store.activeSnapshot(),"all",System.currentTimeMillis());if(id<0)throw new IllegalStateException("stale test snapshot");store.activateSnapshot(id);check(all(store,id).stream().noneMatch(r->history.seen(r.candidate)),"refresh "+round+" never returns a read original");}
             for(HotCandidate c:candidates)history.mark(c,System.currentTimeMillis());long empty=store.presentationSnapshot(store.activeSnapshot(),"all",rows,System.currentTimeMillis());check(all(store,empty).isEmpty(),"exhausted unread supply does not refill with read originals");
         }catch(Throwable error){failures++;report.append(android.util.Log.getStackTraceString(error));}

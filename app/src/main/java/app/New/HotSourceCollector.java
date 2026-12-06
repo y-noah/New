@@ -38,10 +38,10 @@ public final class HotSourceCollector implements AutoCloseable {
             public boolean browserFallback(Source source){return source==Source.V2EX;}
             public Request start(Source source,boolean browser,Repository.Result<List<Item>> result){
                 if(browser){
-                    String restriction=app.New.ai.RecommendationPolicy.restriction(activity);
+                    String restriction=PrefetchPolicy.restriction(activity);
                     if(!restriction.isEmpty()){result.failure(restriction);return ()->{};}
                     DynamicBoard board=new DynamicBoard(activity,source,result);
-                    app.New.ai.RecommendationPolicy.Watch watch=new app.New.ai.RecommendationPolicy.Watch(activity,reason->{board.close();result.failure(reason);});watch.start();
+                    PrefetchPolicy.Watch watch=new PrefetchPolicy.Watch(activity,reason->{board.close();result.failure(reason);});watch.start();
                     return ()->{watch.close();board.close();};
                 }
                 Repository repository=new Repository(activity);

@@ -17,14 +17,14 @@ final class RefreshSnapshotProbe {
             List<HotCandidate> items=new ArrayList<>();List<FeedStore.Row> rows=new ArrayList<>();int[] bands={0,0,1,1,1,2,-1};
             for(int n=0;n<7;n++){HotCandidate item=new HotCandidate(Source.THEPAPER,"https://www.thepaper.cn/newsDetail_forward_"+(99900000+n),"独立中文排序受控话题"+n,"","",false,n+1,null,now);items.add(item);rows.add(new FeedStore.Row("e"+n,item,"",List.of(item),bands[n]));}
             store.upsertSnapshot(Source.THEPAPER,store.beginRefresh(Source.THEPAPER),items,now);
-            long source=store.version("sources"),profile=store.profile(now).getLong("version");
-            long original=store.commitRanking(source,profile,now,"personal","all",rows);store.activateSnapshot(original);
+            long source=store.version("sources");
+            long original=store.commitRanking(source,now,"cold","all",rows);store.activateSnapshot(original);
             store.recordExposed(original,List.of("e0","e2","e3"),now);store.recordConsumed(items.get(2),now);
-            check(store.readSnapshot(original,20,0).get(5).interestBand==2,"typed quality band survives actual SQLite payload roundtrip");
+            check(store.readSnapshot(original,20,0).get(5).refreshBasePosition==2,"typed quality band survives actual SQLite payload roundtrip");
             long refreshed=store.refreshSnapshot(original,"all",now+1);List<FeedStore.Row> changed=store.readSnapshot(refreshed,20,0);
             check(refreshed>original&&ids(changed).equals(List.of("e1","e0","e4","e3","e2","e5","e6")),"unseen precedes seen then read only within each classified interest band");
             check(store.activeSnapshot()==original,"preparing a refreshed snapshot never activates it or replaces reading");
-            check(store.version("sources")==source&&store.version("profile")==profile&&store.activeFeedback(now+1).length()==0,"presentation cooldown does not learn preferences or invalidate source/model context");
+            check(store.version("sources")==source,"presentation cooldown preserves source context");
             check(store.refreshSnapshot(refreshed,"all",now+2)==refreshed,"repeated refresh without changed facts is stable and creates no duplicate snapshot");
             check(store.refreshSnapshot(refreshed,"V2EX",now+2)==-1,"a different source-filter context cannot reuse old classification");
             long progressed=store.refreshSnapshot(refreshed,"all",now+3,(row,recent,at)->"e0".equals(row.eventId)||"e2".equals(row.eventId)?now+2:0);
@@ -40,11 +40,9 @@ final class RefreshSnapshotProbe {
             check(failed&&store.latestSnapshot()==refreshed&&store.activeSnapshot()==original,"failed refreshed-snapshot commit rolls back and preserves readable identities");
             long expired=store.refreshSnapshot(refreshed,"all",now+FeedRefreshOrder.READ_COOLDOWN_MS+1);
             check(ids(store.readSnapshot(expired,20,0)).equals(ids(rows)),"cooldown expiry restores saved relevance order instead of freezing prior novelty order");
-            long newest=store.commitRanking(source,profile,now,"newest","all",rows);
+            long newest=store.commitRanking(source,now,"newest","all",rows);
             check(store.refreshSnapshot(newest,"all",now+1)==newest,"chronological mode retains its timestamp order");
-            store.feedback("new-feedback","LESS","sample",items.get(0).id,now+2,null,items.get(0).modelText());
-            check(store.refreshSnapshot(expired,"all",now+3)==-1,"profile changes reject the saved interest classification");
-            long current=store.commitRanking(source,store.profile(now+3).getLong("version"),now+3,"personal","all",rows);store.enable(Source.THEPAPER,false);
+            long current=store.commitRanking(source,now+3,"personal","all",rows);store.enable(Source.THEPAPER,false);
             check(store.refreshSnapshot(current,"all",now+4)==-1,"disabled sources reject the old candidate pool before presentation");
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}
         finally{test.getTargetContext().deleteDatabase(name);}

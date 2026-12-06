@@ -13,7 +13,7 @@ public class AppointmentEventEvidenceTest {
     private HotCandidate candidate(Source source,String title,Long published,long observed,String snippet){return new HotCandidate(source,"https://example.org/"+source+"/"+HotCandidate.hash(title),title,snippet,"",false,1,published,observed);}
     private HotCandidate a(){return candidate(Source.ITHOME,ANNOUNCED,null,NOW,"");}
     private HotCandidate b(){return candidate(Source.THEPAPER,DIRECT,NOW-60_000,NOW,"");}
-    private List<FeedStore.Row> rows(HotCandidate... entries){return CandidateOrder.arrange(Arrays.asList(entries),new JSONArray(),false);}
+    private List<FeedStore.Row> rows(HotCandidate... entries){return CandidateOrder.arrange(Arrays.asList(entries),false);}
     @Test public void observedDirectorPairUsesCompleteSlotsAndRetainsBothSourceEntrances()throws Exception{
         JSONObject fixture;try(java.io.InputStream in=getClass().getResourceAsStream("/fixtures/observed-event-fresh-pairs-20261026.json")){fixture=new JSONObject(new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));}
         boolean found=false;JSONArray pairs=fixture.getJSONArray("pairs");
@@ -43,15 +43,6 @@ public class AppointmentEventEvidenceTest {
     }
     @Test public void manualSeparateHideAndUndoRemainAuthoritative()throws Exception{
         FeedStore.Row merged=rows(a(),b()).get(0);
-        for(String action:Arrays.asList("SEPARATE","BLOCK","ENOUGH")){
-            JSONArray feedback=new JSONArray().put(new JSONObject().put("scope","event").put("action",action).put("target",EventTargets.capture(merged,action.equals("ENOUGH"))));
-            assertEquals(action.equals("SEPARATE")?2:0,CandidateOrder.arrange(Arrays.asList(a(),b()),feedback,false).size());
-        }assertEquals(1,rows(a(),b()).size());
-    }
-    @Test public void exactSlotEvidenceDoesNotAddRerankerWorkAndMissingEvidenceStillCan(){
-        Map<String,float[]> cached=new HashMap<>();float[] vector=new float[512];vector[0]=1;
-        for(HotCandidate c:Arrays.asList(a(),b()))cached.put(SemanticOrder.key(c.modelText()),vector);
-        assertTrue(EventVerificationPlan.create(Arrays.asList(a(),b()),cached,"fixed").isEmpty());
-        HotCandidate unpublished=candidate(Source.THEPAPER,DIRECT,null,NOW,"");assertEquals(1,EventVerificationPlan.create(Arrays.asList(a(),unpublished),cached,"fixed").size());
+assertEquals(1,rows(a(),b()).size());
     }
 }

@@ -28,7 +28,7 @@ public class ContentLanguageTest {
         HotCandidate english=new HotCandidate(Models.Source.V2EX,"https://www.v2ex.com/t/2","A new scientific discovery in space","","",false,1,100L,1);
         HotCandidate translatedHeading=new HotCandidate(Models.Source.V2EX,"https://www.v2ex.com/t/3","翻译标题","","",false,2,200L,1,ContentLanguage.Body.NON_CHINESE);
         for(boolean newest:new boolean[]{true,false}){
-            java.util.List<FeedStore.Row> rows=CandidateOrder.arrange(java.util.Arrays.asList(chinese,english,translatedHeading),new org.json.JSONArray(),newest);
+            java.util.List<FeedStore.Row> rows=CandidateOrder.arrange(java.util.Arrays.asList(chinese,english,translatedHeading),newest);
             assertEquals(1,rows.size());assertEquals(chinese.id,rows.get(0).candidate.id);
         }
     }

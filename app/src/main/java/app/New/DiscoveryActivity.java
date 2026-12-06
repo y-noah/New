@@ -18,7 +18,6 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     private static final String SOURCE_HOT_PAGE="sourceHot";
     private DiscoveryController controller;
     private TopicPreparation topicPreparation;
-    private RecommendationTrialUi trialEvaluation;
     private ListView list;
 
     private FeedNavigationLayout navigation;
@@ -31,7 +30,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     private ArticleReadHistory readHistory;
     private List<FeedStore.Row> feed=Collections.emptyList(),pendingSearch=Collections.emptyList(),warmingTopics=Collections.emptyList();
     private Map<Source,JSONObject> sources=new EnumMap<>(Source.class);
-    private String page="feed",sourcesReturnPage="feed";
+    private String page="feed";
     private Source hotSource;
     private List<FeedStore.Row> sourceHotRows=Collections.emptyList();
     private JSONObject sourceHotState;
@@ -40,7 +39,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     private int sourceListPosition,sourceListOffset;
     private int feedPosition,feedOffset;
     private int ink,muted,bg,paper,line,accent;
-    private TextView brand,updates,settingsButton,searchButton;
+    private TextView brand,updates,settingsButton,searchButton,sourcesButton;
     private EditText searchInput;
     private List<FeedStore.Row> searchRows=Collections.emptyList();
     private String searchMessage="输入关键词搜索热搜池";
@@ -51,11 +50,6 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     private ViewTreeObserver.OnPreDrawListener refreshDraw;
     private Runnable refreshDrawFallback;
     private long refreshDrawEpoch;
-    private AlertDialog setupDialog,recommendationDialog;
-    private List<HotCandidate> setupCandidates;
-    private Map<String,Boolean> setupChoices;
-    private ScrollView setupScroll;
-    private Bundle pendingSetup;
     private boolean loading,newest,feedReceived,emptyConfirmed,recommendationsExhausted;
     private final Runnable confirmEmpty=()->{if(feedReceived&&feed.isEmpty()&&!loading){emptyConfirmed=true;adapter.notifyDataSetChanged();}};
     private void settleEmpty(){
@@ -64,7 +58,6 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         if(feedReceived&&!emptyConfirmed)searchHandler.postDelayed(confirmEmpty,1200);
     }
     private boolean updateAvailable;
-    private RecommendationState recommendationState=RecommendationState.INITIAL;
     private Source loginReturn;
     private String restoreAnchor;
     private int restorePosition,restoreOffset;
@@ -84,7 +77,6 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         boolean dark=Theme.dark(this);ink=Theme.ink(this);bg=Theme.background(this);accent=Theme.accent(this);
         muted=dark?0xffa5a9b3:0xff717680;paper=dark?0xff1b1d22:0xffffffff;line=dark?0xff2b2d33:0xffe9eaed;
         if(state!=null){page=state.getString("page","feed");restoreAnchor=state.getString("feedAnchor");restorePosition=state.getInt("feedPosition");restoreOffset=state.getInt("feedOffset");try{String source=state.getString("loginReturn");if(source!=null)loginReturn=Source.valueOf(source);}catch(Exception ignored){}}
-        if(state!=null)sourcesReturnPage="settings".equals(state.getString("sourcesReturnPage"))?"settings":"feed";
         if(state!=null){
             sourceListPosition=state.getInt("sourceListPosition");
             sourceListOffset=state.getInt("sourceListOffset",dp(48));
@@ -94,13 +86,10 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         if(!"sources".equals(page)&&!"search".equals(page)&&!sourceHotPage()&&!settingsPage())page="feed";
         layout();
         if(state!=null)searchInput.setText(state.getString("searchQuery",""));
-        if(state!=null)pendingSetup=state.getBundle("interestSetup");
-        boolean testSkip=((getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0||BuildConfig.RANKING_MEASUREMENT_ENABLED&&("app.New.flowprobe".equals(getPackageName())||"app.New.discoveryprobe".equals(getPackageName())))&&getIntent().getBooleanExtra("test_skip_fetch",false);
+        boolean testSkip=(getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0&&getIntent().getBooleanExtra("test_skip_fetch",false);
         // Saved UI state must not disable foreground prefetch for the new owner.
         // The controller checks source freshness before issuing any refresh.
         controller=new DiscoveryController(this,this,!testSkip,null,state==null?null:state.getString("sourceFilter"),state==null);
-        trialEvaluation=new RecommendationTrialUi(this,controller);trialEvaluation.restoreExport(state);
-        if(state!=null&&state.getString("trialSession")!=null)trialEvaluation.resume(state.getString("trialSession"));
     }
     private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
     private void readerAfterNativeDraw(){
@@ -124,6 +113,12 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         searchInput.setOnEditorActionListener((v,action,event)->{if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)return false;searchHandler.removeCallbacks(runSearch);searchPool();hideSearchKeyboard();return true;});
         top.addView(heading,new LinearLayout.LayoutParams(0,dp(48),1));
         searchButton=button("搜索热搜",this::showSearch);searchButton.setTextSize(13);searchButton.setTextColor(muted);searchButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);searchButton.setBackground(new android.graphics.drawable.InsetDrawable(surface(paper),0,dp(9),0,dp(9)));searchButton.setPadding(dp(12),0,dp(12),0);android.graphics.drawable.Drawable searchIcon=getDrawable(R.drawable.ic_search_outline).mutate();searchIcon.setTint(muted);searchIcon.setBounds(0,0,dp(14),dp(14));searchButton.setCompoundDrawables(searchIcon,null,null,null);searchButton.setCompoundDrawablePadding(dp(6));searchButton.setContentDescription("搜索热搜池");heading.addView(searchButton,new LinearLayout.LayoutParams(-1,dp(48)));
+        sourcesButton=button("来源",()->show("sources"));
+        sourcesButton.setContentDescription("内容来源");
+        sourcesButton.setTooltipText("内容来源");
+        sourcesButton.setSingleLine(true);
+        sourcesButton.setPadding(0,0,0,0);
+        top.addView(sourcesButton,new LinearLayout.LayoutParams(dp(56),dp(48)));
         updates=button("",this::updateAndReturnToTop);refreshIndicator=new RefreshIndicatorDrawable(accent,getResources().getDisplayMetrics().density);refreshIndicator.setBounds(0,0,dp(20),dp(20));updates.setCompoundDrawables(refreshIndicator,null,null,null);top.addView(updates,new LinearLayout.LayoutParams(dp(48),dp(48)));
         settingsButton=button("",()->{if(!"feed".equals(page))back();else preferences();});settingsButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,dp(24));top.addView(settingsButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         list=new ListView(this);configureListFocus();list.setVerticalScrollBarEnabled(false);list.setDivider(null);list.setCacheColorHint(bg);list.setSelector(android.R.color.transparent);list.setClipToPadding(false);list.setPadding(0,dp(48),0,dp(12));list.setAdapter(adapter);
@@ -200,9 +195,10 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     private void pageHeading(){
         boolean plain="feed".equals(page)||"settings".equals(page)||"search".equals(page);brand.setVisibility(plain?View.GONE:View.VISIBLE);
         searchInput.setVisibility("search".equals(page)?View.VISIBLE:View.GONE);searchButton.setVisibility("feed".equals(page)?View.VISIBLE:View.GONE);updates.setVisibility("search".equals(page)?View.GONE:View.VISIBLE);
-        brand.setText(sourceHotPage()?hotSource.label+"热榜":"sources".equals(page)?"内容来源":"preferences".equals(page)?"阅读偏好":"storage".equals(page)?"缓存与存储":"advanced".equals(page)?"高级与诊断":"");
+        brand.setText(sourceHotPage()?hotSource.label+"热榜":"sources".equals(page)?"内容来源":"storage".equals(page)?"缓存与存储":"");
         updateStatusDescription();
         boolean feedPage="feed".equals(page);navigation.feedPage(feedPage);
+        sourcesButton.setVisibility(feedPage?View.VISIBLE:View.GONE);
         settingsButton.setText(feedPage?"":"‹");
         android.graphics.drawable.Drawable icon=feedPage?getDrawable(R.drawable.ic_settings_outline).mutate():null;
         if(icon!=null){icon.setTint(accent);icon.setBounds(0,0,dp(20),dp(20));}
@@ -220,23 +216,10 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     @Override public void exhausted(boolean value){if(recommendationsExhausted!=value){recommendationsExhausted=value;adapter.notifyDataSetChanged();}}
     @Override public void refreshWork(boolean running){refreshing=running;if(!running)clearRefreshDraw();updateToolbar();}
     private void updateStatusDescription(){
-        if(android.os.Build.VERSION.SDK_INT>=30)updates.setStateDescription(sourceHotPage()?(refreshBusy()?"正在刷新":null):(refreshBusy()?"正在刷新。":"")+recommendationState.accessibilityStatus());
+        if(android.os.Build.VERSION.SDK_INT>=30)updates.setStateDescription(refreshBusy()?"正在刷新":null);
         settingsButton.setContentDescription("feed".equals(page)?"设置":"返回");
     }
-    private void recommendationDetails(){
-        if(recommendationDialog!=null&&recommendationDialog.isShowing())return;
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("本机推荐").setMessage(controller.recommendationStatus()).setPositiveButton("继续整理",(d,which)->{show("feed");controller.requestRecommendation();}).setNeutralButton("校验并修复模型",(d,which)->controller.repairModels()).setNegativeButton("关闭",null).create();
-        recommendationDialog=dialog;
-        dialog.setOnDismissListener(d->{if(recommendationDialog==dialog)recommendationDialog=null;});
-        dialog.show();
-    }
     private String time(long value){return new SimpleDateFormat("MM-dd HH:mm",Locale.CHINA).format(new Date(value));}
-    private void filterMenu(){
-        String[] labels=new String[HotSourceCatalog.HOT.size()+1];labels[0]="全部来源";int current=0;
-        for(int n=0;n<HotSourceCatalog.HOT.size();n++){Source source=HotSourceCatalog.HOT.get(n);labels[n+1]=source.label;if(source.name().equals(controller.sourceFilter()))current=n+1;}
-        new AlertDialog.Builder(this).setTitle("筛选来源").setSingleChoiceItems(labels,current,(dialog,n)->{remember();controller.filterSource(n==0?"all":HotSourceCatalog.HOT.get(n-1).name());dialog.dismiss();show("feed");}).setNegativeButton("取消",null).show();
-    }
-    private void sortMenu(){new AlertDialog.Builder(this).setTitle("阅读顺序").setSingleChoiceItems(new String[]{"候选顺序","最新 · 无日期的内容排在后面"},newest?1:0,(d,n)->{remember();controller.sort(n==1);d.dismiss();show("feed");}).show();}
     private void prepareReader(HotCandidate candidate,boolean retry){
         startupReadCandidate=candidate;if(startupReadWaiting)return;startupReadWaiting=true;
         String requestedPage=page;long requestedEpoch=startupReadEpoch;
@@ -298,12 +281,11 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     private void sourceMenu(Source source){
         JSONObject state=sources.get(source);String message=state==null?"":state.optString("error");
         long retry=state==null?0:state.optLong("retryAt");if(retry>System.currentTimeMillis())message+=(message.isEmpty()?"":"\n")+"可重试时间："+time(retry);
-        new AlertDialog.Builder(this).setTitle(source.label+(message.isEmpty()?"":" · 来源状态")).setItems(new String[]{"登录 / 打开来源页","刷新候选","通过网页读取",message.isEmpty()?"查看最近更新":"查看失败详情","多看这个平台","少看这个平台"},(d,n)->{
+        new AlertDialog.Builder(this).setTitle(source.label+(message.isEmpty()?"":" · 来源状态")).setItems(new String[]{"登录 / 打开来源页","刷新候选","通过网页读取",message.isEmpty()?"查看最近更新":"查看失败详情"},(d,n)->{
             remember();
             if(n==0){controller.stop();startActivityForResult(new Intent(this,LoginActivity.class).putExtra("source",source.name()).putExtra("url",source.login).putExtra("board",true),201);loginReturn=source;}
             else if(n==1)controller.refresh(Collections.singletonList(source));
             else if(n==2)controller.retryBrowser(source);
-            else if(n==4||n==5)controller.platformFeedback(source,n==4);
             else{JSONObject current=sources.get(source);new AlertDialog.Builder(this).setTitle(source.label).setMessage(sourceStatus(current)+(current==null||current.optString("error").isEmpty()?"":"\n"+current.optString("error"))).setPositiveButton("关闭",null).show();}
         }).show();
     }
@@ -313,54 +295,29 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         switch(value){case "READY":label="已更新";break;case "REFRESHING":label="正在刷新";break;case "OFFLINE":label="离线，保留缓存";break;case "LOGIN_REQUIRED":label="需登录或访问受限";break;case "RATE_LIMITED":label="平台限制了刷新频率";break;case "STALE":label="本机缓存";break;case "EMPTY":label="尚未获取";break;default:label="暂未取得新内容";}
         long last=state.optLong("lastSuccessAt");return (!state.optBoolean("enabled")?"已关闭 · ":"")+label+(last>0?"\n最近成功："+time(last):"")+(state.optLong("retryAt")>System.currentTimeMillis()?"\n可重试："+time(state.optLong("retryAt")):"");
     }
-    private void cardMenu(FeedStore.Row row){
-        HotCandidate candidate=row.candidate;
-        List<String> labels=new ArrayList<>(Arrays.asList("多看类似内容","这个话题看够了",
-            "关注相关内容","屏蔽这个事件",candidate.source.label+"的平台推荐偏好","排序说明"));
-        if(row.entries.size()>1){labels.add("查看各来源");labels.add("分开显示这些来源");}
-        AlertDialog.Builder menu=new AlertDialog.Builder(this);
-        LinearLayout heading=column();
-        heading.setPadding(dp(24),dp(20),dp(24),dp(8));
-        TextView title=text(candidate.title,18,ink);
-        title.setMaxLines(3);
-        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        heading.addView(title);
-        TextView label=text(candidate.source.label,13,muted);
-        label.setPadding(0,dp(6),0,0);
-        heading.addView(label);
-        menu.setCustomTitle(heading);
-        menu.setItems(labels.toArray(new String[0]),(dialog,index)->{
-            remember();
-            switch(index){
-                case 0:controller.feedback(row,"MORE");break;
-                case 1:controller.feedback(row,"ENOUGH");break;
-                case 2:followEditor(candidate.title);break;
-                case 3:controller.feedback(row,"BLOCK");break;
-                case 4:new AlertDialog.Builder(this).setTitle(candidate.source.label+"的推荐偏好")
-                    .setItems(new String[]{"多推荐这个平台","少推荐这个平台"},
-                        (preference,choice)->controller.platformFeedback(candidate.source,choice==0)).show();break;
-                case 5:new AlertDialog.Builder(this).setTitle("当前阅读顺序").setMessage(row.reason)
-                    .setPositiveButton("知道了",null).show();break;
-                case 6:groupSources(row);break;
-                case 7:controller.separate(row);break;
-            }
-        }).show();
+    private void chooseReadingSource(FeedStore.Row row){
+        String[] labels=new String[row.entries.size()];
+        for(int index=0;index<labels.length;index++){
+            HotCandidate entry=row.entries.get(index);
+            labels[index]=entry.source.label+" · "+entry.title;
+        }
+        new AlertDialog.Builder(this).setTitle("选择阅读来源")
+            .setItems(labels,(dialog,index)->open(row.entries.get(index)))
+            .setNegativeButton("关闭",null).show();
     }
-    private void groupSources(FeedStore.Row row){String[] labels=new String[row.entries.size()];for(int n=0;n<labels.length;n++)labels[n]=row.entries.get(n).source.label+" · "+row.entries.get(n).title;new AlertDialog.Builder(this).setTitle("选择阅读来源").setItems(labels,(dialog,n)->open(row.entries.get(n))).setNegativeButton("关闭",null).show();}
-    private boolean settingsPage(){return Arrays.asList("settings","preferences","storage","advanced").contains(page);}
-    private String[] settingsEntries(){switch(page){case "preferences":return new String[]{"从热门话题选择兴趣","添加关注内容","反馈记录 / 撤销","阅读行为弱参考","重置偏好"};case "storage":return new String[]{"本机数据占用","清理阅读缓存","清理推荐缓存"};case "advanced":return new String[]{"本机推荐状态","本轮推荐评价","阅读顺序","筛选来源"};default:return new String[]{"阅读外观","阅读偏好","内容来源","缓存与存储","高级与诊断","推荐页数与总量"};}}
+    private boolean settingsPage(){return "settings".equals(page)||"storage".equals(page);}
+    private String[] settingsEntries(){
+        return "storage".equals(page)
+            ?new String[]{"本机数据占用","清理阅读缓存","清理推荐缓存"}
+            :new String[]{"阅读外观","缓存与存储","推荐页数与总量"};
+    }
     private void preferences(){show("settings");}
     private void settingAction(int index){
-        if("preferences".equals(page)){preferenceAction(index);return;}
         if("storage".equals(page)){storageAction(index);return;}
-        if("advanced".equals(page)){advancedAction(index);return;}
         switch(index){
             case 0:startActivityForResult(new Intent(this,SettingsActivity.class),301);break;
-            case 1:preferenceOptions();break;
-            case 2:sourcesReturnPage="settings";show("sources");break;
-            case 3:storageOptions();break;
-            case 4:advancedOptions();break;
-            case 5:recommendationWindowOptions();break;
+            case 1:storageOptions();break;
+            case 2:recommendationWindowOptions();break;
         }
     }
     private void recommendationWindowOptions(){
@@ -377,93 +334,11 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
             .setPositiveButton("保存",(dialog,which)->controller.setRecommendationPages(selection[0]+minimum))
             .show();
     }
-    private void preferenceOptions(){show("preferences");}
-    private void preferenceAction(int index){
-        switch(index){
-            case 0:interestSetup();break;
-            case 1:followEditor("");break;
-            case 2:controller.feedbackHistory(this::feedbackHistory);break;
-            case 3:readLearningOptions();break;
-            case 4:new AlertDialog.Builder(this).setTitle("重置阅读偏好？").setMessage("反馈记录将清除，平台登录和阅读历史保留。").setNegativeButton("取消",null).setPositiveButton("重置",(d,which)->controller.resetProfile()).show();break;
-        }
-    }
-    private void readLearningOptions(){controller.readLearningState(enabled->{if(isFinishing()||isDestroyed())return;new AlertDialog.Builder(this).setTitle("阅读行为弱参考 · "+(enabled?"已开启":"已关闭")).setMessage("主动点开并看到正文，可作为平台弱参考。同一篇只记一次，至少三篇不同内容才开始调整平台权重。前台阅读至少20秒并主动滚动会增加阅读参考，快速退出较长正文会下调其参考。加载失败和登录页不计入。弱参考七天后失效，可在反馈记录撤销。明确的多看、少看优先。").setPositiveButton(enabled?"关闭并撤回":"开启",(dialog,which)->controller.readLearning(!enabled)).setNegativeButton("返回",(dialog,which)->preferenceOptions()).show();});}
     private void storageOptions(){show("storage");}
     private void storageAction(int index){
         if(index==0)controller.storageStatus(message->{if(!isFinishing()&&!isDestroyed())new AlertDialog.Builder(this).setTitle("本机数据占用").setMessage(message).setPositiveButton("返回",(d,which)->storageOptions()).show();});
-        else if(index==1)new AlertDialog.Builder(this).setTitle("清理阅读缓存？").setMessage("清除已预读和已阅读的正文及图片副本，再次打开可能需要加载。阅读进度、推荐偏好和平台登录保留。").setNegativeButton("取消",null).setPositiveButton("清理",(d,which)->controller.clearArticleCache()).show();
-        else new AlertDialog.Builder(this).setTitle("清理推荐缓存？").setMessage("将清理候选列表和推荐计算结果，需要刷新后重新整理。阅读偏好、平台登录和离线模型保留。").setNegativeButton("取消",null).setPositiveButton("清理",(d,which)->controller.clearRecommendationCache()).show();
-    }
-    private void advancedOptions(){show("advanced");}
-    private void advancedAction(int index){
-        if(index==0)recommendationDetails();
-        else if(index==1){if(trialEvaluation==null)trialEvaluation=new RecommendationTrialUi(this,controller);trialEvaluation.menu();}
-        else if(index==2)sortMenu();
-        else filterMenu();
-    }
-    private void interestSetup(){
-        List<HotCandidate> candidates=controller.interestCandidates();if(candidates.isEmpty()){error("暂时没有可选话题，请先刷新来源");return;}
-        showInterestSetup(candidates,new LinkedHashMap<>(),0);
-    }
-    private void showInterestSetup(List<HotCandidate> candidates,Map<String,Boolean> choices,int scrollPosition){
-        if(isFinishing()||isDestroyed()||setupDialog!=null&&setupDialog.isShowing())return;
-        controller.interacting(true);setupCandidates=candidates;setupChoices=choices;
-        boolean stacked=getResources().getConfiguration().screenWidthDp<360||getResources().getConfiguration().fontScale>=1.3f;
-        LinearLayout body=column();body.setPadding(dp(16),0,dp(16),0);
-        TextView hint=text("来自当前热门；未选择的保持跳过，不会当成不喜欢。",13,muted);hint.setPadding(0,dp(8),0,dp(12));body.addView(hint);
-        for(HotCandidate candidate:candidates){
-            TextView title=text(candidate.title+" · "+candidate.source.label,16,ink);title.setPadding(0,dp(12),0,dp(6));body.addView(title);
-            RadioGroup options=new RadioGroup(this);options.setOrientation(stacked?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);String[] labels={"想看","不想看","跳过"};int[] ids=new int[3];
-            for(int n=0;n<3;n++){RadioButton option=new RadioButton(this);option.setId(View.generateViewId());ids[n]=option.getId();option.setText(labels[n]);option.setTextSize(13);option.setTextColor(ink);option.setMinHeight(dp(48));option.setContentDescription(labels[n]+"："+candidate.title);options.addView(option,stacked?new RadioGroup.LayoutParams(-1,-2):new RadioGroup.LayoutParams(0,-2,1));}
-            Boolean selected=choices.get(candidate.id);options.check(ids[selected==null?2:selected?0:1]);options.setOnCheckedChangeListener((group,id)->{if(id==ids[2])choices.remove(candidate.id);else choices.put(candidate.id,id==ids[0]);});body.addView(options);
-        }
-        ScrollView scroll=new ScrollView(this);scroll.addView(body);LinearLayout frame=column();frame.addView(scroll,new LinearLayout.LayoutParams(-1,Math.max(dp(160),(int)(getResources().getDisplayMetrics().heightPixels*(stacked?0.38f:0.55f)))));
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("选几条兴趣 · "+candidates.size()+" 个话题").setView(frame).setPositiveButton("保存选择",(d,n)->controller.finishInterestSetup(candidates,choices)).setNeutralButton("先浏览",(d,n)->controller.finishInterestSetup(Collections.emptyList(),Collections.emptyMap())).setNegativeButton("取消",null).create();
-        setupDialog=dialog;setupScroll=scroll;
-        dialog.setOnDismissListener(d->{if(setupDialog==dialog){setupDialog=null;setupCandidates=null;setupChoices=null;setupScroll=null;}controller.interacting(false);});dialog.show();scroll.post(()->scroll.scrollTo(0,scrollPosition));
-    }
-    private void followEditor(String initial){
-        controller.suspendRecommendation("编辑关注内容时暂停整理");
-        EditText input=new EditText(this);input.setHint("例如：空间站的科学实验");input.setText(initial);input.setMinLines(2);input.setMaxLines(5);input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(240)});input.setContentDescription("想关注的内容");
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("关注什么内容？").setMessage("用一句话描述。在已获取的热门内容中优先寻找相关内容，不会自动订阅或通知。").setView(input).setNegativeButton("取消",null).setPositiveButton("选择期限",null).create();
-        dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
-            String text=HotCandidate.clean(input.getText().toString(),240);if(text.codePointCount(0,text.length())<2){input.setError("请写下至少两个字");return;}dialog.dismiss();
-            new AlertDialog.Builder(this).setTitle("关注多久？").setItems(new String[]{"1 天","7 天","30 天","长期关注"},(choice,n)->controller.follow(text,new int[]{1,7,30,0}[n])).setNegativeButton("取消",null).show();
-        }));dialog.show();
-    }
-    private static final String[] FEEDBACK_FILTERS={"全部反馈","内容偏好","平台偏好","阅读弱参考"};
-    private void feedbackHistory(JSONArray history){feedbackHistory(history,0);}
-    private static int feedbackKind(JSONObject row){
-        if("source".equals(row.optString("scope")))return 2;
-        return Arrays.asList("OPEN","READ","QUICK_EXIT","SAVED").contains(row.optString("action"))?3:1;
-    }
-    private String feedbackLabel(JSONObject row){
-        String action=row.optString("action");
-        String label="OPEN".equals(action)?"打开正文 · 平台弱参考":"QUICK_EXIT".equals(action)?"快速退出 · 弱参考":"READ".equals(action)?"近期阅读 · 弱参考":"SAVED".equals(action)?"历史收藏 · 弱参考":"MORE".equals(action)?"多看":"LESS".equals(action)?"少看":"ENOUGH".equals(action)?"看够了":"BLOCK".equals(action)?"已屏蔽":"SEPARATE".equals(action)?"分开显示":"FOLLOW".equals(action)?(row.isNull("expires")?"长期关注":"关注至 "+time(row.optLong("expires"))):action;
-        return (feedbackKind(row)==2?"平台偏好 · ":"")+label;
-    }
-    private void feedbackHistory(JSONArray history,int filter){
-        if(isFinishing()||isDestroyed())return;
-        List<JSONObject> selected=new ArrayList<>();
-        // Store order is chronological. Present newest first without changing the
-        // event order used to rebuild content and platform preferences.
-        for(int n=history.length()-1;n>=0;n--){JSONObject row=history.optJSONObject(n);if(row!=null&&(filter==0||feedbackKind(row)==filter))selected.add(row);}
-        String[] labels=new String[selected.size()];
-        for(int n=0;n<labels.length;n++){JSONObject row=selected.get(n);String text=app.New.discovery.HotCandidate.clean(row.optString("sample"),81);boolean clipped=text.codePointCount(0,text.length())>80;labels[n]=feedbackLabel(row)+" · "+app.New.discovery.HotCandidate.clean(text,80)+(clipped?"…":"");}
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("反馈记录 · "+FEEDBACK_FILTERS[filter]+"（"+selected.size()+"）")
-            .setNegativeButton("关闭",null).setNeutralButton("筛选",(d,w)->new AlertDialog.Builder(this).setTitle("筛选反馈记录").setSingleChoiceItems(FEEDBACK_FILTERS,filter,(picker,n)->{picker.dismiss();feedbackHistory(history,n);}).setNegativeButton("返回记录",(picker,n)->feedbackHistory(history,filter)).show());
-        if(selected.isEmpty())dialog.setMessage(history.length()==0?"长按新闻卡片记录反馈，可在这里查看并撤销。":"暂无这类反馈，可切换筛选查看其他记录。");
-        else dialog.setItems(labels,(d,n)->feedbackDetails(history,filter,selected.get(n)));
-        dialog.show();
-    }
-    private void feedbackDetails(JSONArray history,int filter,JSONObject row){
-        if(isFinishing()||isDestroyed())return;
-        String message=feedbackLabel(row)+"\n\n"+row.optString("sample")+"\n\n记录于："+time(row.optLong("at"));
-        if(!row.isNull("expires")&&row.optLong("expires")>0)message+="\n失效于："+time(row.optLong("expires"));
-        if("SAVED".equals(row.optString("action")))message+="\n\n撤销这条推荐参考，历史收藏数据仍保留。";
-        else message+="\n\n只撤销这条反馈，其他反馈保留。";
-        new AlertDialog.Builder(this).setTitle("反馈详情").setMessage(message).setNegativeButton("返回",(d,n)->feedbackHistory(history,filter))
-            .setPositiveButton("撤销反馈",(d,n)->{remember();controller.undo(row.optString("id"));}).show();
+        else if(index==1)new AlertDialog.Builder(this).setTitle("清理阅读缓存？").setMessage("清除已预读和已阅读的正文及图片副本，再次打开可能需要加载。阅读进度和平台登录保留。").setNegativeButton("取消",null).setPositiveButton("清理",(d,which)->controller.clearArticleCache()).show();
+        else new AlertDialog.Builder(this).setTitle("清理推荐缓存？").setMessage("将清理热门列表和推荐缓存，需要刷新后重新获取。平台登录保留。").setNegativeButton("取消",null).setPositiveButton("清理",(d,which)->controller.clearRecommendationCache()).show();
     }
     @Override public void newPresentation(){pauseExposure();exposure.newPresentation();}
     private void clearRefreshDraw(){
@@ -499,9 +374,6 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         feedReceived=true;feed=rows;planTopics();settleEmpty();this.newest=newest;feedPosition=position;feedOffset=offset;
         updateToolbar();
         if("feed".equals(page)){adapter.notifyDataSetChanged();if(position==0&&offset==0)list.setSelectionFromTop(0,0);else selectPosition(position,offset);}
-        if(pendingSetup!=null){Bundle restored=pendingSetup;pendingSetup=null;list.post(()->{
-            try{JSONArray data=new JSONArray(restored.getString("candidates","[]"));if(data.length()==0||data.length()>20)return;List<HotCandidate> candidates=new ArrayList<>();Map<String,Boolean> choices=new LinkedHashMap<>();JSONObject selected=new JSONObject(restored.getString("choices","{}"));for(int n=0;n<data.length();n++){HotCandidate candidate=HotCandidate.fromJson(data.getJSONObject(n));candidates.add(candidate);if(selected.has(candidate.id))choices.put(candidate.id,selected.getBoolean(candidate.id));}showInterestSetup(candidates,choices,restored.getInt("scroll"));}catch(JSONException ignored){}
-        });}
     }
     @Override public boolean preparesTopics(){return true;}
     @Override public void prepareTopics(List<FeedStore.Row> candidates){warmingTopics=candidates;planTopics();}
@@ -538,25 +410,24 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
             }
         }
     }
-    @Override public void recommendationState(RecommendationState value){recommendationState=value;updateStatusDescription();if(recommendationDialog!=null&&recommendationDialog.isShowing())recommendationDialog.setMessage(value.detail);}
-    @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(app.New.ai.RecommendationPolicy.memoryPressure(level)&&controller!=null)controller.memoryPressure();}
+    @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(PrefetchPolicy.memoryPressure(level)&&controller!=null)controller.memoryPressure();}
     @Override public void state(boolean loading,boolean updateAvailable){boolean changed=this.loading!=loading;this.loading=loading;settleEmpty();this.updateAvailable=updateAvailable;updateToolbar();updateStatusDescription();if(changed&&feed.isEmpty()&&"feed".equals(page))adapter.notifyDataSetChanged();}
     @Override public void error(String message){nativeFeedReady=true;readerAfterNativeDraw();Toast.makeText(this,message,Toast.LENGTH_SHORT).show();}
     // Leaving the home feed exits this app task, including any older home entry.
     // Inner settings/source pages still return within the current activity.
-    private void back(){if(sourceHotPage())show("sources");else if("sources".equals(page))show(sourcesReturnPage);else if(settingsPage()&&!"settings".equals(page))show("settings");else if(!"feed".equals(page))show("feed");else finishAffinity();}
+    private void back(){if(sourceHotPage())show("sources");else if(settingsPage()&&!"settings".equals(page))show("settings");else if(!"feed".equals(page))show("feed");else finishAffinity();}
     @Override public void onBackPressed(){back();}
-    @Override protected void onResume(){super.onResume();adapter.notifyDataSetChanged();exposureForeground=true;startupForeground=true;openingReader=false;if(topicPreparation!=null){planTopics();publishPreparedTopics();topicPreparation.resume();}if(!ReaderStartup.pending()){java.lang.ref.WeakReference<DiscoveryActivity> ownerRef=new java.lang.ref.WeakReference<>(this);ReaderStartup.defer(getApplicationContext(),()->{DiscoveryActivity owner=ownerRef.get();if(owner!=null&&!owner.isDestroyed()&&owner.controller!=null)owner.controller.readerReady();});}readerAfterNativeDraw();if(trialEvaluation!=null)trialEvaluation.foreground();if(controller!=null){controller.feedPage("feed".equals(page));controller.start();if(loginReturn!=null){Source source=loginReturn;loginReturn=null;controller.refresh(Collections.singletonList(source));}}if(list!=null)list.post(reportExposure);if("search".equals(page))searchPool();if(sourceHotPage())loadSourceHot(sourceHotState==null);}
+    @Override protected void onResume(){super.onResume();adapter.notifyDataSetChanged();exposureForeground=true;startupForeground=true;openingReader=false;if(topicPreparation!=null){planTopics();publishPreparedTopics();topicPreparation.resume();}if(!ReaderStartup.pending()){java.lang.ref.WeakReference<DiscoveryActivity> ownerRef=new java.lang.ref.WeakReference<>(this);ReaderStartup.defer(getApplicationContext(),()->{DiscoveryActivity owner=ownerRef.get();if(owner!=null&&!owner.isDestroyed()&&owner.controller!=null)owner.controller.readerReady();});}readerAfterNativeDraw();if(controller!=null){controller.feedPage("feed".equals(page));controller.start();if(loginReturn!=null){Source source=loginReturn;loginReturn=null;controller.refresh(Collections.singletonList(source));}}if(list!=null)list.post(reportExposure);if("search".equals(page))searchPool();if(sourceHotPage())loadSourceHot(sourceHotState==null);}
     @Override protected void onPostResume(){super.onPostResume();updateRefreshAnimation();}
     @Override protected void onPause(){exposureForeground=false;updateRefreshAnimation();pauseExposure();super.onPause();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);updateRefreshAnimation();if(focused)sampleExposure();else pauseExposure();}
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(request==TrialExportUi.REQUEST){if(trialEvaluation!=null)trialEvaluation.exportResult(result,data);return;}if(request==301){recreate();return;}
+        super.onActivityResult(request,result,data);if(request==301){recreate();return;}
     }
     private void cancelStartupRead(){startupReadEpoch++;startupReadCandidate=null;startupReadWaiting=false;}
-    @Override protected void onStop(){if(topicPreparation!=null)topicPreparation.pause();searchHandler.removeCallbacks(runSearch);if(controller!=null)controller.cancelSearch();clearRefreshDraw();startupForeground=false;readerDrawQueued=false;if(list!=null){list.removeCallbacks(releaseReaderStartup);if(readerDraw!=null){list.getViewTreeObserver().removeOnPreDrawListener(readerDraw);readerDraw=null;}}cancelStartupRead();if(trialEvaluation!=null)trialEvaluation.pause();remember();if(controller!=null)controller.stop();super.onStop();}
-    @Override protected void onSaveInstanceState(Bundle out){remember();out.putString("page",page);out.putString("searchQuery",searchInput.getText().toString());if(controller!=null)out.putString("sourceFilter",controller.sourceFilter());out.putString("sourcesReturnPage",sourcesReturnPage);out.putInt("sourceListPosition",sourceListPosition);out.putInt("sourceListOffset",sourceListOffset);if(sourceHotPage())out.putString("hotSource",hotSource.name());out.putInt("feedPosition",feedPosition);out.putInt("feedOffset",feedOffset);out.putString("feedAnchor",feedPosition<feed.size()?feed.get(feedPosition).eventId:"");if(loginReturn!=null)out.putString("loginReturn",loginReturn.name());if(setupDialog!=null&&setupDialog.isShowing()&&setupCandidates!=null){Bundle setup=new Bundle();JSONArray candidates=new JSONArray();for(HotCandidate candidate:setupCandidates)candidates.put(candidate.json());setup.putString("candidates",candidates.toString());setup.putString("choices",new JSONObject(setupChoices).toString());setup.putInt("scroll",setupScroll.getScrollY());out.putBundle("interestSetup",setup);}if(trialEvaluation!=null){trialEvaluation.saveExport(out);if(trialEvaluation.activeSession()!=null)out.putString("trialSession",trialEvaluation.activeSession());}super.onSaveInstanceState(out);}
-    @Override protected void onDestroy(){if(topicPreparation!=null)topicPreparation.close();searchHandler.removeCallbacks(confirmEmpty);searchHandler.removeCallbacks(runSearch);clearRefreshDraw();pauseExposure();if(list!=null&&list.getViewTreeObserver().isAlive())list.getViewTreeObserver().removeOnGlobalLayoutListener(exposureLayout);if(trialEvaluation!=null)trialEvaluation.close();if(setupDialog!=null)setupDialog.dismiss();if(recommendationDialog!=null)recommendationDialog.dismiss();if(controller!=null)controller.close();super.onDestroy();}
+    @Override protected void onStop(){if(topicPreparation!=null)topicPreparation.pause();searchHandler.removeCallbacks(runSearch);if(controller!=null)controller.cancelSearch();clearRefreshDraw();startupForeground=false;readerDrawQueued=false;if(list!=null){list.removeCallbacks(releaseReaderStartup);if(readerDraw!=null){list.getViewTreeObserver().removeOnPreDrawListener(readerDraw);readerDraw=null;}}cancelStartupRead();remember();if(controller!=null)controller.stop();super.onStop();}
+    @Override protected void onSaveInstanceState(Bundle out){remember();out.putString("page",page);out.putString("searchQuery",searchInput.getText().toString());if(controller!=null)out.putString("sourceFilter",controller.sourceFilter());out.putInt("sourceListPosition",sourceListPosition);out.putInt("sourceListOffset",sourceListOffset);if(sourceHotPage())out.putString("hotSource",hotSource.name());out.putInt("feedPosition",feedPosition);out.putInt("feedOffset",feedOffset);out.putString("feedAnchor",feedPosition<feed.size()?feed.get(feedPosition).eventId:"");if(loginReturn!=null)out.putString("loginReturn",loginReturn.name());super.onSaveInstanceState(out);}
+    @Override protected void onDestroy(){if(topicPreparation!=null)topicPreparation.close();searchHandler.removeCallbacks(confirmEmpty);searchHandler.removeCallbacks(runSearch);clearRefreshDraw();pauseExposure();if(list!=null&&list.getViewTreeObserver().isAlive())list.getViewTreeObserver().removeOnGlobalLayoutListener(exposureLayout);if(controller!=null)controller.close();super.onDestroy();}
     @Override public int feedCapacity(List<FeedStore.Row> candidates){return Math.min(FeedBatch.SIZE,candidates.size());}
     private final class Card extends LinearLayout {
         final TextView title,summary,meta;final LinearLayout body;
@@ -571,7 +442,10 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
             HotCandidate candidate=row.candidate;
             setBackground(surface(paper));
             setFocusable(sourceHotPage()?View.FOCUSABLE:View.FOCUSABLE_AUTO);
-            setOnClickListener(v->open(candidate));setOnLongClickListener(v->{cardMenu(row);return true;});
+            setOnClickListener(v->open(candidate));
+            boolean grouped=row.entries.size()>1;
+            setOnLongClickListener(grouped?v->{chooseReadingSource(row);return true;}:null);
+            setLongClickable(grouped);
         }
         void content(FeedStore.Row row,int index){
             HotCandidate candidate=row.candidate;boolean seen=readHistory.seen(candidate);title.setText(candidate.title);title.setTextSize(15);title.setTextColor(seen?muted:ink);
@@ -623,7 +497,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
                         LinearLayout.LayoutParams spacing=new LinearLayout.LayoutParams(-1,-2);spacing.bottomMargin=dp(10);wrapper.addView(skeleton,spacing);
                     }return wrapper;
                 }
-                int count=feed.size();TextView value=text("search".equals(page)?searchMessage:sourceHotPage()?sourceHotMessage():recommendationsExhausted?"暂时没有可推荐的未读内容":loading?"正在获取热门话题…":(!"all".equals(controller.sourceFilter())?"这个来源暂无话题":"尚无话题"),14,muted);value.setPadding(dp(8),dp(12),dp(8),dp(12));value.setTextColor(muted);wrapper.addView(value);return wrapper;}
+                TextView value=text("search".equals(page)?searchMessage:sourceHotPage()?sourceHotMessage():recommendationsExhausted?"暂时没有可推荐的未读内容":loading?"正在获取热门话题…":(!"all".equals(controller.sourceFilter())?"这个来源暂无话题":"尚无话题"),14,muted);value.setPadding(dp(8),dp(12),dp(8),dp(12));value.setTextColor(muted);wrapper.addView(value);return wrapper;}
             if(type==1){SourceCard card=wrapper.getChildCount()>0&&wrapper.getChildAt(0) instanceof SourceCard?(SourceCard)wrapper.getChildAt(0):new SourceCard();wrapper.removeAllViews();wrapper.addView(card);card.bind(HotSourceCatalog.HOT.get(position));return wrapper;}
             Card card=wrapper.getChildCount()>0&&wrapper.getChildAt(0) instanceof Card?(Card)wrapper.getChildAt(0):new Card();wrapper.removeAllViews();wrapper.addView(card);
             card.bind(displayedRows().get(position),position);wrapper.setTag(displayedRows().get(position).eventId);return wrapper;

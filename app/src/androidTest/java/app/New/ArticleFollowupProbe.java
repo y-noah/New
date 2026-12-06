@@ -29,7 +29,7 @@ final class ArticleFollowupProbe {
     @SuppressWarnings("unchecked") void run(){String database="test-ui-followup-"+UUID.randomUUID()+".db";
         try{
             long now=System.currentTimeMillis();List<HotCandidate> items=new ArrayList<>();for(int n=0;n<30;n++)items.add(new HotCandidate(Source.THEPAPER,"https://www.thepaper.cn/newsDetail_forward_"+(99700000+n),"后续报道受控中文话题"+n,"","",false,n+1,null,now));
-            try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){for(Source source:Source.values())seed.enable(source,source==Source.THEPAPER);seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),items,now);seed.finishInterestSetup(List.of(),Map.of(),now);}
+            try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){for(Source source:Source.values())seed.enable(source,source==Source.THEPAPER);seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),items,now);}
             home=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_database",database).putExtra("test_skip_fetch",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));controller=(DiscoveryController)field(home,"controller");
             await("actual initial home",()->(boolean)field(controller,"ready")&&((List<?>)field(home,"feed")).size()>2);
             ui(()->{controller.interacting(true);set(home,"exposureForeground",false);}); // Exposure timing is separately tested; these are seeded facts.
@@ -37,13 +37,13 @@ final class ArticleFollowupProbe {
             FeedStore.Row first=original.get(0);HotCandidate previous=first.candidate;
             HotCandidate followup=new HotCandidate(Source.THEPAPER,"https://www.thepaper.cn/newsDetail_forward_99799999","同一事件的明确后续报道","","",false,1,null,now);
             Map<String,ArticleProgressBinding.Scope> scopes=new HashMap<>();ui(()->{scopes.put(previous.id,ArticleProgressBinding.scope(home,previous));scopes.put(followup.id,ArticleProgressBinding.scope(home,followup));});
-            List<FeedStore.Row> pendingRows=new ArrayList<>();FeedStore.Row group=new FeedStore.Row(first.eventId,followup,"",List.of(previous,followup),first.interestBand);pendingRows.add(group);pendingRows.addAll(original.subList(1,original.size()));
+            List<FeedStore.Row> pendingRows=new ArrayList<>();FeedStore.Row group=new FeedStore.Row(first.eventId,followup,"",List.of(previous,followup),first.refreshBasePosition);pendingRows.add(group);pendingRows.addAll(original.subList(1,original.size()));
             long pending=serial.submit(()->{
                 long time=System.currentTimeMillis();List<HotCandidate> supply=new ArrayList<>(items);supply.add(followup);store.upsertSnapshot(Source.THEPAPER,store.beginRefresh(Source.THEPAPER),supply,time);
                 store.recordExposed(visible,List.of(first.eventId),time-5000);
                 ArticleProgressHistory history=new ArticleProgressHistory(store.getWritableDatabase());history.observe(new Snapshot(previous.id,scopes.get(previous.id).key,time-6000,time-8000,hashes(0,300),Set.of()),time);history.presented(previous.id,scopes.get(previous.id).key,time-5000,time);
                 history.observe(new Snapshot(followup.id,scopes.get(followup.id).key,time-1000,time-2000,hashes(0,428),hashes(300,428)),time);
-                return store.commitRanking(store.version("sources"),store.profile(time).getLong("version"),time,"personal","all",pendingRows);
+                return store.commitRanking(store.version("sources"),time,"personal","all",pendingRows);
             }).get(8,TimeUnit.SECONDS);
             ArticleProgressPreparation prepared=serial.submit(()->ArticleProgressPreparation.read(store,pending,System.currentTimeMillis())).get(5,TimeUnit.SECONDS);
             check(prepared.followups.size()==1&&prepared.candidates.keySet().equals(scopes.keySet()),"requested pending batch includes the new representative and its displayed baseline in bounded scope preparation");
@@ -52,11 +52,10 @@ final class ArticleFollowupProbe {
             check(serial.submit(()->proof.current(store.getWritableDatabase(),group,scopes,cutoff)>0).get(5,TimeUnit.SECONDS),"same accepted event and both current scopes admit an explicit persisted follow-up");
             Map<String,ArticleProgressBinding.Scope> missing=new HashMap<>(scopes);missing.remove(previous.id);
             check(serial.submit(()->proof.current(store.getWritableDatabase(),group,missing,cutoff)==0).get(5,TimeUnit.SECONDS),"a missing baseline account scope cannot be transferred from the new article");
-            FeedStore.Row unrelated=new FeedStore.Row("another-event",followup,"",group.entries,first.interestBand),oldRepresentative=new FeedStore.Row(first.eventId,previous,"",group.entries,first.interestBand);
+            FeedStore.Row unrelated=new FeedStore.Row("another-event",followup,"",group.entries,first.refreshBasePosition),oldRepresentative=new FeedStore.Row(first.eventId,previous,"",group.entries,first.refreshBasePosition);
             check(!proof.belongs(unrelated)&&!proof.belongs(oldRepresentative),"proof cannot cross accepted event boundaries or promote a card that still opens the old article");
             ui(()->{publish(pending);((View)field(home,"updates")).performClick();});await("accepted pending follow-up",()->!(boolean)field(controller,"explicitRefreshRunning")&&(long)field(controller,"snapshot")!=visible);
             long accepted=(long)field(controller,"snapshot");check(onUi(()->((List<FeedStore.Row>)field(home,"feed")).get(0).candidate.id.equals(followup.id))&&serial.submit(store::activeSnapshot).get(5,TimeUnit.SECONDS)==accepted,"real dot/controller promotes the newly pending follow-up and opens its representative rather than the cooled old article");
-            check(serial.submit(()->store.activeFeedback(System.currentTimeMillis()).length()==0).get(5,TimeUnit.SECONDS),"follow-up admission creates no interest feedback");
             android.content.SharedPreferences prefs=home.getSharedPreferences("article-cache",0);String namespace=prefs.getString("namespace","initial");
             try{prefs.edit().putString("namespace","followup-account-"+UUID.randomUUID()).commit();check(serial.submit(()->proof.current(store.getWritableDatabase(),group,scopes,cutoff)==0).get(5,TimeUnit.SECONDS),"account/cache namespace change invalidates both sides before publication");}finally{prefs.edit().putString("namespace",namespace).commit();}
             check(serial.submit(()->proof.current(store.getWritableDatabase(),group,scopes,proof.at)==0).get(5,TimeUnit.SECONDS),"whole-event later exposure or reading consumes an older follow-up proof");

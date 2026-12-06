@@ -39,8 +39,6 @@ final class StorageChurnProbe {
             byte[] marker="synthetic protected session metadata".getBytes(StandardCharsets.UTF_8);
             Files.write(web.toPath(),marker);Files.write(prefs.toPath(),marker);
             long now=System.currentTimeMillis();
-            store.feedback(name,"MORE","sample","test-target",now,null,"中文兴趣保留",Source.ZHIHU);
-            String feedback=store.activeFeedback(now).toString();long profile=store.version("profile");
             DataStorageBudget.Snapshot measured=DataStorageBudget.measure(root);
             check.accept(measured.complete&&measured.bytes>2L*1024*1024*1024&&measured.webBytes==marker.length,"real metadata inventory reports logical data above 2GiB and separate protected web bytes");
             check.accept(DataStorageBudget.freeSpace(root).allowsPrefetch(),"real filesystem free-space admission stays open above 2GiB logical data");
@@ -75,7 +73,6 @@ final class StorageChurnProbe {
             check.accept(low.read("low-space","https://example.org/low.png",now+32)==null&&image.read("image-29","https://example.org/29.png",now+32)!=null,"low-space image admission preserves existing valid cache");
             disk.invalidate();check.accept(disk.clearFiles()&&image.clearFiles(),"explicit derivative cleanup succeeds after cache churn");
             store.clearDerivedCache();
-            check.accept(feedback.equals(store.activeFeedback(now).toString())&&profile==store.version("profile"),"actual SQLite interest feedback and profile revision survive derivative cleanup");
             check.accept(Arrays.equals(marker,Files.readAllBytes(web.toPath()))&&Arrays.equals(marker,Files.readAllBytes(prefs.toPath()))&&model.length()>2L*1024*1024*1024,"cache churn and cleanup preserve synthetic web/preferences markers and model-sized file");
             check.accept(DataStorageBudget.freeSpace(root).allowsPrefetch(),"space admission remains available after repeated writes and cleanup");
         } finally {

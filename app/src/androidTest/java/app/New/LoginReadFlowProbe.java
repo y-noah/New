@@ -131,13 +131,11 @@ final class LoginReadFlowProbe {
                 });
                 if(scenario.equals("matching")){
                     await(()->{Object engagement=field(owner,"engagement");return (boolean)field(engagement,"ready")&&(boolean)field(engagement,"visible");});
-                    try(FeedStore store=new FeedStore(test.getTargetContext(),database)){check(store.activeFeedback(System.currentTimeMillis()).length()==0,"source import alone creates no weak reading feedback");}
                     readGesture(owner);Thread.sleep(20_100);
                 }
                 ui(()->{if(scenario.equals("cookie-race"))CookieManager.getInstance().setCookie(url,"qr_login_fixture=; Max-Age=0; Path=/; Secure");owner.finish();});test.waitForIdleSync();reader=null;login=null;
                 if(scenario.equals("matching")){
-                    Field writer=ReadingInterestRecorder.class.getDeclaredField("writer");writer.setAccessible(true);((ExecutorService)writer.get(null)).submit(()->{}).get(3,TimeUnit.SECONDS);
-                    try(FeedStore store=new FeedStore(test.getTargetContext(),database)){org.json.JSONArray feedback=store.activeFeedback(System.currentTimeMillis());check(feedback.length()==1&&"READ".equals(feedback.optJSONObject(0).optString("action")),"actual foreground reading of imported body emits one weak feedback after real scroll and elapsed time");}
+                    Field writer=ReadingConsumption.class.getDeclaredField("writer");writer.setAccessible(true);((ExecutorService)writer.get(null)).submit(()->{}).get(3,TimeUnit.SECONDS);
                 }
             }
             importLifecycle();importRejections();

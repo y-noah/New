@@ -39,9 +39,4 @@ public class ProductReleaseAttributesTest {
             assertNotEquals(word,CANDIDATE,decision(FULL,SHORT.replace("发布",word+"发布")));
         assertNotEquals(CANDIDATE,decision(FULL,SHORT+"是否属实？"));
     }
-    @Test public void admittedSpecificationsStillNeedActualModelVerification(){
-        HotCandidate full=item(1,FULL),shorter=item(2,SHORT);
-        assertEquals(2,CandidateOrder.arrange(List.of(full,shorter),new JSONArray(),false).size());
-        assertEquals(2,EventGroupAssembly.apply(CandidateOrder.arrange(List.of(full,shorter),new JSONArray(),false),new JSONArray(),List.of(),"actual-model-required").size());
-    }
 }

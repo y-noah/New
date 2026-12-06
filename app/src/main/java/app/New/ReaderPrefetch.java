@@ -65,7 +65,7 @@ final class ReaderPrefetch implements AutoCloseable {
     void invalidate(){trim();plan=null;}
     private boolean eligible(){return !closed&&foreground&&ready&&current!=null&&(!topicPosts.isEmpty()&&current.url.equals(topicUrl)||plan!=null&&!plan.candidates.isEmpty()&&plan.matches(current))&&budget.active(SystemClock.elapsedRealtime())&&activity.hasWindowFocus()&&available.getAsBoolean()&&!activity.isFinishing()&&!activity.isDestroyed();}
     private void start(){
-        if(!eligible()||speculating||!app.New.ai.RecommendationPolicy.restriction(activity).isEmpty())return;
+        if(!eligible()||speculating||!PrefetchPolicy.restriction(activity).isEmpty())return;
         if(space!=null&&SystemClock.elapsedRealtime()-spaceAt<15_000){offer();return;}
         if(checking!=null)return;
         long request=epoch;
@@ -75,7 +75,7 @@ final class ReaderPrefetch implements AutoCloseable {
         });
     }
     private void offer(){
-        if(!eligible()||space==null||!space.allowsPrefetch()||!app.New.ai.RecommendationPolicy.restriction(activity).isEmpty())return;
+        if(!eligible()||space==null||!space.allowsPrefetch()||!PrefetchPolicy.restriction(activity).isEmpty())return;
         ArticlePreloader preloader=loader.get();if(preloader==null)return;
         List<Item> items=new ArrayList<>(topicPosts);if(items.isEmpty()&&plan!=null)for(HotCandidate candidate:plan.candidates)items.add(candidate.readerItem());
         long request=epoch;

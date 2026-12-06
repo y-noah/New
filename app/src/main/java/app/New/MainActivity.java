@@ -25,7 +25,6 @@ public final class MainActivity extends Activity {
     private int topicMediaReady=TopicBundle.PAGE;
     private boolean topicMoreRequested,topicAppending;
     private final ReadingEngagement engagement=new ReadingEngagement();
-    private boolean recommendationOpenRecorded;
     private app.New.discovery.HotCandidate discoveryCandidate;
     private Item previousTopicPost;
     private boolean readingResumed;
@@ -262,7 +261,7 @@ public final class MainActivity extends Activity {
         else if(changedTopicPost&&reading!=null&&reading.topic!=null){Document previous=reading;for(Item choice:previous.topic.choices)if(choice.url.equals(previous.sourceUrl())){previousTopicPost=TiebaTopic.select(current,previous.topic,choice);break;}}
         if(current==null||!current.url.equals(item.url))returningAnswers=null;
         if(imageOwner!=null){imageOwner.close();imageOwner=null;}
-        recordReadingInterest();engagement.reset(android.os.SystemClock.elapsedRealtime());rememberReading();openPosition=-1;pendingAnchor=-1;
+        recordConsumed();engagement.reset(android.os.SystemClock.elapsedRealtime());rememberReading();openPosition=-1;pendingAnchor=-1;
         sampledViewport=null;pendingViewport=null;historicalViewport=null;sampledViewportPage="";viewportRestoreRunning=false;preloadHandler.removeCallbacks(sampleViewport);
         closeAnswers();expanded.clear();
         if(!UrlPolicy.belongs(item.source,item.url)) { toast("来源地址不受支持"); return; }
@@ -655,7 +654,7 @@ public final class MainActivity extends Activity {
         }
     }
     private void toast(String text) { Toast.makeText(this,text,Toast.LENGTH_SHORT).show(); }
-    private void goBack() { recordQuickExit();if(!history.isEmpty())open(history.pop(),false);else{rememberReading();finish();} }
+    private void goBack() { if(!history.isEmpty())open(history.pop(),false);else{rememberReading();finish();} }
     private void systemBack(){goBack();}
     @Override public void onBackPressed(){systemBack();}
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -950,17 +949,8 @@ public final class MainActivity extends Activity {
         if(!readingVisible()||readerWeb==null||!TopicReaderHtml.bodyVisible(reading,expanded)||!readPresentedPage.equals(readerPageUrl)||!ArticleReadHistory.displayed(current,reading)||!ArticleSession.contentCurrent(reading))return;
         ArticleReadHistory history=new ArticleReadHistory(this,ArticleReadHistory.database(this,getIntent().getStringExtra("test_database")));
         if(!history.seen(current.source,current.url))history.mark(current.source,current.url,System.currentTimeMillis());
-        if(!recommendationOpenRecorded&&discoveryCandidate!=null&&ArticleVersion.matches(discoveryCandidate.readerItem(),reading)){
-            recommendationOpenRecorded=true;
-            ReadingInterestRecorder.opened(this,getIntent().getStringExtra("test_database"),discoveryCandidate,reading);
-        }
     }
-    private void recordReadingInterest(){if(discoveryCandidate!=null&&current!=null&&reading!=null&&ArticleSession.contentCurrent(reading)&&current.url.equals(discoveryCandidate.originalUrl)&&ArticleVersion.matches(discoveryCandidate.readerItem(),reading)&&engagement.take(android.os.SystemClock.elapsedRealtime()))ReadingInterestRecorder.record(this,getIntent().getStringExtra("test_database"),discoveryCandidate,reading);}
-    private void recordQuickExit(){
-        if(discoveryCandidate==null||current==null||reading==null||!ArticleSession.contentCurrent(reading)||!current.url.equals(discoveryCandidate.originalUrl)||!ArticleVersion.matches(discoveryCandidate.readerItem(),reading)||reading.loginRequired||reading.sourceUnavailable||reading.unsupportedVideo)return;
-        long text=ReaderHtml.sections(reading).stream().filter(s->!ReaderHtml.discussion(s)||expanded.contains(s.id)).flatMap(s->s.blocks.stream()).filter(b->b.type.equals("text")).mapToLong(b->b.value.codePointCount(0,b.value.length())).sum();
-        if(engagement.takeQuickExit(android.os.SystemClock.elapsedRealtime(),text>=300))ReadingInterestRecorder.quickExit(this,getIntent().getStringExtra("test_database"),discoveryCandidate,reading);
-    }
+    private void recordConsumed(){if(discoveryCandidate!=null&&current!=null&&reading!=null&&ArticleSession.contentCurrent(reading)&&current.url.equals(discoveryCandidate.originalUrl)&&ArticleVersion.matches(discoveryCandidate.readerItem(),reading)&&engagement.take(android.os.SystemClock.elapsedRealtime()))ReadingConsumption.record(this,getIntent().getStringExtra("test_database"),discoveryCandidate,reading);}
     private void interruptViewportRestore(){if(pendingViewport!=null){pendingViewport=null;viewportRestoreRunning=false;scheduleViewportSample();}}
     // A back key release can arrive after opening the previous article. Only a new
     // navigation gesture should cancel that article's pending position restoration.
@@ -969,7 +959,7 @@ public final class MainActivity extends Activity {
     @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event){if(event.getActionMasked()==android.view.MotionEvent.ACTION_SCROLL){interruptViewportRestore();if(readerPrefetch!=null){readerPrefetch.defer();readerPrefetch.action();}}return super.dispatchGenericMotionEvent(event);}
     @Override public void onUserInteraction(){super.onUserInteraction();engagement.touch(android.os.SystemClock.elapsedRealtime());}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)recordReadFact();engagement.visible(readingResumed&&focused,android.os.SystemClock.elapsedRealtime());if(readerPrefetch!=null){if(focused)readerPrefetch.settled();else readerPrefetch.defer();}}
-    @Override protected void onPause(){cancelDeferredContinuation();continuationGestureWeb=null;if(readerPrefetch!=null)readerPrefetch.pause();if(topicAhead!=null)topicAhead.pause();closeVideo();readingResumed=false;engagement.visible(false,android.os.SystemClock.elapsedRealtime());recordReadingInterest();rememberReading();super.onPause();}
+    @Override protected void onPause(){cancelDeferredContinuation();continuationGestureWeb=null;if(readerPrefetch!=null)readerPrefetch.pause();if(topicAhead!=null)topicAhead.pause();closeVideo();readingResumed=false;engagement.visible(false,android.os.SystemClock.elapsedRealtime());recordConsumed();rememberReading();super.onPause();}
     @Override protected void onStop(){
         dismissReaderActions();wasStopped=true;
         if(answers!=null){discussionInterrupted=answers.busy();answers.close();answers=null;if(discussionInterrupted)loadingMore=false;}
@@ -982,7 +972,7 @@ public final class MainActivity extends Activity {
         if(imagePreview!=null){imagePreview.dismiss();imagePreview=null;}
         preloadHandler.removeCallbacks(sampleViewport);if(preloader!=null){if(isChangingConfigurations()&&reading==null&&preloader.canRetainForeground(current))preloader.detachForeground();else preloader.pause();}if(discussions!=null){discussionInterrupted=discussions.busy();discussions.close();discussions=null;if(discussionInterrupted)loadingMore=false;}super.onStop();
     }
-    @Override public void onTrimMemory(int level){super.onTrimMemory(level);app.New.ai.RecommendationPolicy.memoryPressure(level);if(level>=TRIM_MEMORY_RUNNING_LOW){if(readerPrefetch!=null)readerPrefetch.trim();images.evictAll();if(repo!=null)repo.releaseArticleMemory();if(preloader!=null)preloader.trim();}}
+    @Override public void onTrimMemory(int level){super.onTrimMemory(level);PrefetchPolicy.memoryPressure(level);if(level>=TRIM_MEMORY_RUNNING_LOW){if(readerPrefetch!=null)readerPrefetch.trim();images.evictAll();if(repo!=null)repo.releaseArticleMemory();if(preloader!=null)preloader.trim();}}
     @Override protected void onResume(){super.onResume();readingResumed=true;if(topicAhead!=null){topicAhead.resume();prepareTopicAhead();}if(readerPrefetch!=null)readerPrefetch.resume();engagement.visible(hasWindowFocus(),android.os.SystemClock.elapsedRealtime());boolean resume=wasStopped;wasStopped=false;if(discussionInterrupted){discussionInterrupted=false;continuationFailure("加载已暂停，已读回复保留，可重试继续。");}if(current!=null&&resume&&reading==null&&dynamic==null)open(current,false);else if(resume&&reading!=null&&imageOwner!=null&&imageOwner.paused()){if(!imageOwner.matches(current)){open(current,false);return;}boolean interrupted=imageOwner.takeInterrupted();imageOwner.resume();if(interrupted&&readerWeb!=null)reloadInterruptedImages();}}
     @Override protected void onDestroy() { generation++;if(topicAhead!=null)topicAhead.close();if(readerPrefetch!=null)readerPrefetch.close();if(imageOwner!=null){imageOwner.close();imageOwner=null;}cancelPendingArticle();preloadHandler.removeCallbacksAndMessages(null);if(preloader!=null)preloader.close();closeAnswers(); if(imagePreview!=null)imagePreview.dismiss();if(dynamic!=null)dynamic.close();if(readerWeb!=null){SourceSurface.release(readerWeb);readerWeb=null;}repo.close(); super.onDestroy(); }
 }

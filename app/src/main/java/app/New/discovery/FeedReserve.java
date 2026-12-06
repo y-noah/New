@@ -3,7 +3,7 @@ package app.New.discovery;
 import java.util.*;
 import app.New.Models.Source;
 
-/** Metadata for the future screens in the recommendation window. Reserving never records a view or a preference. */
+/** Metadata for future screens in the current hot-list window. */
 public final class FeedReserve {
     public static final int CAPACITY=RecommendationWindow.SIZE, ROUNDS=CAPACITY/FeedBatch.SIZE-1;
     public static final long UPDATE_MS=5*60_000L;

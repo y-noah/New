@@ -10,7 +10,11 @@ import static app.New.discovery.EventClaimEvidence.Decision.*;
 public class EventQuantityConflictTest {
     private static final long NOW=1_798_100_000_000L;
     private HotCandidate candidate(Models.Source source,String title){return new HotCandidate(source,"https://example.org/"+source+HotCandidate.hash(title),title,"","",false,1,null,NOW);}
-    private void conflict(String a,String b){HotCandidate left=candidate(Models.Source.ZHIHU,a),right=candidate(Models.Source.WEIBO,b);assertEquals(CONFLICT,EventClaimEvidence.evaluate(left,right));assertEquals(CONFLICT,EventClaimEvidence.evaluate(right,left));Map<String,float[]> vectors=new HashMap<>();float[] unit=new float[512];unit[0]=1;for(HotCandidate c:List.of(left,right))vectors.put(SemanticOrder.key(c.modelText()),unit);assertTrue("Even perfect cosine cannot queue conflicting numeric roles",EventVerificationPlan.create(List.of(left,right),vectors,"model-v1").isEmpty());}
+    private void conflict(String a,String b){
+        HotCandidate left=candidate(Models.Source.ZHIHU,a),right=candidate(Models.Source.WEIBO,b);
+        assertEquals(CONFLICT,EventClaimEvidence.evaluate(left,right));
+        assertEquals(CONFLICT,EventClaimEvidence.evaluate(right,left));
+    }
     @Test public void sameNumberSequenceCannotExchangeDeathAndInjuryRoles(){
         conflict("海城列车相撞，10人死亡、20人受伤","海城列车相撞，10人受伤、20人死亡");
         conflict("海城列车相撞，死亡10人、受伤20人","海城列车相撞，受伤10人、死亡20人");
@@ -25,7 +29,7 @@ public class EventQuantityConflictTest {
     }
     @Test public void consistentRolesStillOnlyAdmitVerification(){
         HotCandidate a=candidate(Models.Source.ZHIHU,"海城列车相撞，10人死亡、20人受伤"),b=candidate(Models.Source.WEIBO,"海城列车相撞，10名遇难、20名受伤");
-        assertEquals(CANDIDATE,EventClaimEvidence.evaluate(a,b));assertEquals(2,CandidateOrder.arrange(List.of(a,b),new JSONArray(),false).size());
+        assertEquals(CANDIDATE,EventClaimEvidence.evaluate(a,b));assertEquals(2,CandidateOrder.arrange(List.of(a,b),false).size());
     }
     @Test public void adjoiningOutcomeClausesNeverBorrowEachOthersCount(){
         EventClaimEvidence.Decision[] expected={CANDIDATE,ALREADY_GROUPED};int index=0;for(String[] titles:new String[][]{{"海城列车相撞，10人死亡20人受伤","海城列车相撞，死亡10人受伤20人"},{"海城列车相撞，死亡10人、受伤20人","海城列车相撞，死亡10人受伤20人"}}){

@@ -17,11 +17,11 @@ final class PresentationStoreProbe {
     private List<FeedStore.Row> rows(int start,int count,long now){List<FeedStore.Row> result=new ArrayList<>();for(int n=start;n<start+count;n++){HotCandidate c=new HotCandidate(Source.THEPAPER,"https://www.thepaper.cn/newsDetail_forward_"+n,"推荐送达验证中文话题"+n,"","",false,n+1,null,now);result.add(new FeedStore.Row(c.id,c,""));}return result;}
     void run(){String database="test-ui-presentation-store-"+UUID.randomUUID()+".db";
         try{
-            long now=System.currentTimeMillis(),id,profile;List<FeedStore.Row> pool=rows(0,60,now);
+            long now=System.currentTimeMillis(),id;List<FeedStore.Row> pool=rows(0,60,now);
             try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
                 store.ensureCandidatePolicy();for(Source source:Source.values())store.enable(source,source==Source.THEPAPER);List<HotCandidate> candidates=new ArrayList<>();for(FeedStore.Row row:pool)candidates.add(row.candidate);
-                store.upsertSnapshot(Source.THEPAPER,store.beginRefresh(Source.THEPAPER),candidates,now);profile=store.profile(now).getLong("version");id=store.commitRanking(store.version("sources"),profile,now,"cold","all",pool);store.activateSnapshot(id);
-                store.recordPresentation(pool.subList(0,15),now);check(store.profile(now).getLong("version")==profile&&store.profile(now).getJSONArray("feedback").length()==0,"whole-batch delivery creates no interest feedback or profile change");
+                store.upsertSnapshot(Source.THEPAPER,store.beginRefresh(Source.THEPAPER),candidates,now);id=store.commitRanking(store.version("sources"),now,"cold","all",pool);store.activateSnapshot(id);
+                store.recordPresentation(pool.subList(0,15),now);
                 check(store.recentExposure(pool,now).isEmpty(),"delivered-but-unseen cards are not falsely counted as viewport exposure");
                 long next=store.presentationSnapshot(id,"all",Collections.emptyList(),now+1);check(store.readSnapshot(next,15,0).get(0).eventId.equals(pool.get(15).eventId),"unclassified pool rotates on persisted delivery without model confidence");store.activateSnapshot(next);store.recordPresentation(store.readSnapshot(next,15,0),now+1);
             }
@@ -31,26 +31,24 @@ final class PresentationStoreProbe {
                 store.recordPresentation(rows(1000,2600,now),now);check(count(store.getWritableDatabase(),"presentations")==2500,"delivery history stays bounded at 2500 identities");store.recordPresentation(List.of(pool.get(0)),now+8L*86400000);check(count(store.getWritableDatabase(),"presentations")==1,"old delivery history expires rather than growing indefinitely");
                 SQLiteDatabase raw=store.getWritableDatabase();
                 raw.delete("presentations",null,null);
-                raw.delete("recommendation_window",null,null);
-                long ranked=store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"cold","all",pool);
+                long ranked=store.commitRanking(store.version("sources"),now,"cold","all",pool);
                 store.activateSnapshot(ranked);
                 store.recordPresentation(pool.subList(0,15),now);
             }
             try(FeedStore upgraded=new FeedStore(test.getTargetContext(),database)){
-                long currentProfile=upgraded.profile(now).getLong("version");
-                long rebuiltSnapshot=upgraded.commitRanking(upgraded.version("sources"),currentProfile,now+4,"cold","all",pool);
+                long rebuiltSnapshot=upgraded.commitRanking(upgraded.version("sources"),now+4,"cold","all",pool);
                 long next=upgraded.presentationSnapshot(rebuiltSnapshot,"all",Collections.emptyList(),now+4);
                 check(next>0&&upgraded.readSnapshot(next,15,0).get(0).eventId.equals(pool.get(15).eventId),"reopening resumes after previously delivered content rather than replaying it");
                 upgraded.recordPresentation(pool,now+5);
                 upgraded.recordPresentation(pool.subList(1,10),now+6);
-                FeedStore.Row read=pool.get(10),failed=pool.get(11),rejected=pool.get(12).withInterestBand(2);
+                FeedStore.Row read=pool.get(10),failed=pool.get(11),rejected=pool.get(12);
                 new ArticleReadHistory(test.getTargetContext(),database).mark(read.candidate,now+6);
                 Set<String> deferred=Set.of(failed.candidate.id);
                 List<FeedStore.Row> rebuilt=new ArrayList<>(pool.subList(1,60));
                 rebuilt.set(11,rejected);
                 FeedStore.Row arrival=rows(6000,1,now+7).get(0);
                 rebuilt.add(arrival);
-                long rebuiltId=upgraded.commitRanking(upgraded.version("sources"),currentProfile,now+7,"cold","all",rebuilt);
+                long rebuiltId=upgraded.commitRanking(upgraded.version("sources"),now+7,"cold","all",rebuilt);
                 FeedStore.RefreshFallback fresh=upgraded.advanceOrRecycle(rebuiltId,"all",now+7,deferred);
                 List<FeedStore.Row> refilled=upgraded.readSnapshot(fresh.snapshot,60,0);
                 List<String> ids=refilled.stream().map(row->row.eventId).toList();
@@ -69,7 +67,7 @@ final class PresentationStoreProbe {
                 upgraded.recordPresentation(List.of(pool.get(1)),now+10);
                 FeedStore.Row newStory=rows(6001,1,now+11).get(0);
                 List<FeedStore.Row> scarce=List.of(pool.get(1),newStory,read,failed,rejected);
-                long scarceId=upgraded.commitRanking(upgraded.version("sources"),currentProfile,now+11,"newest","all",scarce);
+                long scarceId=upgraded.commitRanking(upgraded.version("sources"),now+11,"newest","all",scarce);
                 FeedStore.RefreshFallback sparse=upgraded.advanceOrRecycle(scarceId,"all",now+11,deferred);
                 check(sparse.replayed&&upgraded.readSnapshot(sparse.snapshot,60,0).stream().map(row->row.eventId).toList()
                         .equals(List.of(newStory.eventId,pool.get(1).eventId)),

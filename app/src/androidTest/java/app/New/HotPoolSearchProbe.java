@@ -44,7 +44,7 @@ final class HotPoolSearchProbe {
                 store.upsertSnapshot(Models.Source.ZHIHU,store.beginRefresh(Models.Source.ZHIHU),zhihu,now);
                 store.upsertSnapshot(Models.Source.BBC,store.beginRefresh(Models.Source.BBC),List.of(deep),now);
                 store.upsertSnapshot(Models.Source.WEIBO,store.beginRefresh(Models.Source.WEIBO),List.of(fixture(Models.Source.WEIBO,201,"不可出现的微博独家消息")),now);store.enable(Models.Source.WEIBO,false);
-                long snapshot=store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"cold","ZHIHU",CandidateOrder.forModels(store.candidates(5000,0),new JSONArray()));store.activateSnapshot(snapshot);
+                long snapshot=store.commitRanking(store.version("sources"),now,"cold","ZHIHU",CandidateOrder.arrange(store.candidates(5000,0),false));store.activateSnapshot(snapshot);
             }
             new ArticleReadHistory(test.getTargetContext(),database).mark(deep,System.currentTimeMillis());
             activity=test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_skip_fetch",true).putExtra("test_database",database).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
@@ -69,7 +69,6 @@ final class HotPoolSearchProbe {
             await(()->find(root(),"设置")!=null);
             test.runOnMainSync(()->check(list(root()).getCount()==20,"leaving search restores the twenty-row home"));
             try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
-                check(store.profile(System.currentTimeMillis()).getJSONArray("feedback").length()==0,"search does not write interest feedback");
                 check(store.candidates(5000,0).size()==41,"search does not fetch or inject candidates");
             }
         }catch(Throwable error){failures++;report.append("ERROR ").append(error).append('\n');}

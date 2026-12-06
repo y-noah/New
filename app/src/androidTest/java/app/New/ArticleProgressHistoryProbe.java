@@ -23,11 +23,11 @@ final class ArticleProgressHistoryProbe {
         try{
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
                 store.upsertSnapshot(Source.ITHOME,store.beginRefresh(Source.ITHOME),List.of(exposureCandidate),now);
-                active=store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"cold","all",List.of(new FeedStore.Row("shown",exposureCandidate,"")));store.activateSnapshot(active);store.recordExposed(active,List.of("shown"),shown);
+                active=store.commitRanking(store.version("sources"),now,"cold","all",List.of(new FeedStore.Row("shown",exposureCandidate,"")));store.activateSnapshot(active);store.recordExposed(active,List.of("shown"),shown);
             }
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
-                SQLiteDatabase db=store.getWritableDatabase();ArticleProgressHistory history=new ArticleProgressHistory(db);long source=store.version("sources"),profile=store.version("profile");
-                check(db.getVersion()==16&&number(db,"SELECT COUNT(*) FROM article_progress")==0,"current schema creates an empty body progress table");
+                SQLiteDatabase db=store.getWritableDatabase();ArticleProgressHistory history=new ArticleProgressHistory(db);long source=store.version("sources");
+                check(db.getVersion()==17&&number(db,"SELECT COUNT(*) FROM article_progress")==0,"current schema creates an empty body progress table");
                 check(store.activeSnapshot()==active&&store.readSnapshot(active,10,0).size()==1&&store.recentExposure(List.of(new FeedStore.Row("shown",exposureCandidate,"")),now).get("shown").shownAt==shown,"reopening preserves the accepted snapshot and actual exposure facts");
                 history.observe(old,now);history.observe(fresh,now);check(history.progress(old.identity,SCOPE,shown,now)==0,"fetching old then new bodies without presentation never fabricates a baseline");
                 db.delete("article_progress",null,null);history.observe(old,now);history.presented(old.identity,SCOPE,shown,now);history.observe(fresh,now);
@@ -58,7 +58,7 @@ final class ArticleProgressHistoryProbe {
                 for(int n=0;n<22;n++){Snapshot value=new Snapshot(HotCandidate.hash("byte-limit-"+n),SCOPE,now-1000+2*n,now-2000,large,Set.of());history.observe(value,now);history.presented(value.identity,SCOPE,value.acquiredAt+1,now);}
                 check(number(db,"SELECT SUM(bytes) FROM article_progress")<=ArticleProgressHistory.MAX_BYTES&&number(db,"SELECT COUNT(*) FROM article_progress")<22,"production8MiB logical payload budget evicts real hash payloads under pressure");
                 check(number(db,"SELECT SUM(bytes) FROM article_progress")==number(db,"SELECT SUM(length(latest)+length(baseline)) FROM article_progress"),"stored byte accounting matches complete ASCII baseline and latest payloads");
-                check(store.version("sources")==source&&store.version("profile")==profile&&store.activeFeedback(now).length()==0,"body history never changes preference/source versions or invents feedback");
+                check(store.version("sources")==source,"body history preserves the active source version");
                 store.clearDerivedCache();check(number(db,"SELECT COUNT(*) FROM article_progress")==0,"explicit derived-cache cleanup removes derivative body signatures");
                 history.observe(old,now);history.presented(old.identity,SCOPE,shown,now);history.observe(fresh,now);
             }
@@ -71,7 +71,7 @@ final class ArticleProgressHistoryProbe {
                 if(binding!=null){
                     binding.observe(store,()->false);check(number(db,"SELECT COUNT(*) FROM article_progress")==0,"cancelled foreground epoch admits no derivative evidence");
                     doc.sections.clear();binding.observe(store,()->true);check(number(db,"SELECT COUNT(*) FROM article_progress")==1,"queued observation uses frozen body despite caller mutation");
-                    long presented=number(db,"SELECT presented_at FROM article_progress");check(presented==0&&store.activeFeedback(System.currentTimeMillis()).length()==0,"background acquisition creates neither seen/read facts nor preference feedback");
+                    long presented=number(db,"SELECT presented_at FROM article_progress");check(presented==0,"background acquisition creates no presentation fact");
                     db.delete("article_progress",null,null);android.content.SharedPreferences prefs=test.getTargetContext().getSharedPreferences("article-cache",0);String prior=prefs.getString("namespace","initial");
                     try{prefs.edit().putString("namespace","probe-"+UUID.randomUUID()).commit();binding.observe(store,()->true);binding.consumed(store,System.currentTimeMillis());check(number(db,"SELECT COUNT(*) FROM article_progress")==0,"changed cache/account namespace rejects queued observation and qualified-read baseline");}finally{prefs.edit().putString("namespace",prior).commit();}
                     store.enable(Source.ITHOME,false);binding.observe(store,()->true);check(number(db,"SELECT COUNT(*) FROM article_progress")==0,"disabled source rejects previously captured candidate evidence");
@@ -80,7 +80,7 @@ final class ArticleProgressHistoryProbe {
                 HotCandidate other=new HotCandidate(Source.ITHOME,"https://www.ithome.com/0/990/102.htm","另一个同质量中文话题","","",false,2,null,now);
                 store.upsertSnapshot(Source.ITHOME,store.beginRefresh(Source.ITHOME),List.of(candidate,other),System.currentTimeMillis());
                 List<FeedStore.Row> ranked=List.of(new FeedStore.Row("body-event",candidate,"",List.of(candidate),0),new FeedStore.Row("unseen-event",other,"",List.of(other),0));
-                long id=store.commitRanking(store.version("sources"),store.profile(now).getLong("version"),now,"personal","all",ranked);store.activateSnapshot(id);
+                long id=store.commitRanking(store.version("sources"),now,"personal","all",ranked);store.activateSnapshot(id);
                 ArticleProgressHistory history=new ArticleProgressHistory(db);history.observe(old,now);
                 List<HotCandidate> accepted=store.recordExposedMembers(id,List.of("body-event","absent-event"),shown);
                 check(accepted.size()==1&&accepted.get(0).id.equals(candidate.id),"presentation baseline receives only exact committed snapshot members");

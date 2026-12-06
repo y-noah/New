@@ -87,7 +87,7 @@ final class LiveBatchCacheProbe {
                 if(!done.await(35,TimeUnit.SECONDS))throw new IOException("Board timeout "+source);check(board.size()>=8,"public board supply "+source+" count="+board.size()+" error="+error[0]);
                 for(int n=0;n<Math.min(30,board.size());n++){Item item=board.get(n);if(item.video||!UrlPolicy.belongs(source,item.url))continue;pool.add(new HotCandidate(source,item.url,item.title,item.snippet,"",false,n+1,item.publishedAt,observed));}
             }
-            try(FeedStore seed=new FeedStore(context,database)){for(Source source:Source.values())seed.enable(source,sources.contains(source));for(Source source:sources){List<HotCandidate> subset=new ArrayList<>();for(HotCandidate item:pool)if(item.source==source)subset.add(item);seed.upsertSnapshot(source,seed.beginRefresh(source),subset,observed);}seed.finishInterestSetup(List.of(),Map.of(),observed);}
+            try(FeedStore seed=new FeedStore(context,database)){for(Source source:Source.values())seed.enable(source,sources.contains(source));for(Source source:sources){List<HotCandidate> subset=new ArrayList<>();for(HotCandidate item:pool)if(item.source==source)subset.add(item);seed.upsertSnapshot(source,seed.beginRefresh(source),subset,observed);}}
             home=(DiscoveryActivity)test.startActivitySync(new Intent(context,DiscoveryActivity.class).putExtra("test_database",database).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));controller=(DiscoveryController)field(home,"controller");storage=(ExecutorService)field(controller,"storage");
             await("ordinary finite home ready",()->(boolean)field(controller,"ready")&&(boolean)field(controller,"foreground")&&!rows().isEmpty(),15000);
             check(onUi(()->(boolean)field(controller,"autoRefresh")&&field(field(controller,"preloader"),"loader")==null),"ordinary caching enabled without replacing loader or suspending models");
@@ -102,7 +102,6 @@ final class LiveBatchCacheProbe {
             check(after.stream().map(i->i.source).distinct().count()>=2,"actual displayed live batch includes multiple public sources");
             shell("input keyevent 3");await("actual Android background",()->!(boolean)field(controller,"foreground"),5000);drain();Map<String,String> stopped=inventory();for(int n=0;n<10;n++){ui(()->controller.viewport(0));Thread.sleep(500);}
             check(stopped.equals(inventory())&&onUi(()->!((ArticlePreloader)field(controller,"preloader")).busy()),"background passive callbacks cannot launch body work or create files");
-            long feedback=storage.submit(()->((FeedStore)field(controller,"store")).activeFeedback(System.currentTimeMillis()).length()).get(5,TimeUnit.SECONDS);check(feedback==0,"live full-batch caching and exposure create no interest feedback");
             offlineReaders(after,database);
             report.append("RESULT initial=").append(initial.size()).append('/').append(before.size()).append(" refreshed=").append(refreshed.size()).append('/').append(after.size()).append("\n");
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}

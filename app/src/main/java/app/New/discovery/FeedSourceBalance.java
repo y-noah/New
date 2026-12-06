@@ -6,23 +6,70 @@ import java.util.*;
 /** Supply-independent source shares, followed by source-local relevance/history order. */
 public final class FeedSourceBalance {
     private FeedSourceBalance(){}
-    public static List<FeedStore.Row> arrange(List<FeedStore.Row> rows){return arrange(rows,null,0);}
-    public static List<FeedStore.Row> arrange(List<FeedStore.Row> rows,PlatformPreference preference){return arrange(rows,preference,0);}
-    public static List<FeedStore.Row> arrange(List<FeedStore.Row> rows,PlatformPreference preference,long turn){
-        return arrange(rows,preference,turn,false);
-    }
-    static List<FeedStore.Row> arrangeDelivered(List<FeedStore.Row> rows,PlatformPreference preference,long turn){
-        return spread(rows);
+    private static final int ROTATE_AFTER_MISSED_PAGES=3;
+
+    /** Choose the front page from bodies already admitted by the caller. */
+    static List<FeedStore.Row> orderAdmission(List<FeedStore.Row> rows,
+            long turn,Map<Source,Long> lastShown){
+        Map<Source,List<FeedStore.Row>> bySource=new EnumMap<>(Source.class);
+        Map<Source,DoubleSummaryStatistics> metrics=new EnumMap<>(Source.class);
+        Map<FeedStore.Row,Double> corrections=new HashMap<>();
+        for(FeedStore.Row row:rows){
+            Source source=row.candidate.source;
+            bySource.computeIfAbsent(source,ignored->new ArrayList<>()).add(row);
+            double value=SourceHeat.metric(row.candidate);
+            if(Double.isNaN(value))continue;
+            corrections.put(row,value);
+            metrics.computeIfAbsent(source,ignored->new DoubleSummaryStatistics()).accept(value);
+        }
+        if(bySource.size()<2)return rows;
+        corrections.replaceAll((row,value)->SourceHeat.relativeMetric(value,metrics.get(row.candidate.source)));
+
+        Map<Source,ArrayDeque<FeedStore.Row>> queues=new EnumMap<>(Source.class);
+        Map<FeedStore.Row,Integer> position=new HashMap<>();
+        for(int index=0;index<rows.size();index++)position.put(rows.get(index),index);
+        for(Map.Entry<Source,List<FeedStore.Row>> entry:bySource.entrySet()){
+            List<FeedStore.Row> local=entry.getValue();
+            Map<FeedStore.Row,Integer> localPosition=new HashMap<>();
+            for(int index=0;index<local.size();index++)localPosition.put(local.get(index),index);
+            // A measured local spike can move past its neighbor, while the ranked queue remains the baseline.
+            local.sort(Comparator.comparingDouble(row->localPosition.get(row)-corrections.getOrDefault(row,0.0)));
+            queues.put(entry.getKey(),new ArrayDeque<>(local));
+        }
+
+        List<FeedStore.Row> page=new ArrayList<>();
+        Map<Source,Integer> emitted=new EnumMap<>(Source.class);
+        while(page.size()<FeedBatch.SIZE&&!queues.isEmpty()){
+            Source bestSource=null;
+            long bestWait=-1;
+            double bestScore=Double.NEGATIVE_INFINITY;
+            int bestPosition=Integer.MAX_VALUE;
+            for(Map.Entry<Source,ArrayDeque<FeedStore.Row>> entry:queues.entrySet()){
+                Source source=entry.getKey();
+                FeedStore.Row row=entry.getValue().peek();
+                int used=emitted.getOrDefault(source,0);
+                long missed=turn-lastShown.getOrDefault(source,0L);
+                long wait=used==0&&missed>=ROTATE_AFTER_MISSED_PAGES?missed:0;
+                double heat=1+0.30*SourceHeat.strength(row.candidate)+0.15*corrections.getOrDefault(row,0.0);
+                double score=heat/(1+used);
+                int index=position.get(row);
+                if(wait>bestWait||wait==bestWait&&(score>bestScore||score==bestScore&&index<bestPosition)){
+                    bestSource=source;bestWait=wait;bestScore=score;bestPosition=index;
+                }
+            }
+            ArrayDeque<FeedStore.Row> chosen=queues.get(bestSource);
+            page.add(chosen.remove());
+            emitted.merge(bestSource,1,Integer::sum);
+            if(chosen.isEmpty())queues.remove(bestSource);
+        }
+        Set<FeedStore.Row> selected=new HashSet<>(page);
+        for(FeedStore.Row row:rows)if(!selected.contains(row))page.add(row);
+        return page;
     }
     /** Once membership is fixed, distribute its actual source totals across the
      * whole window. Reallocating equal shares per page would exhaust small
      * sources first and leave the large source as an all-source final page. */
     public static List<FeedStore.Row> spread(List<FeedStore.Row> rows){
-        List<FeedStore.Row> usable=new ArrayList<>(),negative=new ArrayList<>();
-        for(FeedStore.Row row:rows)(row.interestBand==2?negative:usable).add(row);
-        List<FeedStore.Row> result=spreadRows(usable);result.addAll(spreadRows(negative));return result;
-    }
-    private static List<FeedStore.Row> spreadRows(List<FeedStore.Row> rows){
         Map<Source,ArrayDeque<FeedStore.Row>> queues=new EnumMap<>(Source.class);
         Map<Source,Integer> totals=new EnumMap<>(Source.class),used=new EnumMap<>(Source.class),first=new EnumMap<>(Source.class);
         for(int n=0;n<rows.size();n++){
@@ -40,31 +87,15 @@ public final class FeedSourceBalance {
         }
         return result;
     }
-    private static List<FeedStore.Row> arrange(List<FeedStore.Row> rows,PlatformPreference preference,long turn,boolean deliveryOrdered){
+    public static List<FeedStore.Row> arrange(List<FeedStore.Row> rows){return arrange(rows,0);}
+    public static List<FeedStore.Row> arrange(List<FeedStore.Row> rows,long turn){
         List<FeedStore.Row> result=new ArrayList<>();
-        Map<Integer,Map<Source,ArrayDeque<Integer>>> bands=new TreeMap<>();
-        for(int n=0;n<rows.size();n++){
-            FeedStore.Row row=rows.get(n);int band=row.interestBand==2?2:0;
-            bands.computeIfAbsent(band,k->new EnumMap<>(Source.class)).computeIfAbsent(row.candidate.source,k->new ArrayDeque<>()).add(n);
-        }
-        // Positive and neutral content share source budgets; otherwise a large
-        // source could bypass its budget merely by filling an entire quality band.
-        // Content-negative rows remain a separate fallback after usable content.
-        // Once delivery history has ordered usable rows, do not promote an old
-        // positive above a fresh neutral again. Negative content stays last.
-        if(!deliveryOrdered)for(Map<Source,ArrayDeque<Integer>> queues:bands.values())for(Source source:queues.keySet()){
-            List<Integer> ordered=new ArrayList<>(queues.get(source));ordered.sort(Comparator.comparingInt(n->rows.get(n).interestBand==0?0:1));
-            if(preference!=null&&preference.score(source)<0&&rows.get(ordered.get(0)).interestBand!=2){
-                List<Integer> hot=new ArrayList<>();for(int index:ordered)if(SourceHeat.strong(rows.get(index).candidate))hot.add(index);
-                hot.sort(Comparator.comparingInt(index->rows.get(index).candidate.sourceRank));
-                ordered.removeAll(hot);ordered.addAll(0,hot);
-            }
-            queues.put(source,new ArrayDeque<>(ordered));
-        }
-        for(Map<Source,ArrayDeque<Integer>> queues:bands.values())while(!queues.isEmpty()){
+        Map<Source,ArrayDeque<Integer>> queues=new EnumMap<>(Source.class);
+        for(int n=0;n<rows.size();n++)queues.computeIfAbsent(rows.get(n).candidate.source,k->new ArrayDeque<>()).add(n);
+        while(!queues.isEmpty()){
             int remaining=0;for(ArrayDeque<Integer> queue:queues.values())remaining+=queue.size();
             int slots=Math.min(FeedBatch.SIZE-result.size()%FeedBatch.SIZE,remaining);
-            Map<Source,Integer> quotas=allocate(queues,rows,preference,slots,turn+result.size()/FeedBatch.SIZE);
+            Map<Source,Integer> quotas=allocate(queues,slots,turn+result.size()/FeedBatch.SIZE);
             Map<Source,Integer> emitted=new EnumMap<>(Source.class);
             for(int slot=0;slot<slots;slot++){
                 Source chosen=null;double best=Double.MAX_VALUE;int first=Integer.MAX_VALUE;
@@ -79,24 +110,24 @@ public final class FeedSourceBalance {
         }
         return result;
     }
-    private static Map<Source,Integer> allocate(Map<Source,ArrayDeque<Integer>> queues,List<FeedStore.Row> rows,PlatformPreference preference,int slots,long turn){
-        Map<Source,Integer> quotas=new EnumMap<>(Source.class);Map<Source,Double> weights=new EnumMap<>(Source.class);
-        for(Source source:queues.keySet())weights.put(source,preference==null?1:preference.selectionWeight(rows.get(queues.get(source).peek()).candidate,slots/(double)queues.size()));
+    private static Map<Source,Integer> allocate(Map<Source,ArrayDeque<Integer>> queues,int slots,long turn){
+        Map<Source,Integer> quotas=new EnumMap<>(Source.class);
+        Set<Source> sources=EnumSet.copyOf(queues.keySet());
         int left=slots;
         // Water-fill only when a source cannot supply its share. Pool length is
         // a capacity bound, never a source's weight or a popularity signal.
-        while(!weights.isEmpty()){
-            double total=weights.values().stream().mapToDouble(Double::doubleValue).sum();List<Source> shortSources=new ArrayList<>();
-            for(Source source:weights.keySet())if(queues.get(source).size()<left*weights.get(source)/total)shortSources.add(source);
+        while(!sources.isEmpty()){
+            double share=left/(double)sources.size();List<Source> shortSources=new ArrayList<>();
+            for(Source source:sources)if(queues.get(source).size()<share)shortSources.add(source);
             if(shortSources.isEmpty())break;
-            for(Source source:shortSources){int size=queues.get(source).size();quotas.put(source,size);left-=size;weights.remove(source);}
+            for(Source source:shortSources){int size=queues.get(source).size();quotas.put(source,size);left-=size;sources.remove(source);}
         }
         if(left==0)return quotas;
-        double total=weights.values().stream().mapToDouble(Double::doubleValue).sum(),fractionSum=0;int extra=left;
+        double share=left/(double)sources.size(),fractionSum=0;int extra=left;
         Map<Source,Double> fractions=new EnumMap<>(Source.class);
-        for(Source source:weights.keySet()){
-            double ideal=left*weights.get(source)/total;int base=(int)Math.floor(ideal);quotas.put(source,base);extra-=base;
-            fractions.put(source,ideal-base);fractionSum+=ideal-base;
+        for(Source source:sources){
+            int base=(int)Math.floor(share);quotas.put(source,base);extra-=base;
+            fractions.put(source,share-base);fractionSum+=share-base;
         }
         // Systematic fractional allocation keeps the batch exact and rotates
         // indivisible slots across actual presentations, including small shares.

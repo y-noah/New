@@ -116,7 +116,7 @@ final class HotSourceCollectorProbe {
             await(()->finished.get()==languageDone+1);
             List<HotCandidate> languageRows=db(()->{List<HotCandidate> result=new ArrayList<>();for(HotCandidate c:store.candidates(100,0))if(c.source==Source.V2EX)result.add(c);return result;});
             check.accept(languageRows.size()==1&&languageRows.get(0).title.equals("GPT-5")&&languageRows.get(0).snippet.contains("中文"),"collector retains short brand headings supported by Chinese summaries and excludes foreign headings");
-            check.accept(CandidateOrder.arrange(languageRows,new org.json.JSONArray(),false).size()==1,"collector and ranking apply the same Chinese metadata eligibility");
+            check.accept(CandidateOrder.arrange(languageRows,false).size()==1,"collector and ranking apply the same Chinese metadata eligibility");
 
             CountDownLatch closing=blockStorage();int doneBefore=finished.get(),callsBefore=calls.size();
             ui(()->{collector.refresh(Collections.singletonList(Source.CLS));collector.close();});

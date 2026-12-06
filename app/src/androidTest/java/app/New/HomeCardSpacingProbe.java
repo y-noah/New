@@ -26,7 +26,7 @@ final class HomeCardSpacingProbe {
                 String[] titles={"嫁金钗","中国公务团组人员被瑞典警方拘押","中国石化：坚决拥护党中央决定","这是一个需要自然换行的长标题，用来核对卡片会随正文高度变化而不是继续保留固定留白"};
                 List<HotCandidate> candidates=new ArrayList<>();
                 for(int n=0;n<titles.length;n++){HotCandidate candidate=new HotCandidate(Source.THEPAPER,"https://www.thepaper.cn/newsDetail_forward_"+(now+n),titles[n],"","",false,n+1,null,now);candidates.add(candidate);fixtures.add(new FeedStore.Row(candidate.id,candidate,"",List.of(candidate)));}
-                try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),candidates,now);seed.finishInterestSetup(List.of(),Map.of(),now);}
+                try(FeedStore seed=new FeedStore(test.getTargetContext(),database)){seed.upsertSnapshot(Source.THEPAPER,seed.beginRefresh(Source.THEPAPER),candidates,now);}
                 home=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_database",database).putExtra("test_skip_fetch",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
                 test.waitForIdleSync();Thread.sleep(500);ui(()->{((DiscoveryController)field(home,"controller")).stop();home.feed(fixtures,0,0,false);});test.waitForIdleSync();
                 ListView list=(ListView)field(home,"list");

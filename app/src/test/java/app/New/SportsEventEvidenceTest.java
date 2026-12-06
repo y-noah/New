@@ -13,7 +13,7 @@ public class SportsEventEvidenceTest {
     private HotCandidate candidate(String id,String title,String excerpt,Long published,long observed){return new HotCandidate(Models.Source.ZHIHU,"https://www.zhihu.com/question/"+id,title,excerpt,"",false,1,published,observed);}
     private HotCandidate report(){return candidate("first","TES击败G2","S16瑞士轮第三轮，TES击败G2，晋级下一轮。",NOW-1000,NOW);}
     private HotCandidate score(){return candidate("score","S16 瑞士轮 G2 0:1 TES，如何评价这场比赛？","",null,NOW);}
-    private List<FeedStore.Row> rows(HotCandidate... candidates){return CandidateOrder.arrange(Arrays.asList(candidates),new JSONArray(),false);}
+    private List<FeedStore.Row> rows(HotCandidate... candidates){return CandidateOrder.arrange(Arrays.asList(candidates),false);}
     @Test public void observedColloquialHeadlinesUseExplicitRoundAndScoreWithoutModelOrInventedNumbers()throws Exception{
         JSONObject fixture;try(InputStream in=getClass().getResourceAsStream("/fixtures/observed-event-fresh-pairs-20261026.json")){fixture=new JSONObject(new String(in.readAllBytes(),StandardCharsets.UTF_8));}
         for(int index:new int[]{3,4}){
@@ -68,10 +68,6 @@ public class SportsEventEvidenceTest {
         HotCandidate thread=new HotCandidate(Models.Source.V2EX,"https://www.v2ex.com/t/1234567",a.title,a.snippet,"",false,1,a.publishedAt,NOW);
         assertEquals(2,rows(thread,b).size());
         FeedStore.Row merged=rows(a,b).get(0);
-        for(String action:Arrays.asList("SEPARATE","BLOCK","ENOUGH")){
-            JSONArray feedback=new JSONArray().put(new JSONObject().put("scope","event").put("action",action).put("target",EventTargets.capture(merged,action.equals("ENOUGH"))));
-            assertEquals(action,action.equals("SEPARATE")?2:0,CandidateOrder.arrange(Arrays.asList(a,b),feedback,false).size());
-        }
         assertEquals(1,rows(a,b).size());
     }
 }

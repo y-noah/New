@@ -65,7 +65,7 @@ final class ArticlePreloader implements AutoCloseable {
         ArticleSession captured=new ArticleSession(activity,doc.url);
         if(captured.owns(doc)){topic=doc.topic;topicScope=captured.scopeIdentity();}
     }
-    private app.New.ai.RecommendationPolicy.Watch policyWatch;
+    private PrefetchPolicy.Watch policyWatch;
 
     ArticlePreloader(Activity activity,Runnable onVideo){this(activity,onVideo,null);}
     ArticlePreloader(Activity activity,Runnable onVideo,Loader loader){this(activity,onVideo,loader,3,()->{});}
@@ -92,7 +92,7 @@ final class ArticlePreloader implements AutoCloseable {
         for(Item item:candidates){if(seen.add(attemptKey(item)))queue.add(item);if(queue.size()==bounded)break;}
         if(active!=null&&(queue.stream().noneMatch(this::keepsActive)
                 ||!urgent.isEmpty()&&urgent.stream().noneMatch(this::keepsActive)))cancelActive();
-        if(policyWatch==null){policyWatch=new app.New.ai.RecommendationPolicy.Watch(activity,reason->pause());policyWatch.start();}
+        if(policyWatch==null){policyWatch=new PrefetchPolicy.Watch(activity,reason->pause());policyWatch.start();}
         main.removeCallbacks(pump);main.postDelayed(pump,immediate?0:350);
     }
     private boolean keepsActive(Item item){
@@ -105,7 +105,7 @@ final class ArticlePreloader implements AutoCloseable {
     }
     private void nextSnapshot(){
         if(closed||reserved||active!=null||foreground!=null||retainedForeground)return;
-        if(!app.New.ai.RecommendationPolicy.restriction(activity).isEmpty()){queue.clear();idle();return;}
+        if(!PrefetchPolicy.restriction(activity).isEmpty()){queue.clear();idle();return;}
         if(!queue.isEmpty()&&!ArticleDiskCache.acceptsPrefetch()){main.postDelayed(pump,100);return;}
         // A warm cache can otherwise drain the entire window synchronously on
         // the UI thread, including cookie checks and every prepared callback.

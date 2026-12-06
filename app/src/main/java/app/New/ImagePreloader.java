@@ -3,7 +3,6 @@ package app.New;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.os.*;
-import app.New.ai.RecommendationPolicy;
 import app.New.discovery.ContentLanguage;
 import java.util.*;
 import java.util.function.BooleanSupplier;
@@ -22,11 +21,9 @@ final class ImagePreloader implements AutoCloseable {
     private final Map<String,Prepared> prepared=new HashMap<>();
     private final LinkedHashMap<String,Long> attempted=new LinkedHashMap<>();
     private final Deque<Job> queue=new ArrayDeque<>();
-    private RecommendationPolicy.Watch watch;
+    private PrefetchPolicy.Watch watch;
     private volatile long revision,deadline;
     private boolean closed,running;
-    private Runnable onIdle=()->{};
-    void observeIdle(Runnable observer){onIdle=observer;}
     private String activeKey;
     private int spent,priorityCount=Integer.MAX_VALUE,priorityImages=IMAGES_PER_BODY,futureImages=IMAGES_PER_BODY;
     private final Runnable timeout=this::pause;
@@ -79,7 +76,7 @@ final class ImagePreloader implements AutoCloseable {
         if(queue.isEmpty())return;
         running=true;spent=0;deadline=now+SLICE_MS;long epoch=++revision;
         main.postDelayed(timeout,SLICE_MS);
-        watch=new RecommendationPolicy.Watch(context,reason->pause());watch.start();
+        watch=new PrefetchPolicy.Watch(context,reason->pause());watch.start();
         if(running&&epoch==revision)next(epoch);
     }
     private void refill(long now){
@@ -92,7 +89,7 @@ final class ImagePreloader implements AutoCloseable {
             if(at==null||now-at>=5*60_000)queue.add(job);
         }}
     }
-    private boolean available(){ConnectivityManager cm=(ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);return (cm==null||cm.getActiveNetwork()!=null)&&RecommendationPolicy.restriction(context).isEmpty();}
+    private boolean available(){ConnectivityManager cm=(ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);return (cm==null||cm.getActiveNetwork()!=null)&&PrefetchPolicy.restriction(context).isEmpty();}
     private boolean current(Job job,long epoch){return revision==epoch&&SystemClock.elapsedRealtime()<deadline&&job.body.session.equals(ArticleDiskCache.session(job.item.url))&&job.body.refererSession.equals(ArticleDiskCache.session(job.body.referer))&&job.body.namespace.equals(context.getSharedPreferences("article-cache",0).getString("namespace","initial"))&&available();}
     private void next(long epoch){
         if(!running||epoch!=revision)return;
@@ -107,7 +104,7 @@ final class ImagePreloader implements AutoCloseable {
             int cost=used;main.post(()->{if(epoch!=revision||!running)return;activeKey=null;spent+=cost;next(epoch);});
         });
     }
-    void pause(){boolean wasRunning=running;revision++;running=false;if(activeKey!=null){attempted.remove(activeKey);activeKey=null;}queue.clear();main.removeCallbacks(timeout);requests.cancelPending();if(watch!=null){watch.close();watch=null;}if(wasRunning)onIdle.run();}
+    void pause(){revision++;running=false;if(activeKey!=null){attempted.remove(activeKey);activeKey=null;}queue.clear();main.removeCallbacks(timeout);requests.cancelPending();if(watch!=null){watch.close();watch=null;}}
     boolean busy(){return running;}
     @Override public void close(){if(closed)return;pause();closed=true;window.clear();prepared.clear();requests.close();}
 }
