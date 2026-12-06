@@ -155,13 +155,13 @@ final class RefreshFullPageProbe {
                 Field recovered=field(DiscoveryController.class,"refreshAdmissionRecovered");
                 ui(()->{
                     fixtureAdmission(controller,pending,false);
-                    // Cross the real recovery threshold, then let the queued work settle
-                    // without spending the simulated deadline on the instrumentation fixture.
+                    // Trigger recovery after its grace period. Share the remaining
+                    // deadline with the real storage and admission callbacks.
                     refreshClock(controller,700);
                     admit.invoke(controller);
                     if(!recovered.getBoolean(controller))
                         throw new IllegalStateException("Cold ranking did not start local recovery");
-                    refreshClock(controller,-10_000);
+                    refreshClock(controller,350);
                 });
                 if(cachedCount==FeedBatch.SIZE){
                     List<String> expected=cached.stream().map(row->row.candidate.id).toList();
@@ -359,7 +359,7 @@ final class RefreshFullPageProbe {
                     "14 of 15 required gated bodies keep the old page beyond the native-fill grace");
 
             prepare(activity,controller,readiness,bodyScope,disk,incoming.subList(14,FeedBatch.SIZE));
-            ui(()->{refreshClock(controller,-10_000);admit.invoke(controller);});
+            ui(()->{refreshClock(controller,350);admit.invoke(controller);});
             List<String> acceptedIds=incoming.subList(0,FeedBatch.SIZE).stream().map(row->row.eventId).toList();
             await("the fifteenth proof did not publish the pending page",()->pageEquals(controller,acceptedIds));
             check(visible(controller).equals(acceptedIds),

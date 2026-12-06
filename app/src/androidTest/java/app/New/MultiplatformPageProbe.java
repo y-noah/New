@@ -178,7 +178,7 @@ final class MultiplatformPageProbe {
                 Method read=method("read",long.class),admit=method("tryAdmission");
                 Method refresh=method("explicitRefreshing",boolean.class);
                 for(int page=1;page<=5;page++){
-                    long next=store.presentationSnapshot(pool,"all",warm,System.currentTimeMillis());
+                    long next=store.presentationSnapshot(pool,"all",List.of(),System.currentTimeMillis());
                     if(next<=0)throw new IllegalStateException("Ranking could not advance on page "+page);
                     Object snapshot=read.invoke(controller,next);
                     ui(()->{
@@ -195,6 +195,9 @@ final class MultiplatformPageProbe {
                         admit.invoke(controller);
                     });
                     List<FeedStore.Row> actual=settled(controller);
+                    // Advance the currently accepted snapshot just as the reader does.
+                    // A fixed seed snapshot ages out as admission creates new revisions.
+                    pool=field("snapshot").getLong(controller);
                     if(actual.size()!=FeedBatch.SIZE)throw new IllegalStateException("Short page "+page+": "+actual.size());
                     for(FeedStore.Row row:actual){
                         if(!shown.add(row.eventId))throw new IllegalStateException("Card repeated on page "+page);

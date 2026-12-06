@@ -177,8 +177,18 @@ final class DiscoveryUiProbe {
         ui(()->{
             DiscoveryController target=controller();Map<String,Object> prior=new HashMap<>();
             try{
-                for(String name:Arrays.asList("autoRefresh","foreground","feedPage","interacting","loading","storageSpace"))prior.put(name,field(target,name));
+                for(String name:Arrays.asList("autoRefresh","foreground","feedPage","interacting","loading","storageSpace","rows","viewport"))prior.put(name,field(target,name));
                 for(String name:Arrays.asList("autoRefresh","foreground","feedPage","interacting","loading")){Field f=DiscoveryController.class.getDeclaredField(name);f.setAccessible(true);f.set(target,!name.equals("interacting")&&!name.equals("loading"));}
+                // Earlier checks intentionally cleared the active feed. Supply one new
+                // viewport candidate, and exercise all three storage cases in one action.
+                long token=System.currentTimeMillis();
+                HotCandidate entry=new HotCandidate(Source.THEPAPER,"https://www.thepaper.cn/newsDetail_forward_"+token,
+                        "验证可用存储空间的候选","","",false,1,null,token);
+                Field visible=DiscoveryController.class.getDeclaredField("rows");
+                visible.setAccessible(true);visible.set(target,List.of(new FeedStore.Row(entry.id,entry,"")));
+                Field viewport=DiscoveryController.class.getDeclaredField("viewport");
+                viewport.setAccessible(true);viewport.setInt(target,0);
+                ((ActionPrefetchBudget)field(target,"prefetchBudget")).action(SystemClock.elapsedRealtime());
                 ArticlePreloader loader=(ArticlePreloader)field(target,"preloader");loader.pause();
                 Field usage=DiscoveryController.class.getDeclaredField("storageSpace");usage.setAccessible(true);
                 Method start=DiscoveryController.class.getDeclaredMethod("startPrefetch");start.setAccessible(true);
