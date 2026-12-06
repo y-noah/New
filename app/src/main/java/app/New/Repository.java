@@ -170,7 +170,7 @@ public final class Repository {
                 }
                 if(doc.title.trim().isEmpty()&&!topic)doc.title=item.title;
                 ArticleVersion.capture(item,doc);
-                ticket.check();if(!cacheArticle(doc,cacheEpoch,cacheSession)){main.post(()->{if(!ticket.cancelled())cb.failure("登录或缓存状态已变化，请重新读取");});return;}Document result=doc;main.post(()->{if(!ticket.cancelled()){if(cacheEpoch==articleCacheEpoch()&&ArticleSession.contentCurrent(result)&&cacheSession.equals(ArticleDiskCache.session(item.url)))cb.success(result);else cb.failure("登录或缓存状态已变化，请重新读取");}});
+                ticket.check();if(!cacheArticle(doc,cacheEpoch,cacheSession)){main.post(()->{if(!ticket.cancelled())cb.failure(ArticleFailure.session());});return;}Document result=doc;main.post(()->{if(!ticket.cancelled()){if(cacheEpoch==articleCacheEpoch()&&ArticleSession.contentCurrent(result)&&cacheSession.equals(ArticleDiskCache.session(item.url)))cb.success(result);else cb.failure(ArticleFailure.session());}});
             }
             catch(Exception e) { main.post(()->{if(!ticket.cancelled())cb.failure(ArticleFailure.from(e).forNativeArticle(item.source));}); }
         });

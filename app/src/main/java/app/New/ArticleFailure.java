@@ -24,6 +24,9 @@ final class ArticleFailure {
         return unknown(message);
     }
     boolean retryable(){return kind==Kind.TRANSIENT;}
+    boolean canReacquireWeibo(Models.Item item){
+        return kind==Kind.SESSION_CHANGED&&item.source==Models.Source.WEIBO&&VideoPolicy.weiboTopic(item.url);
+    }
     boolean retryAfterPromotion(long foregroundWaitMillis,long now){
         return retryAt<=now&&(kind==Kind.SESSION_CHANGED||retryable()&&foregroundWaitMillis<EARLY_FOREGROUND_FAILURE_MS);
     }

@@ -29,6 +29,8 @@ public final class MainActivity extends Activity {
     private Item previousTopicPost;
     private boolean readingResumed;
     private String readPresentedPage="";
+    private boolean retriedReaderSession;
+    private long readerCacheEpoch;
     private ReadingHistory readingHistory;
     private boolean forceSourceRead;
     private boolean videoFallbackRequested;
@@ -268,6 +270,7 @@ public final class MainActivity extends Activity {
 
         if(push&&current!=null) history.push(current);
         readerPrefetch.opening(item);current=item; reading=null;openBodyOrigin="source";videoFallbackRequested=false; generation++; final int request=generation;
+        retriedReaderSession=false;readerCacheEpoch=Repository.articleCacheEpoch();
         boolean bypassCache=forceSourceRead;forceSourceRead=false;
         String preparedToken=getIntent().getStringExtra("prepared_topic");getIntent().removeExtra("prepared_topic");
         Document prepared=bypassCache?null:PreparedTopicHandoff.take(preparedToken,item,this);
@@ -344,7 +347,26 @@ public final class MainActivity extends Activity {
                 WebView source=!doc.filteredVideo&&(doc.hasContent()||doc.unsupportedVideo||doc.filteredVideos>0)&&dynamic!=null?dynamic.takeSource():null;
                 renderSource(item,doc,source);
             }
-            public void failure(String reason) { if(request!=generation)return;if(dynamic!=null){dynamic.close();dynamic=null;} status("需要来源页面协助",reason); content.addView(button("重试",()->open(item,false)));content.addView(button("登录 / 加载后读取",()->login(item))); }
+            public void failure(ArticleFailure failure){
+                if(request!=generation)return;
+                if(!retriedReaderSession&&readingResumed&&!isFinishing()&&!isDestroyed()
+                        &&readerCacheEpoch==Repository.articleCacheEpoch()
+                        &&failure.canReacquireWeibo(item)){
+                    retriedReaderSession=true;
+                    closeDynamic();
+                    loadArticleAfterCache(item,request);
+                    return;
+                }
+                failure(failure.message);
+            }
+            public void failure(String reason){
+                if(request!=generation)return;
+                closeDynamic();
+                status("需要来源页面协助",reason);
+                content.addView(button("重试",()->open(item,false)));
+                content.addView(button("登录 / 加载后读取",()->login(item)));
+            }
+            private void closeDynamic(){if(dynamic!=null){dynamic.close();dynamic=null;}}
         };
     }
     private void renderSource(Item item,Document doc,WebView source){renderSource(item,doc,source,true);}
