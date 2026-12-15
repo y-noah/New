@@ -8,7 +8,7 @@ import android.widget.FrameLayout;
 import android.widget.ListView;
 import java.util.function.BooleanSupplier;
 
-/** Feed-only gestures; moving the toolbar never relays out the reading list. */
+/** Pull gestures are enabled per page; moving the toolbar never relays out the reading list. */
 final class FeedNavigationLayout extends FrameLayout {
     private final ListView list;
     private final View toolbar;
@@ -58,7 +58,7 @@ final class FeedNavigationLayout extends FrameLayout {
         switch(event.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
                 resetPull();downX=event.getX();downY=event.getY();
-                eligible=feed&&canRefresh.getAsBoolean()&&!list.canScrollVertically(-1)&&(!toolbarVisible()||downY>=toolbar.getHeight());break;
+                eligible=canRefresh.getAsBoolean()&&!list.canScrollVertically(-1)&&(!toolbarVisible()||downY>=toolbar.getHeight());break;
             case MotionEvent.ACTION_POINTER_DOWN:eligible=false;resetPull();break;
             case MotionEvent.ACTION_MOVE:
                 if(eligible){float x=event.getX()-downX,y=event.getY()-downY;
@@ -77,7 +77,7 @@ final class FeedNavigationLayout extends FrameLayout {
         switch(event.getActionMasked()){
             case MotionEvent.ACTION_MOVE:pull=Math.min(maximum,Math.max(0,(event.getY()-downY-slop)*0.5f));list.setTranslationY(pull);break;
             case MotionEvent.ACTION_UP:
-                boolean request=pull>=threshold&&feed&&canRefresh.getAsBoolean();resetPull();if(request)refresh.run();break;
+                boolean request=pull>=threshold&&canRefresh.getAsBoolean();resetPull();if(request)refresh.run();break;
             case MotionEvent.ACTION_CANCEL:case MotionEvent.ACTION_POINTER_DOWN:resetPull();break;
             default:break;
         }

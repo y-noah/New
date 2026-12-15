@@ -29,7 +29,8 @@ public final class MainActivity extends Activity {
     private Item previousTopicPost;
     private boolean readingResumed;
     private String readPresentedPage="";
-    private boolean retriedReaderSession;
+    private boolean retriedReader;
+    private long readerStartedAt;
     private long readerCacheEpoch;
     private ReadingHistory readingHistory;
     private boolean forceSourceRead;
@@ -89,6 +90,7 @@ public final class MainActivity extends Activity {
     private android.app.Dialog readerActions;
     private DynamicReader dynamic;
     private static final class ReadingState {
+        boolean retriedReader;long readerStartedAt,readerCacheEpoch;
         Item current; Document document; List<Item> history; int position; Set<String> expanded;ReadingViewport viewport;org.json.JSONObject historicalViewport;PendingArticle pending;DynamicReader pendingDynamic;ArticlePreloader promoted;ReaderImageOwner images;boolean primaryPending;int openingPosition=-1;
     }
     @Override public void onCreate(Bundle state) {
@@ -119,7 +121,10 @@ public final class MainActivity extends Activity {
         if(adopted!=null){preloader.close();preloader=adopted;}
         ReadingState retained=(ReadingState)getLastNonConfigurationInstance();
         if(current!=null)readerPrefetch.opening(current);
-        if(retained!=null)historicalViewport=retained.historicalViewport;
+        if(retained!=null){
+            historicalViewport=retained.historicalViewport;
+            readerStartedAt=retained.readerStartedAt;readerCacheEpoch=retained.readerCacheEpoch;retriedReader=retained.retriedReader;
+        }
         if(retained!=null&&retained.pending!=null&&!retained.pending.matches(retained.current)){retained.pending.close();retained.pending=null;}
         if(retained!=null&&retained.pendingDynamic!=null&&!retained.pendingDynamic.matches(retained.current)){retained.pendingDynamic.close();retained.pendingDynamic=null;}
         if(retained!=null&&retained.promoted!=null&&!retained.promoted.canRetainForeground(retained.current)){retained.promoted.close();retained.promoted=null;}
@@ -164,6 +169,7 @@ public final class MainActivity extends Activity {
     @Override public Object onRetainNonConfigurationInstance() {
         ReadingState state=new ReadingState();state.current=current;state.document=reading;
         state.historicalViewport=historicalViewport;
+        state.readerStartedAt=readerStartedAt;state.readerCacheEpoch=readerCacheEpoch;state.retriedReader=retriedReader;
         state.expanded=new HashSet<>(expanded);state.history=new ArrayList<>(history);state.position=readerWeb!=null?readerWeb.getScrollY():openPosition>=0?openPosition:scroll==null?0:scroll.getScrollY();state.primaryPending=primaryPending;state.openingPosition=openPosition;
         if(pendingArticle!=null){pendingArticle.detach();state.pending=pendingArticle;pendingArticle=null;}
         if(reading==null&&dynamic!=null){dynamic.detach();state.pendingDynamic=dynamic;dynamic=null;}
@@ -270,7 +276,7 @@ public final class MainActivity extends Activity {
 
         if(push&&current!=null) history.push(current);
         readerPrefetch.opening(item);current=item; reading=null;openBodyOrigin="source";videoFallbackRequested=false; generation++; final int request=generation;
-        retriedReaderSession=false;readerCacheEpoch=Repository.articleCacheEpoch();
+        retriedReader=false;readerStartedAt=android.os.SystemClock.elapsedRealtime();readerCacheEpoch=Repository.articleCacheEpoch();
         boolean bypassCache=forceSourceRead;forceSourceRead=false;
         String preparedToken=getIntent().getStringExtra("prepared_topic");getIntent().removeExtra("prepared_topic");
         Document prepared=bypassCache?null:PreparedTopicHandoff.take(preparedToken,item,this);
@@ -301,6 +307,12 @@ public final class MainActivity extends Activity {
                 ?TopicBundle.firstPost(cached):cached;
     }
     private boolean usableBody(Item item,Document doc){return doc.canPresent()&&ArticleVersion.selected(item,doc)&&ArticleSession.contentCurrent(doc)&&(discoveryCandidate==null||ArticleVersion.readableCached(item,doc,System.currentTimeMillis(),repo.offline()));}
+    private boolean retryReader(ArticleFailure failure,long waited){
+        if(!readingResumed||isFinishing()||isDestroyed()||readerCacheEpoch!=Repository.articleCacheEpoch()
+                ||!failure.retryForeground(waited,System.currentTimeMillis(),retriedReader))return false;
+        retriedReader=true;
+        return true;
+    }
     private Repository.Result<Document> promotedResult(Item item,int request){return new Repository.Result<Document>(){
         public void success(Document doc){if(request==generation){openBodyOrigin="in_flight";renderSource(item,doc,!doc.filteredVideo&&(doc.hasContent()||doc.unsupportedVideo||doc.filteredVideos>0)?preloader.takeSource():null,false);}}
         public void failure(String why){if(request==generation){status("暂时没读到正文",why);content.addView(button("重试",()->open(item,false)));content.addView(button("来源 / 登录",()->login(item)));}}
@@ -308,7 +320,7 @@ public final class MainActivity extends Activity {
             if(request!=generation)return;
             // Give a nearly expired prefetch a fresh attempt when it fails soon
             // after a tap. A slow foreground failure already used that opportunity.
-            if(readingResumed&&!isFinishing()&&!isDestroyed()&&failure.retryAfterPromotion(preloader.foregroundWaitMillis(),System.currentTimeMillis()))loadArticleAfterCache(item,request);
+            if(retryReader(failure,preloader.foregroundWaitMillis()))loadArticleAfterCache(item,request);
             else failure(failure.message);
         }
     };}
@@ -349,11 +361,8 @@ public final class MainActivity extends Activity {
             }
             public void failure(ArticleFailure failure){
                 if(request!=generation)return;
-                if(!retriedReaderSession&&readingResumed&&!isFinishing()&&!isDestroyed()
-                        &&readerCacheEpoch==Repository.articleCacheEpoch()
-                        &&failure.kind==ArticleFailure.Kind.SESSION_CHANGED){
-                    retriedReaderSession=true;
-                    android.util.Log.d("NewReaderOpen","fresh session retry source="+item.source.name());
+                if(retryReader(failure,android.os.SystemClock.elapsedRealtime()-readerStartedAt)){
+                    android.util.Log.d("NewReaderOpen","foreground retry source="+item.source.name()+" kind="+failure.kind);
                     closeDynamic();
                     loadArticleAfterCache(item,request);
                     return;

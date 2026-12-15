@@ -7,8 +7,8 @@ import static app.New.Models.*;
 
 public class AdditionalSourcesTest {
     @Test public void discontinuedSourcesAreAbsentFromConfiguration(){
-        assertEquals(19,Source.values().length);
-        assertFalse(Arrays.stream(Source.values()).anyMatch(source->Set.of("DOUYIN","XHS","BILIBILI").contains(source.name())));
+        assertEquals(15,Source.values().length);
+        assertFalse(Arrays.stream(Source.values()).anyMatch(source->Set.of("DOUYIN","XHS","BILIBILI","HK01_FINANCE","AASTOCKS","QBITAI","LEIPHONE_AI").contains(source.name())));
     }
     @Test public void ifanrListUsesObservedArticleContainersAndSkipsForeignDuplicates()throws Exception{
         List<Item> rows=SourceParser.list(Source.IFANR,"<div class='article-info'><h3><a href='/123'>新文章</a><a href='/123'>重复文章</a><a href='https://evil.test/124'>外站</a></h3></div><nav><a href='/125'>导航</a></nav><a class='js-title-transform' href='/126' title='第二篇'>摘要</a>");

@@ -436,7 +436,7 @@ final class DiscoveryController implements AutoCloseable {
             public void onSourceChanged(Source source){readSources();viewport(viewport);}
             public void onBrowserStarting(Source source){pausePreload();}
             public void onSnapshotCommitted(Source source){main.removeCallbacks(partialSupply);main.postDelayed(partialSupply,250);}
-            public void onFinished(){main.removeCallbacks(partialSupply);loading=false;state();finishCollectedSupply();viewport(viewport);}
+            public void onFinished(){main.removeCallbacks(partialSupply);loading=false;state();finishCollectedSupply();viewport(viewport);if(!autoStarted&&autoRefresh)readSources();}
             public void onStorageFailure(){listener.error("本机存储暂不可用，已显示的内容保留");}
         };
         collector=transport==null?new HotSourceCollector(activity,store,storage,collectionListener):new HotSourceCollector(store,storage,collectionListener,transport);
@@ -840,7 +840,7 @@ final class DiscoveryController implements AutoCloseable {
         if(ready){readSources();work(()->store.version("sources"),version->{if(version!=visibleSourceVersion)prepare(false);});}
     }
     private void maybeStart(){
-        if(ReaderStartup.pending()||!ready||!foreground||autoStarted||!autoRefresh||states.isEmpty())return;autoStarted=true;
+        if(ReaderStartup.pending()||!ready||!foreground||loading||autoStarted||!autoRefresh||states.isEmpty())return;autoStarted=true;
         long now=System.currentTimeMillis();List<Source> stale=new ArrayList<>();
         for(Source source:HotSourceCatalog.HOT){JSONObject s=states.get(source);if(s!=null&&s.optBoolean("enabled")&&s.optLong("lastSuccessAt")<now-FeedReserve.UPDATE_MS&&s.optLong("retryAt")<=now)stale.add(source);}
         if(!stale.isEmpty())refresh(stale);
@@ -863,10 +863,16 @@ final class DiscoveryController implements AutoCloseable {
             catch(RuntimeException unavailable){return null;}
         },value->{if(value==null)result.accept(null,null);else result.accept(value.first,value.second);});
     }
+    boolean refreshSourceHot(Source source,Runnable onComplete){
+        if(closed||!ready||!foreground||!HotSourceCatalog.eligible(source))return false;
+        cacheAction();pausePreload();loading=true;state();
+        collector.prioritize(source,onComplete);
+        return true;
+    }
     void refreshSourceHotIfStale(Source source,JSONObject state){
         long now=System.currentTimeMillis();
-        if(autoRefresh&&!loading&&state.optBoolean("enabled")&&state.optLong("retryAt")<=now
-                &&state.optLong("lastSuccessAt")<now-FeedReserve.UPDATE_MS)refresh(Collections.singletonList(source));
+        if(autoRefresh&&state.optBoolean("enabled")&&state.optLong("retryAt")<=now
+                &&state.optLong("lastSuccessAt")<now-FeedReserve.UPDATE_MS)refreshSourceHot(source,null);
     }
     void readSources(){work(()->{Map<Source,JSONObject> result=new EnumMap<>(Source.class);for(Source source:HotSourceCatalog.HOT)result.put(source,store.sourceState(source));return result;},value->{states=value;listener.sources(value);maybeStart();});}
     void enable(Source source,boolean enabled){pausePreload();collector.cancel();loading=false;feedGeneration++;pending=0;work(()->{store.enable(source,enabled);return null;},ignored->{readSources();prepare(true);if(enabled)refresh(Collections.singletonList(source));});}

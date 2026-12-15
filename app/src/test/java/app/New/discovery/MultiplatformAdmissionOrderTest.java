@@ -27,7 +27,7 @@ public class MultiplatformAdmissionOrderTest {
         List<FeedStore.Row> available=new ArrayList<>();
         Set<String> cached=new HashSet<>();
         List<Source> platforms=HotSourceCatalog.HOT;
-        assertEquals(17,platforms.size());
+        assertEquals(13,platforms.size());
         List<FeedStore.Row> warm=new ArrayList<>();
         for(Source source:platforms){
             int count=source==Source.V2EX?90:source==Source.WEIBO?36:8;

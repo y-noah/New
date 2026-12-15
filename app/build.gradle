@@ -6,8 +6,8 @@ android {
         applicationId 'app.New'
         minSdk 26
         targetSdk 36
-        versionCode 89
-        versionName '1.0.40'
+        versionCode 90
+        versionName '1.0.41'
         testInstrumentationRunner 'app.New.FiveSourceInstrumentation'
     }
     signingConfigs {

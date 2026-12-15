@@ -22,7 +22,7 @@ public final class HotSourceCollector implements AutoCloseable {
     private static final class Job {
         final Source source;final boolean browser;
         volatile boolean cancelled;volatile long revision=-1;
-        boolean settled;Request request;
+        boolean settled;Request request;Runnable onComplete;
         Job(Source source,boolean browser){this.source=source;this.browser=browser;}
     }
     private final FeedStore store;
@@ -56,6 +56,21 @@ public final class HotSourceCollector implements AutoCloseable {
         ui();if(closed)return;cancel();running=true;
         for(Source source:new LinkedHashSet<>(sources))if(HotSourceCatalog.eligible(source))pending.add(new Job(source,false));
         drain();
+    }
+    /** Reuse an active request, or put the visible board next without cancelling other sources. */
+    void prioritize(Source source,Runnable onComplete){
+        ui();if(closed||!HotSourceCatalog.eligible(source))return;
+        Job job=jobs.get(source);
+        if(job==null){
+            for(Iterator<Job> it=pending.iterator();it.hasNext();){
+                Job queued=it.next();
+                if(queued.source==source){job=queued;it.remove();break;}
+            }
+            if(job==null)job=new Job(source,false);
+            pending.addFirst(job);
+        }
+        if(onComplete!=null)job.onComplete=onComplete;
+        running=true;drain();
     }
     private boolean current(Job job){return !closed&&!job.cancelled&&jobs.get(job.source)==job;}
     /** A free source slot permits one serial speculative pipeline. Queued
@@ -128,7 +143,7 @@ public final class HotSourceCollector implements AutoCloseable {
     private boolean browserFallback(Job job,int status,long retryAt){
         if(job.browser||!transport.browserFallback(job.source)||status==429||retryAt>System.currentTimeMillis()||transport.offline())return false;
         jobs.remove(job.source);
-        Job fallback=new Job(job.source,true);fallback.revision=job.revision;pending.addLast(fallback);
+        Job fallback=new Job(job.source,true);fallback.revision=job.revision;fallback.onComplete=job.onComplete;pending.addLast(fallback);
         if(job.request!=null)job.request.close();
         drain();return true;
     }
@@ -142,7 +157,9 @@ public final class HotSourceCollector implements AutoCloseable {
         });
     }
     private void finished(Job job){
-        if(!current(job))return;jobs.remove(job.source);if(job.request!=null)job.request.close();drain();
+        if(!current(job))return;jobs.remove(job.source);if(job.request!=null)job.request.close();
+        if(job.onComplete!=null)job.onComplete.run();
+        drain();
     }
     /** One explicit browser retry, subject to the same disabled/limit checks. */
     public void retryInBrowser(Source source){

@@ -17,12 +17,20 @@ public class ArticleFailureTest {
     }
     @Test public void retriesAnEarlyPromotedFailureWithoutRepeatingASlowForegroundRequest(){
         ArticleFailure transientFailure=ArticleFailure.from(new java.net.SocketTimeoutException());
-        assertTrue(transientFailure.retryAfterPromotion(4_999,10_000));
-        assertFalse(transientFailure.retryAfterPromotion(5_000,10_000));
-        assertFalse(transientFailure.retryAfterPromotion(25_000,30_000));
-        assertTrue(ArticleFailure.session().retryAfterPromotion(25_000,30_000));
-        assertFalse(ArticleFailure.http("retry later",503,40_000).retryAfterPromotion(0,30_000));
-        assertFalse(ArticleFailure.http("forbidden",403,0).retryAfterPromotion(0,30_000));
+        assertTrue(transientFailure.retryForeground(4_999,10_000,false));
+        assertFalse(transientFailure.retryForeground(5_000,10_000,false));
+        assertFalse(transientFailure.retryForeground(25_000,30_000,false));
+        assertTrue(ArticleFailure.session().retryForeground(25_000,30_000,false));
+        assertFalse(ArticleFailure.http("retry later",503,40_000).retryForeground(0,30_000,false));
+        assertFalse(ArticleFailure.http("forbidden",403,0).retryForeground(0,30_000,false));
+    }
+    @Test public void foregroundRetryIsBoundedAcrossPromotedAndDirectReads(){
+        ArticleFailure reset=ArticleFailure.from(new java.net.SocketException("reset"));
+        assertTrue(reset.retryForeground(100,10_000,false));
+        assertFalse(reset.retryForeground(100,10_000,true));
+        assertFalse(ArticleFailure.session().retryForeground(100,10_000,true));
+        for(int status:new int[]{401,403,404,410,429})
+            assertFalse(ArticleFailure.http("denied",status,0).retryForeground(100,10_000,false));
     }
     @Test public void networkInterruptionCanRetryButCertificateAndPermissionFailuresCannot(){
         assertTrue(ArticleFailure.from(new java.net.SocketTimeoutException()).retryable());

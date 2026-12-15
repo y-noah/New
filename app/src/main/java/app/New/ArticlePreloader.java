@@ -191,7 +191,7 @@ final class ArticlePreloader implements AutoCloseable {
             public void success(Document doc){
                 if(!valid(request))return;
                 // Repository.article has already saved this session-checked acquisition.
-                if(SourceSession.nativeDocumentReady(item.source,doc)&&!doc.loginRequired&&!doc.sourceUnavailable)complete(item,doc,false);
+                if(SourceSession.nativeDocumentReady(item.source,doc))complete(item,doc,false);
                 else{loadDynamic(item,request);if(dynamic!=null)dynamic.confirmWeiboGate(doc);}
             }
             public void failure(String why){if(valid(request))loadDynamic(item,request);}

@@ -17,7 +17,7 @@ final class SourceBalanceStoreProbe {
                 store.enable(Source.TIEBA,true);store.enable(Source.HUPU,false);store.enable(Source.WEIBO,false);
             }
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
-                check(store.getWritableDatabase().getVersion()==17&&store.sourceState(Source.NYT).getBoolean("enabled"),"NYT is enabled by default");
+                check(store.getWritableDatabase().getVersion()==18&&store.sourceState(Source.NYT).getBoolean("enabled"),"NYT is enabled by default");
                 check(!store.sourceState(Source.WEIBO).getBoolean("enabled")&&!store.sourceState(Source.HUPU).getBoolean("enabled")&&store.sourceState(Source.TIEBA).getBoolean("enabled"),"source choices survive reopening");
                 long now=System.currentTimeMillis();HotCandidate topic=new HotCandidate(Source.TIEBA,"https://tieba.baidu.com/p/1234567890","中文文字主题","","",false,1,null,now);
                 store.ensureCandidatePolicy();long revision=store.beginRefresh(Source.TIEBA);store.upsertSnapshot(Source.TIEBA,revision,List.of(topic),now);

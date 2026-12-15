@@ -230,7 +230,7 @@ public final class DynamicReader {
                         topicChoices=java.util.List.copyOf(doc.related);topicSelectedAt=System.currentTimeMillis();topicPostSession=ArticleDiskCache.session(target.url);topicPostUrl=target.url;
                         attempts=0;navigating(target.url);web.loadUrl(target.url);return;
                     }
-                    if(attempts>=2){fail(doc!=null&&doc.loginRequired?"来源要求登录后才能读取该话题。":"话题当前没有可读取的图文帖子，可在来源页确认后重试。");return;}
+                    if(ReadNavigation.topicExhausted(attempts)){fail(doc!=null&&doc.loginRequired?"来源要求登录后才能读取该话题。":"话题当前没有可读取的图文帖子，可在来源页确认后重试。");return;}
                 }
                 if(doc!=null){
                     if(attempts>=5&&snapshot.equals(lastSnapshot)&&!doc.canPresent()&&retrySession(true))return;
@@ -238,7 +238,7 @@ public final class DynamicReader {
                         boolean stable=snapshot.equals(lastSnapshot);
                         best=doc;
                         // A login mask may precede the asynchronous session/reply response.
-                        if(attempts>=2&&stable&&(!doc.loginRequired||attempts>=5)) { finish(doc); return; }
+                        if(ReadNavigation.settled(doc,attempts,stable)) { finish(doc); return; }
                     }
                 }
                 // An empty/failed snapshot breaks consecutiveness too.

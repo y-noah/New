@@ -18,7 +18,6 @@ public enum ContentCategory {
     public static ContentCategory parse(String value){try{return valueOf(value);}catch(Exception ignored){return ALL;}}
     public static ContentCategory of(HotCandidate candidate){return of(candidate.source,candidate.sourceTag);}
     public static ContentCategory of(Source source,String tag){
-        if(source==Source.AASTOCKS||source==Source.HK01_FINANCE)return parse(tag);
         if(source==Source.THEPAPER){
             // These are exact source-owned columns verified against the public
             // hotNews nodeInfo, not title keywords or a platform-wide category.

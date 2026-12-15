@@ -214,7 +214,7 @@ public final class FeedStoreInstrumentation extends Instrumentation {
                 try(android.database.Cursor count=store.getWritableDatabase().rawQuery("SELECT COUNT(*) FROM snapshots",null)){count.moveToFirst();check(count.getInt(0)<=3,"pinned feed and pending updates remain within three snapshots");}
             }
             try(FeedStore store=new FeedStore(getTargetContext(),database)){
-                check(store.getWritableDatabase().getVersion()==17&&store.sourceState(Models.Source.ZHIHU).getLong("retryAt")==0,"current schema opens with retry, expiry, rerank cache and source provenance");
+                check(store.getWritableDatabase().getVersion()==18&&store.sourceState(Models.Source.ZHIHU).getLong("retryAt")==0,"current schema opens with retry, expiry, rerank cache and source provenance");
                 check(store.candidates(100,0).size()==1&&store.readSnapshot(snapshot,50,0).size()==1,"reopening preserves live candidates and the active frozen feed");
                 store.clearDerivedCache();
                 check(store.candidates(100,0).isEmpty()&&store.latestSnapshot()==0,"clear derived cache removes candidates and snapshots");

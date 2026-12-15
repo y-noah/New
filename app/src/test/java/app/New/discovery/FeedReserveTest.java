@@ -26,7 +26,7 @@ public class FeedReserveTest {
     }
     @Test public void readyItemsAdvanceWithoutTakingSlotsFromAnUnderrepresentedSource(){
         List<FeedStore.Row> news=pool(3);
-        HotCandidate finance=new HotCandidate(Source.AASTOCKS,"https://www.aastocks.com/finance","大陆楼市数据",
+        HotCandidate finance=new HotCandidate(Source.CLS,"https://www.cls.cn/detail/12345","大陆楼市数据",
             "","",false,1,null,1000);
         FeedStore.Row financeRow=new FeedStore.Row(finance.id,finance,"");
         List<FeedStore.Row> plan=List.of(news.get(0),financeRow,news.get(1),news.get(2));

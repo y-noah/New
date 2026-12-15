@@ -15,7 +15,7 @@ import java.util.*;
  * Source commits and feed snapshots are transactions with stale-result checks.
  */
 public final class FeedStore extends SQLiteOpenHelper {
-    private static final int DATABASE_VERSION=17;
+    private static final int DATABASE_VERSION=18;
     public static final String DATABASE="personalized-hot-topics-v1.db";
     public static final long BODY_LANGUAGE_TTL=10*60_000L;
     public static final long VIDEO_EVIDENCE_TTL=7L*24*60*60*1000;
@@ -38,7 +38,19 @@ public final class FeedStore extends SQLiteOpenHelper {
         }
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
-        if(oldVersion!=16||newVersion!=17)throw new IllegalStateException("Explicit data migration required");
+        if(oldVersion<16||oldVersion>17||newVersion!=18)throw new IllegalStateException("Explicit data migration required");
+        if(oldVersion==16)removeRetiredPreferences(db);
+        // A snapshot can contain several sources in one serialized row.
+        db.execSQL("DELETE FROM snapshots");
+        db.execSQL("DELETE FROM meta WHERE key='active_snapshot'");
+        for(String id:List.of("AASTOCKS","HK01_FINANCE","QBITAI","LEIPHONE_AI")){
+            db.delete("candidates","source=?",new String[]{id});
+            db.delete("sources","id=?",new String[]{id});
+            db.delete("meta","key=?",new String[]{SOURCE_SHOWN_TURN+id});
+        }
+        bump(db,"sources");
+    }
+    private static void removeRetiredPreferences(SQLiteDatabase db){
         db.execSQL("DROP TABLE snapshot_rows");
         db.execSQL("DROP TABLE snapshots");
         createSnapshots(db);

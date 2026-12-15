@@ -5,6 +5,21 @@ import static org.junit.Assert.*;
 
 public class ReadNavigationTest {
     private static final String OLD="https://s.weibo.com/weibo?q=test",NEXT="https://m.weibo.cn/search?containerid=test";
+    @Test public void emptyTopicAndUnavailableShellCanHydrateAfterSecondSnapshot(){
+        Models.Document shell=new Models.Document();shell.sourceUnavailable=true;
+        for(int sample=1;sample<5;sample++){
+            assertFalse(ReadNavigation.topicExhausted(sample));
+            assertFalse(ReadNavigation.settled(shell,sample,true));
+        }
+        assertTrue(ReadNavigation.topicExhausted(5));
+        assertTrue(ReadNavigation.settled(shell,5,true));
+        assertFalse(ReadNavigation.settled(shell,5,false));
+        shell.sourceUnavailable=false;shell.loginRequired=true;
+        assertFalse(ReadNavigation.settled(shell,2,true));
+        shell.loginRequired=false;shell.blocks.add(new Models.Block("text","正文"));
+        assertFalse(ReadNavigation.settled(shell,1,true));
+        assertTrue(ReadNavigation.settled(shell,2,true));
+    }
     @Test public void upgradeRejectsOldFinishWithNullOrOldCommittedAddress(){
         ReadNavigation gate=new ReadNavigation();gate.begin(NEXT);
         assertFalse(gate.ready(OLD,null));assertFalse(gate.ready(OLD,OLD));assertTrue(gate.pending());

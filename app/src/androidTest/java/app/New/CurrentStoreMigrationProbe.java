@@ -44,6 +44,8 @@ final class CurrentStoreMigrationProbe {
                     db.execSQL("CREATE TABLE "+table+" (payload TEXT)");
                     db.execSQL("INSERT INTO "+table+" VALUES ('retired fixture')");
                 }
+                db.execSQL("INSERT INTO sources(id) VALUES ('QBITAI')");
+                db.execSQL("INSERT INTO candidates VALUES ('obsolete','QBITAI','{}','',0,0,1,1)");
                 db.setVersion(16);
             }
             try(FeedStore reopened=new FeedStore(test.getTargetContext(),name)){
@@ -52,12 +54,13 @@ final class CurrentStoreMigrationProbe {
                     if(count(db,"SELECT count(*) FROM sqlite_master WHERE name=?",table)!=0)
                         throw new IllegalStateException("Retired table survived: "+table);
                 }
-                if(db.getVersion()!=17||reopened.recommendationPages()!=5||reopened.activeSnapshot()!=0
+                if(count(db,"SELECT count(*) FROM sources WHERE id='QBITAI'")!=0||count(db,"SELECT count(*) FROM candidates WHERE id='obsolete'")!=0
+                        ||db.getVersion()!=18||reopened.recommendationPages()!=5||reopened.activeSnapshot()!=0
                         ||!reopened.currentCandidate(article)||!new ArticleReadHistory(test.getTargetContext(),name).seen(article)
                         ||count(db,"SELECT count(*) FROM feed_exposure WHERE read_at>0")!=1){
                     throw new IllegalStateException("Migration did not retain active source metadata, settings and read facts");
                 }
-                result.putString("stream","PASS v16 → v17 removes retired ranking and preference data; preserves sources, settings and read facts\n");
+                result.putString("stream","PASS v16 → v18 removes retired ranking and preference data; preserves sources, settings and read facts\n");
                 status=Activity.RESULT_OK;
             }
         }catch(Throwable failure){

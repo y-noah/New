@@ -8,6 +8,18 @@ public class ExpandedSourcesTest {
         String html="<div class='category-wrap_x'><span class='index_x'>置顶</span><a href='https://www.baidu.com/s?wd=top'><span class='c-single-text-ellipsis'>置顶</span></a></div><div class='category-wrap_x'><span class='index_x'>1</span><a href='https://www.baidu.com/s?wd=one'><span class='c-single-text-ellipsis'>真实热搜</span></a><span class='hot-index_x'>10000</span></div>";
         List<Item> rows=SourceParser.list(Source.BAIDU,html);assertEquals(1,rows.size());assertEquals("真实热搜",rows.get(0).title);assertTrue(rows.get(0).detail.contains("10000"));
     }
+    @Test public void baiduRankBodyKeepsOnlyNumberedTitlesAndNumericHeat()throws Exception{
+        String html="<a data-rank-body='1' href='https://www.baidu.com/s?wd=top'><span data-rank-title-text>置顶</span></a>"
+            +"<a data-rank-body='1' href='https://www.baidu.com/s?wd=one&amp;sa=fyb_news'>"
+            +"<span data-rank-badge='1' data-rank='1'>1</span><span data-rank-title-text='1'>今日头条</span><span>热</span>"
+            +"<span data-rank-desc>简介</span><div data-rank-count='1'><div class='count-num_x'>780.85万</div><div>热搜指数</div></div></a>"
+            +"<a data-rank-body href='https://evil.test/s?wd=fake'><span data-rank-badge data-rank='2'>2</span><span data-rank-title-text>假冒</span></a>"
+            +"<a data-rank-body href='https://www.baidu.com/s?wd=three'><span data-rank-badge data-rank='3'></span><span data-rank-title-text>第三条新闻</span></a>";
+        List<Item> rows=SourceParser.list(Source.BAIDU,html);
+        assertEquals(2,rows.size());assertEquals("今日头条",rows.get(0).title);
+        assertEquals("780.85万 热搜指数",rows.get(0).detail);assertEquals("热搜 #3",rows.get(1).detail);
+        assertEquals("https://www.baidu.com/s?wd=one&sa=fyb_news",rows.get(0).url);
+    }
     @Test public void tiebaTopicIsNotMistakenForOnePost()throws Exception{
         List<Item> rows=SourceParser.list(Source.TIEBA,"<a href='/hottopic/browse/hottopic?topic_id=12&topic_name=%E7%83%AD%E8%AE%AE'>4 热议</a><a href='/f?kw=abc'>吧</a>");assertEquals(1,rows.size());assertEquals("热议",rows.get(0).title);assertTrue(rows.get(0).url.contains("topic_id=12"));assertTrue(rows.get(0).source.webReading());
     }

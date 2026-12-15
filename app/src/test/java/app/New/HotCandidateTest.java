@@ -5,6 +5,11 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HotCandidateTest {
+    @Test public void futurePublicationDoesNotMakeAnOldFeedLookNew(){
+        HotCandidate item=new HotCandidate(app.New.Models.Source.INFOQ,"https://www.infoq.cn/article/demo","技术文章","","",false,1,28_800_000L,1000);
+        assertNull(item.publishedAt);
+        assertEquals(1000,item.observedAt);
+    }
     @Test public void cacheIdentityKeepsPublishedSha256Vectors(){
         assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",HotCandidate.hash(""));
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",HotCandidate.hash("abc"));

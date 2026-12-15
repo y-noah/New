@@ -13,6 +13,7 @@ public class HupuDiscussionTest {
         String html="<script id='__NEXT_DATA__' type='application/json'>"+next+"</script>";
         Document blocked=SourceParser.article(Source.HUPU,html,URL);
         assertTrue(HupuDiscussion.accessDenied(blocked));
+        assertTrue(ReadNavigation.settled(blocked,2,true));
         assertFalse(blocked.hasContent());
         assertTrue(SourceSession.nativeDocumentReady(Source.HUPU,blocked));
         Document mismatch=SourceParser.article(Source.HUPU,html,"https://bbs.hupu.com/124.html");

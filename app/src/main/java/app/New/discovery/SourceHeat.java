@@ -11,8 +11,7 @@ public final class SourceHeat {
     public static double strength(HotCandidate item){
         switch(item.source){
             case ZHIHU:case WEIBO:case HUPU:case CLS:case V2EX:case SOLIDOT:case ITHOME:
-            case AASTOCKS:case HK01_FINANCE:
-            case THEPAPER:case BBC:case NYT:case BAIDU:case TIEBA:case QBITAI:
+            case THEPAPER:case BBC:case NYT:case BAIDU:case TIEBA:
                 return Math.log(2)/Math.log(item.sourceRank+1.0);
             default:return 0; // Newest-first feeds are not popularity measurements.
         }

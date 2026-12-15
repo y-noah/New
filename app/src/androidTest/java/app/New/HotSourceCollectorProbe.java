@@ -57,13 +57,20 @@ final class HotSourceCollectorProbe {
             }));
             ui(()->collector.refresh(Arrays.asList(Source.ZHIHU,Source.WEIBO,Source.HUPU,Source.CLS,Source.V2EX,Source.ZHIHU,Source.IFANR)));
             await(()->calls.size()==3);check.accept(peak==3,"collector starts at most three independent sources");
+            AtomicInteger boardResults=new AtomicInteger();
+            ui(()->{
+                collector.prioritize(Source.V2EX,boardResults::incrementAndGet);
+                collector.prioritize(Source.WEIBO,boardResults::incrementAndGet);
+            });
+            check.accept(calls.size()==3&&calls.stream().noneMatch(f->f.closed),"opening a board preserves the active home requests");
             Fetch first=calls.get(0);
             ui(()->first.result.failure("offline"));await(()->calls.size()==4);
+            check.accept(last().source==Source.V2EX,"visible board advances ahead of pending background requests");
             check.accept(title().equals("保留旧话题")&&db(()->store.sourceState(Source.ZHIHU).getLong("lastSuccessAt"))==100,"collector failure preserves successful contents and timestamp");
             ui(()->{Fetch f=calls.get(1);f.result.success(rows(f.source,"新的中文话题"));f.result.failure("duplicate callback");});
             await(()->calls.size()==5);
             ui(()->{for(int n=2;n<5;n++){Fetch f=calls.get(n);f.result.success(rows(f.source,"新的中文话题"));}});
-            await(()->finished.get()==1);check.accept(peak==3&&calls.size()==5&&errors.get()==0,"all five finish independently; duplicate and non-hot sources excluded");
+            await(()->finished.get()==1);check.accept(boardResults.get()==2,"queued and running boards each deliver one manual completion");check.accept(peak==3&&calls.size()==5&&errors.get()==0,"all five finish independently; duplicate and non-hot sources excluded");
             check.accept(db(()->store.sourceState(Source.WEIBO).getString("status")).equals("READY"),"duplicate failure cannot overwrite successful source");
             check.accept(db(()->store.candidates(100,0).stream().anyMatch(item->item.source==Source.WEIBO&&"新的中文话题".equals(item.title)))
                     &&originalBoards.equals(legacy.getAll()),"successful source is available in SQLite without rewriting legacy boards");
@@ -118,6 +125,10 @@ final class HotSourceCollectorProbe {
             check.accept(languageRows.size()==1&&languageRows.get(0).title.equals("GPT-5")&&languageRows.get(0).snippet.contains("中文"),"collector retains short brand headings supported by Chinese summaries and excludes foreign headings");
             check.accept(CandidateOrder.arrange(languageRows,false).size()==1,"collector and ranking apply the same Chinese metadata eligibility");
 
+            int prior=calls.size(),done=finished.get();
+            ui(()->collector.prioritize(Source.WEIBO,boardResults::incrementAndGet));await(()->calls.size()==prior+1);
+            ui(()->last().result.failure("offline"));await(()->finished.get()==done+1);
+            check.accept(boardResults.get()==3&&db(()->store.sourceState(Source.WEIBO).getString("status")).equals("OFFLINE"),"standalone refresh also notifies failure after writing the status");
             CountDownLatch closing=blockStorage();int doneBefore=finished.get(),callsBefore=calls.size();
             ui(()->{collector.refresh(Collections.singletonList(Source.CLS));collector.close();});
             storage.execute(store::close);storage.shutdown();closing.countDown();

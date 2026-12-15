@@ -14,11 +14,16 @@ final class AdditionalSources {
         if(source==Source.TIEBA&&trimmed.startsWith("{"))return TiebaHotBoard.parse(trimmed);
         org.jsoup.nodes.Document doc=Jsoup.parse(raw,source.boardPage());
         if(source==Source.BAIDU){
-            for(Element row:doc.select("div[class*=category-wrap_]")){
-                Element rank=row.selectFirst("[class*=index_]");Element title=row.selectFirst("[class*=c-single-text-ellipsis]");
-                if(rank==null||!rank.text().matches("[1-9]\\d*")||title==null)continue;
-                Element a=title.closest("a[href]");Element heat=row.selectFirst("[class*=hot-index_]");
-                if(a!=null)add(out,source,title.text(),a.attr("href"),heat==null?"热搜 #"+rank.text():heat.text()+" 热搜指数",false);
+            for(Element row:doc.select("a[data-rank-body][href],div[class*=category-wrap_]")){
+                boolean current=row.hasAttr("data-rank-body");
+                Element badge=row.selectFirst(current?"[data-rank-badge][data-rank]":"[class*=index_]");
+                Element title=row.selectFirst(current?"[data-rank-title-text]":"[class*=c-single-text-ellipsis]");
+                if(badge==null||title==null)continue;
+                String rank=current?badge.attr("data-rank"):badge.text();
+                if(!rank.matches("[1-9]\\d*"))continue;
+                Element a=current?row:title.closest("a[href]");
+                Element heat=row.selectFirst(current?"[data-rank-count] [class*=count-num_]":"[class*=hot-index_]");
+                if(a!=null)add(out,source,title.text(),a.attr("href"),heat==null||heat.text().isEmpty()?"热搜 #"+rank:heat.text()+" 热搜指数",false);
             }
         }else if(source==Source.TIEBA){
             for(Element a:doc.select("a[href*=/hottopic/browse/hottopic?]")){

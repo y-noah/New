@@ -24,8 +24,8 @@ final class ArticleFailure {
         return unknown(message);
     }
     boolean retryable(){return kind==Kind.TRANSIENT;}
-    boolean retryAfterPromotion(long foregroundWaitMillis,long now){
-        return retryAt<=now&&(kind==Kind.SESSION_CHANGED||retryable()&&foregroundWaitMillis<EARLY_FOREGROUND_FAILURE_MS);
+    boolean retryForeground(long foregroundWaitMillis,long now,boolean retried){
+        return !retried&&retryAt<=now&&(kind==Kind.SESSION_CHANGED||retryable()&&foregroundWaitMillis>=0&&foregroundWaitMillis<EARLY_FOREGROUND_FAILURE_MS);
     }
     private boolean nytTransportFailure(Models.Source source){return source==Models.Source.NYT&&kind==Kind.TRANSIENT&&httpStatus==0;}
     boolean mayFallbackFromNative(Models.Source source){return !nytTransportFailure(source)&&mayFallback();}

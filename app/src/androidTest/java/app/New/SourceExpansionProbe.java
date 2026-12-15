@@ -13,7 +13,7 @@ final class SourceExpansionProbe {
         try{
             try(FeedStore store=new FeedStore(test.getTargetContext(),name)){
                 for(Source source:List.of(Source.ITHOME,Source.THEPAPER,Source.BBC,Source.SOLIDOT,
-                        Source.INFOQ,Source.QBITAI,Source.LEIPHONE_AI,Source.AASTOCKS,Source.HK01_FINANCE)){
+                        Source.INFOQ)){
                     check.accept(store.sourceState(source).getBoolean("enabled"),source.name()+" starts enabled");
                 }
                 store.enable(Source.WEIBO,false);

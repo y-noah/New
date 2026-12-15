@@ -203,7 +203,6 @@ final class LiveCacheOpenRoundsProbe {
                 .put("advanced",advanced).put("reason",advanced?observation.getString("reason"):"refresh_did_not_advance");
             rounds.put(result);emit("ROUND "+result);
         }
-        if(!tested.containsAll(List.of(Source.AASTOCKS,Source.HK01_FINANCE))){failures++;emit("ERROR Missing cache-open coverage for a new finance source.");}
         emit("SUMMARY rounds="+rounds.length()+" distinct="+sampled.size()+" sources="+tested+" failures="+failures);
     }
     void run(){String database="test-ui-live-open-rounds-"+UUID.randomUUID()+".db";Application app=(Application)test.getTargetContext().getApplicationContext();

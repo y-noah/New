@@ -12,5 +12,12 @@ final class ReadNavigation {
         if(pending()&&!pending.equals(callback))return false;
         pending="";return true;
     }
+    // A ready DOM can still be an empty topic shell while scripts fetch its posts.
+    // Real bodies and confirmed permission denials do not need the extra wait.
+    static boolean settled(Models.Document doc,int samples,boolean stable){
+        if(!stable||samples<2)return false;
+        return samples>=5||!doc.loginRequired&&(!doc.sourceUnavailable||HupuDiscussion.accessDenied(doc));
+    }
+    static boolean topicExhausted(int samples){return samples>=5;}
     boolean current(long observed){return !pending()&&revision==observed;}
 }

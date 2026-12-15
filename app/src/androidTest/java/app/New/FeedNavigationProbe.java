@@ -48,7 +48,10 @@ final class FeedNavigationProbe {
             top();gesture(80,100,0,220,true);ui(()->check(refreshes==1,"cancelled pull does not refresh"));
             top();gesture(60,100,200,35,false);ui(()->check(refreshes==1,"horizontal drag does not refresh"));
             top();enabled=false;gesture(80,100,0,220,false);ui(()->check(refreshes==1,"loading gate suppresses refresh"));enabled=true;
-            top();ui(()->frame.feedPage(false));gesture(80,100,0,220,false);ui(()->check(refreshes==1,"settings page never enables pull refresh"));ui(()->frame.feedPage(true));
+            top();ui(()->{frame.feedPage(false);enabled=false;});gesture(80,100,0,220,false);
+            ui(()->check(refreshes==1,"settings page never enables pull refresh"));
+            top();ui(()->enabled=true);gesture(80,100,0,220,false);
+            ui(()->{check(refreshes==2&&toolbar.getTranslationY()==0,"source board pull refreshes once with its toolbar pinned");frame.feedPage(true);});
             top();long start=SystemClock.uptimeMillis();event(start,MotionEvent.ACTION_DOWN,80,350);
             for(int n=1;n<=10;n++){event(start,MotionEvent.ACTION_MOVE,80,350-20*n);Thread.sleep(20);}
             ui(()->{check(toolbar.getTranslationY()<0,"toolbar hides during downward browsing");check(list.getHeight()==height[0],"toolbar visibility does not resize list");});
@@ -67,7 +70,7 @@ final class FeedNavigationProbe {
             ui(()->check(toolbar.getTranslationY()==0,"toolbar returns while browsing upward"));
             ui(()->check(toolbar.getTranslationY()==0,"stopping after upward browsing keeps toolbar visible"));
             ui(()->list.setSelectionFromTop(10,0));test.waitForIdleSync();gesture(80,100,0,220,false);
-            ui(()->check(refreshes==1,"drag from middle of feed cannot refresh"));
+            ui(()->check(refreshes==2,"drag from middle of feed cannot refresh"));
             top();ui(()->check(list.getChildAt(0).getTop()==offset[0],"return to top retains original content offset"));
         }catch(Throwable error){failures++;report.append("ERROR ").append(error).append('\n');}
         finally{ui(()->{if(activity!=null)activity.finish();});test.waitForIdleSync();}

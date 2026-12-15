@@ -13,13 +13,9 @@ public final class Models {
         HUPU("虎扑", "热帖", "https://bbs.hupu.com/topic-daily-hot", "https://bbs.hupu.com/"),
         // Public web request checksum: MD5(SHA1("app=cailianpress&os=android&sv=835")); no account secret.
         CLS("财联社", "资讯热榜", "https://api3.cls.cn/v1/hot_list?app=cailianpress&os=android&sv=835&sign=e89e141e1391c13c7d2b99d8c142848c", "https://api3.cls.cn/quote/toplist?app=cailianpress&os=android&sv=835&tab=1"),
-        AASTOCKS("AASTOCKS 阿思达克", "大陆财经·热门新闻", "https://www.aastocks.com/tc/stocks/news/aafn/popular-news", "https://www.aastocks.com/tc/stocks/news/aafn/popular-news"),
-        HK01_FINANCE("香港01财经", "大陆财经·栏目互动", "https://web-data.api.hk01.com/v2/feed/category/396", "https://www.hk01.com/channel/396/%E8%B2%A1%E7%B6%93%E5%BF%AB%E8%A8%8A"),
         IFANR("爱范儿", "最新文章·非热榜", "https://www.ifanr.com/", "https://www.ifanr.com/"),
         V2EX("V2EX", "最热", "https://www.v2ex.com/?tab=hot", "https://www.v2ex.com/signin"),
         INFOQ("InfoQ 中文", "最新技术文章·非热榜", "https://www.infoq.cn/feed", "https://www.infoq.cn/"),
-        QBITAI("量子位", "热门文章", "https://www.qbitai.com/", "https://www.qbitai.com/"),
-        LEIPHONE_AI("雷峰网·人工智能", "AI最新文章·非热榜", "https://www.leiphone.com/category/ai", "https://www.leiphone.com/"),
         SOLIDOT("奇客 Solidot", "热门文章", "https://www.solidot.org/", "https://www.solidot.org/"),
         ITHOME("IT之家", "日榜", "https://www.ithome.com/", "https://www.ithome.com/"),
         THEPAPER("澎湃新闻", "热榜", "https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar", "https://www.thepaper.cn/"),
@@ -30,7 +26,7 @@ public final class Models {
         SSPAI("少数派", "首页文章·非全站热榜", "https://sspai.com/", "https://sspai.com/");
         public boolean visible() { return this==ZHIHU||this==V2EX||this==CLS||this==HUPU||this==WEIBO; }
         public boolean webReading(){return this==BAIDU||this==TIEBA;}
-        public String boardPage(){return this==HK01_FINANCE?login:this==INFOQ?"https://www.infoq.cn/":this==NYT?"https://cn.nytimes.com/":this==THEPAPER?"https://www.thepaper.cn/":this==TIEBA?"https://tieba.baidu.com/":this==V2EX?"https://www.v2ex.com/?tab=hot":this==WEIBO?"https://s.weibo.com/top/summary":endpoint;}
+        public String boardPage(){return this==INFOQ?"https://www.infoq.cn/":this==NYT?"https://cn.nytimes.com/":this==THEPAPER?"https://www.thepaper.cn/":this==TIEBA?"https://tieba.baidu.com/":this==V2EX?"https://www.v2ex.com/?tab=hot":this==WEIBO?"https://s.weibo.com/top/summary":endpoint;}
         public static Source[] displayOrder(){return new Source[]{ZHIHU,WEIBO,HUPU,CLS,V2EX};}
         public final String label, category, endpoint, login;
         Source(String label, String category, String endpoint, String login) {

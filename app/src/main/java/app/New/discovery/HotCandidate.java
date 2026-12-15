@@ -43,7 +43,7 @@ public final class HotCandidate {
         this.source=Objects.requireNonNull(source);this.originalUrl=Objects.requireNonNull(originalUrl);
         this.canonicalUrl=canonical(originalUrl);this.title=clean(title,240);this.snippet=clean(snippet,600);
         if(this.title.isEmpty()||sourceRank<1||observedAt<0)throw new IllegalArgumentException("Invalid candidate");
-        this.rawHeat=clean(rawHeat,100);this.video=video;this.sourceRank=sourceRank;this.publishedAt=publishedAt;this.observedAt=observedAt;
+        this.rawHeat=clean(rawHeat,100);this.video=video;this.sourceRank=sourceRank;this.publishedAt=source==Models.Source.INFOQ&&publishedAt!=null&&publishedAt>observedAt+300_000L?null:publishedAt;this.observedAt=observedAt;
         this.id=hash(source.name()+"\n"+canonicalUrl);this.textHash=metadataHash(this.title,this.snippet);
     }
     public static String metadataHash(String title,String snippet){return hash(NORMALIZATION+"\n"+clean(title,240)+"\n"+clean(snippet,600));}
