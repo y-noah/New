@@ -51,12 +51,11 @@ final class DiscoveryPrefetchSupplyProbe {
                     public boolean offline(){return false;}
                 });
                 set(activity,"controller",controller);workers.add((ExecutorService)field(controller,"storage"));
-                ((ArticlePreloader)field(controller,"preloader")).close();
                 ArticlePreloader preloader=new ArticlePreloader(activity,()->{},new ArticlePreloader.Loader(){
                     public void load(Item item,Repository.Result<Document> result){bodies.add(new Body(item,result));}
                     public void cancel(){cancellations++;}
                 },20,()->{},true);
-                set(controller,"preloader",preloader);cache=new Repository(activity);controller.start();
+                DiscoveryWarmupProbe.installNative(controller,preloader);cache=new Repository(activity);controller.start();
             });
             await("three automatic source requests",()->boards.size()==3);
             if(warm){await("known candidate cards",()->((List<?>)field(activity,"feed")).size()==3);ui(()->controller.viewport(0));settle(1400);check(onUi(()->bodies.isEmpty()&&loading()&&boards.stream().filter(b->!b.closed).count()==3),"three occupied board slots postpone speculation even when known cards are readable");}
@@ -70,7 +69,7 @@ final class DiscoveryPrefetchSupplyProbe {
             await("second speculative body",()->bodies.size()==2);Body interrupted=bodies.get(1);int beforeCancel=cancellations;
             ui(()->board(Source.V2EX,false).result.failure("受控原生请求需要浏览器回退",403));
             await("browser fallback",()->boards.stream().anyMatch(b->b.source==Source.V2EX&&b.browser&&!b.closed));
-            check(onUi(()->cancellations>beforeCancel&&!((ArticlePreloader)field(controller,"preloader")).busy()),"browser board acquisition preempts the speculative body pipeline");
+            check(onUi(()->cancellations>beforeCancel&&!DiscoveryWarmupProbe.busy(controller)),"browser board acquisition preempts the speculative body pipeline");
             ui(()->interrupted.result.success(document(interrupted)));
             check(onUi(()->cache.cachedArticle(interrupted.item)==null),"late preempted body cannot enter the shared cache");
             int paused=bodies.size();ui(()->controller.viewport(0));settle(1400);

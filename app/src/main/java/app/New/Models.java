@@ -42,6 +42,12 @@ public final class Models {
         public final Long publishedAt;
         public final boolean video;
         public final int hotRank;
+        private volatile String version;
+        String metadataVersion(){
+            String value=version;
+            if(value==null)version=value=app.New.discovery.HotCandidate.metadataHash(title,snippet);
+            return value;
+        }
         public Item(Source source, String title, String url, String detail) {
             this(source,title,url,detail,false);
         }

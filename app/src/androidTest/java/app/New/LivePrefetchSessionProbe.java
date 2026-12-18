@@ -87,7 +87,7 @@ final class LivePrefetchSessionProbe {
         activity=(DiscoveryActivity)test.startActivitySync(new Intent(context,DiscoveryActivity.class).putExtra("test_database",database).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
         controller=(DiscoveryController)field(activity,"controller");storage=(ExecutorService)field(controller,"storage");
         await("ordinary controller ready",()->(boolean)field(controller,"ready")&&(boolean)field(controller,"foreground")&&rows().size()>=8,15000);
-        check(onUi(()->(boolean)field(controller,"autoRefresh")&&field(field(controller,"preloader"),"loader")==null),"automatic caching uses the ordinary controller and native loader");
+        check(onUi(()->(boolean)field(controller,"autoRefresh")&&DiscoveryWarmupProbe.usesProductionLoaders(controller)),"automatic caching uses the ordinary controller and native loader");
         // Explicit action windows include reversals and distant items. Each is bounded;
         // automatic callbacks alone never extend its lease.
         for(int round=0;round<(longSession?72:multiSource?30:10);round++){
@@ -122,7 +122,7 @@ final class LivePrefetchSessionProbe {
         shell("input keyevent 3");await("actual background",()->!(boolean)field(controller,"foreground"),5000);drainWrites();
         Map<String,String> stopped=inventory();long writerCount=((ThreadPoolExecutor)field(ArticleDiskCache.class,"writer")).getCompletedTaskCount();
         for(int n=0;n<10;n++){ui(()->controller.viewport((int)field(controller,"viewport")));Thread.sleep(500);}
-        check(onUi(()->!((ArticlePreloader)field(controller,"preloader")).busy()&&!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())),"background layout callbacks leave speculation and action credit stopped");
+        check(onUi(()->!DiscoveryWarmupProbe.busy(controller)&&!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())),"background layout callbacks leave speculation and action credit stopped");
         check(stopped.equals(inventory())&&writerCount==((ThreadPoolExecutor)field(ArticleDiskCache.class,"writer")).getCompletedTaskCount(),"no new body file or queued write is created during the background observation");
         report.append("SESSION elapsedMs=").append(SystemClock.elapsedRealtime()-sessionStart).append(" candidates=").append(candidates.size()).append(" initiallyCold=").append(initiallyCold.size()).append(" prepared=").append(acquired.size()).append(" warmAllowed=").append(warmAllowed).append("; public requests, no source account proof/ARM energy claim\n");
     }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}

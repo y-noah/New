@@ -117,11 +117,23 @@ public final class DynamicReader {
         handler.postDelayed(deadline,Math.max(0,deadlineAt-android.os.SystemClock.elapsedRealtime()));
         // Start after construction so the owner is assigned before navigation callbacks.
         // Closing in the same UI turn cancels this pending navigation too.
-        handler.post(()->{if(!ended){web.loadUrl(topicPostUrl.isEmpty()?item.url:topicPostUrl);scheduleInspection(1200);}});
+        handler.post(()->{if(!ended){web.loadUrl(topicPostUrl.isEmpty()?item.url:topicPostUrl);scheduleInspection(topicPostUrl.isEmpty()?1200:480);}});
     }
     private boolean weiboVisitorPending;
     private Document confirmedWeiboGate;
     private final Runnable checkWeiboGate=this::settleConfirmedWeiboGate;
+    void confirmNativePage(Document document){
+        if(item.source==Source.TIEBA&&document.topic!=null&&session.owns(document)&&ArticleSession.contentCurrent(document)){
+            TiebaTopic.Resolved choice=document.topic;
+            Item target=TiebaTopic.target(item,choice.choices);
+            if(target!=null&&target.url.equals(choice.postUrl)&&item.url.equals(choice.topicUrl)){
+                topicChoices=choice.choices;topicPostUrl=choice.postUrl;
+                topicSelectedAt=choice.at;topicPostSession=choice.postSession;
+            }
+            return;
+        }
+        confirmWeiboGate(document);
+    }
     void confirmWeiboGate(Document document){
         if(item.source!=Source.WEIBO||!document.loginRequired||!WeiboPost.VISITOR_NOTICE.equals(document.notice)||!session.owns(document))return;
         confirmedWeiboGate=document;
@@ -159,7 +171,7 @@ public final class DynamicReader {
         }
     }
     private void ready(WebView view,String url){
-        if(!ended&&navigation.ready(url,view.getUrl()))scheduleInspection(attempts==0?0:1200);
+        if(!ended&&navigation.ready(url,view.getUrl()))scheduleInspection(attempts==0?0:250);
     }
     private void scheduleInspection(long delay){
         if(ended||snapshotPending)return;
@@ -218,7 +230,7 @@ public final class DynamicReader {
                 // Some WebViews omit completion events while a subresource is stuck.
                 // Only the current, ready document may satisfy a pending navigation;
                 // a snapshot from the prior page cannot clear the navigation fence.
-                if(!readyDocument||!sampledUrl.equals(web.getUrl())){scheduleInspection(1200);return;}
+                if(!readyDocument||!sampledUrl.equals(web.getUrl())){scheduleInspection(sampledUrl.isEmpty()?1200:350);return;}
                 if(navigation.pending())navigation.ready(sampledUrl,web.getUrl());
                 if(!navigation.current(revision)){lastSnapshot="";scheduleInspection(1200);return;}
                 attempts++;
@@ -244,7 +256,7 @@ public final class DynamicReader {
                 // An empty/failed snapshot breaks consecutiveness too.
                 lastSnapshot=snapshot;
             if(attempts>=attemptLimit) { if(best!=null)finish(best); else fail("页面未提供可提取正文，可打开来源页确认后重试"); }
-            else scheduleInspection(1200);
+            else scheduleInspection(ReadNavigation.recheckDelay(doc,attempts));
             });
             });
         });

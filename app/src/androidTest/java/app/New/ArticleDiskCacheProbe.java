@@ -42,6 +42,9 @@ final class ArticleDiskCacheProbe {
                 check.accept(cache.cachedArticle(changingItem)==null,"recaching grown body and clearing memory completes without negative LRU size");
                 cache.cacheArticle(body);long fetched=body.cachedAt;
                 history.save(body.url,body,Collections.singleton("answer"),123);
+                ReadingHistory.Snapshot kept=history.load(body.url,true),positionOnly=history.load(body.url,false);
+                check.accept(kept!=null&&kept.body!=null&&kept.body.cachedAt==fetched&&body.cachedSession.equals(kept.body.cachedSession),"one-pass history read preserves timestamp and session");
+                check.accept(positionOnly!=null&&positionOnly.body==null&&!positionOnly.state.has("document")&&positionOnly.state.optInt("position")==123,"source refresh reads only the persisted position");
                 org.json.JSONObject state=history.get(body.url);
                 check.accept(state!=null&&state.has("document")&&state.optInt("position")==123,"history keeps fresh body and reading marker");
                 try{
@@ -78,6 +81,10 @@ final class ArticleDiskCacheProbe {
             check.accept(disk.read(item.url,namespace,session,false,now)==null&&!damaged.exists(),"truncated body is discarded as a recoverable cache miss");
             disk.write(doc,namespace,session,now);
             check.accept(disk.read(item.url,namespace,session,false,now)!=null,"a damaged cache entry can be populated again");
+            check.accept(disk.verified(item,namespace,session,false,now),"validated body admits unchanged bytes");
+            check.accept(!disk.verified(item,namespace,"other-session",false,now),"admission cannot reuse a receipt across accounts");
+            try(java.io.RandomAccessFile tampered=new java.io.RandomAccessFile(damaged,"rw")){tampered.write(0);}
+            check.accept(!disk.verified(item,namespace,session,false,now),"equal-length corruption cannot reuse a receipt");
             disk.write(doc,namespace,session,now+60_000);
             check.accept(disk.read(item.url,namespace,session,false,now)==null&&!damaged.exists(),"future timestamp is rejected and removed");
             File abandoned=new File(folder,"body-abandoned.partial"),recent=new File(folder,"body-recent.partial");

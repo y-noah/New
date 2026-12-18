@@ -35,7 +35,7 @@ final class VideoEvidenceFlowProbe {
             await(()->(boolean)field(controller,"ready")&&((List<?>)field(activity,"feed")).size()==3);
             HotCandidate target=candidates.get(0);Document prose=new Document();prose.url=target.originalUrl;prose.title=target.title;
             prose.videoTopic=true;prose.unsupportedVideo=true;prose.blocks.add(new Block("text","This report describes scientific observations and discusses their implications for future research. ".repeat(10)));
-            ui(()->{Repository repo=new Repository(activity);ArticleVersion.capture(target.readerItem(),prose);repo.cacheArticle(prose);repo.close();((ArticlePreloader)field(controller,"preloader")).offer(Collections.singletonList(target.readerItem()));});
+            ui(()->{Repository repo=new Repository(activity);ArticleVersion.capture(target.readerItem(),prose);repo.cacheArticle(prose);repo.close();DiscoveryWarmupProbe.offer(controller,target.readerItem());});
             FeedStore store=(FeedStore)field(controller,"store");long until=SystemClock.elapsedRealtime()+8000;boolean recorded=false;
             while(!recorded&&SystemClock.elapsedRealtime()<until){recorded=storage.submit(()->store.candidates(100,0).stream().anyMatch(c->c.id.equals(target.id)&&c.video&&c.videoEvidenceAt>0)).get(3,TimeUnit.SECONDS);if(!recorded)Thread.sleep(50);}
             check(recorded,"discovery preloader persists whole-topic video evidence through controller");
@@ -91,7 +91,7 @@ final class VideoEvidenceFlowProbe {
             long newerVideoAt=System.currentTimeMillis()-1;
             check(storage.submit(()->store.recordVideo(target.id,target.textHash,newerVideoAt)).get(3,TimeUnit.SECONDS),"newer controlled video observation sets up frozen-feed prefetch correction");
             Document prefetched=SourceParser.article(Source.HUPU,"<h1>更新的图文主帖</h1><div class=post-content_main-post-info__fixture><div class=thread-content-detail>"+"这是再次从来源获得的完整图文主帖内容，用来验证主动缓存的同版本类型纠正。".repeat(20)+"</div></div>",target.originalUrl);
-            ui(()->{Repository repo=new Repository(activity);ArticleVersion.capture(target.readerItem(),prefetched);repo.cacheArticle(prefetched);repo.close();((ArticlePreloader)field(controller,"preloader")).offer(List.of(target.readerItem()));});
+            ui(()->{Repository repo=new Repository(activity);ArticleVersion.capture(target.readerItem(),prefetched);repo.cacheArticle(prefetched);repo.close();DiscoveryWarmupProbe.offer(controller,target.readerItem());});
             until=SystemClock.elapsedRealtime()+8000;boolean prefetchCorrected=false;
             while(!prefetchCorrected&&SystemClock.elapsedRealtime()<until){prefetchCorrected=storage.submit(()->store.candidates(100,0).stream().anyMatch(c->c.id.equals(target.id)&&!c.video&&c.videoEvidenceAt==prefetched.cachedAt)).get(3,TimeUnit.SECONDS);if(!prefetchCorrected)Thread.sleep(50);}
             check(prefetchCorrected,"actual preloader/controller corrects same-version video from newer primary text");

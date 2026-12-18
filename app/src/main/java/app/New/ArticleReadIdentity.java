@@ -22,5 +22,5 @@ public final class ArticleReadIdentity {
         if(fragment!=null&&!fragment.startsWith("/")&&!fragment.startsWith("!"))canonical=canonical.substring(0,canonical.indexOf('#'));
         return HotCandidate.hash(source.name()+"\n"+canonical);
     }
-    public static String key(HotCandidate candidate){return key(candidate.source,candidate.originalUrl);}
+    public static String key(HotCandidate candidate){return candidate.readIdentity();}
 }

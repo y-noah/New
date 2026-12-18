@@ -18,6 +18,11 @@ final class ReadNavigation {
         if(!stable||samples<2)return false;
         return samples>=5||!doc.loginRequired&&(!doc.sourceUnavailable||HupuDiscussion.accessDenied(doc));
     }
+    static int recheckDelay(Models.Document doc,int samples){
+        // Reconfirm real content promptly. Preserve the longer hydration window for gates.
+        if(doc!=null&&doc.hasContent()&&!doc.loginRequired&&!doc.sourceUnavailable)return 180;
+        return doc==null&&samples<=2?400:1200;
+    }
     static boolean topicExhausted(int samples){return samples>=5;}
     boolean current(long observed){return !pending()&&revision==observed;}
 }

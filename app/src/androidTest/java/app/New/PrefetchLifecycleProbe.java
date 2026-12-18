@@ -21,11 +21,11 @@ final class PrefetchLifecycleProbe {
     private void ui(Runnable r){test.runOnMainSync(r);}
     private boolean onUi(BooleanSupplier condition){boolean[] value={false};ui(()->value[0]=condition.getAsBoolean());return value[0];}
     private void check(boolean good,String label){checks++;if(!good)failures++;report.append(good?"PASS ":"FAIL ").append(label).append('\n');}
-    private void await(String stage,BooleanSupplier condition)throws Exception{long end=SystemClock.elapsedRealtime()+8000;while(!onUi(condition)){if(SystemClock.elapsedRealtime()>end){ui(()->report.append("SCHEDULER ready=").append(field(controller,"ready")).append(" foreground=").append(field(controller,"foreground")).append(" page=").append(field(controller,"feedPage")).append(" interacting=").append(field(controller,"interacting")).append(" remaining=").append(((ActionPrefetchBudget)field(controller,"prefetchBudget")).remaining(SystemClock.elapsedRealtime())).append(" readerPending=").append(ReaderStartup.pending()).append(" readerFailed=").append(ReaderStartup.failed()).append(" busy=").append(((ArticlePreloader)field(controller,"preloader")).busy()).append(" restriction=").append(PrefetchPolicy.restriction(activity)).append('\n'));throw new IllegalStateException("Prefetch deadline: "+stage);}Thread.sleep(30);}}
+    private void await(String stage,BooleanSupplier condition)throws Exception{long end=SystemClock.elapsedRealtime()+8000;while(!onUi(condition)){if(SystemClock.elapsedRealtime()>end){ui(()->report.append("SCHEDULER ready=").append(field(controller,"ready")).append(" foreground=").append(field(controller,"foreground")).append(" page=").append(field(controller,"feedPage")).append(" interacting=").append(field(controller,"interacting")).append(" remaining=").append(((ActionPrefetchBudget)field(controller,"prefetchBudget")).remaining(SystemClock.elapsedRealtime())).append(" readerPending=").append(ReaderStartup.pending()).append(" readerFailed=").append(ReaderStartup.failed()).append(" busy=").append(DiscoveryWarmupProbe.busy(controller)).append(" restriction=").append(PrefetchPolicy.restriction(activity)).append('\n'));throw new IllegalStateException("Prefetch deadline: "+stage);}Thread.sleep(30);}}
     private void shell(String command)throws Exception{try(ParcelFileDescriptor fd=test.getUiAutomation().executeShellCommand(command);java.io.InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(fd)){byte[] buffer=new byte[1024];while(in.read(buffer)!=-1){}}}
     private void inject(){
         controller=(DiscoveryController)field(activity,"controller");workers.add((ExecutorService)field(controller,"storage"));
-        ui(()->{try{((ArticlePreloader)field(controller,"preloader")).close();ArticlePreloader controlled=new ArticlePreloader(activity,()->{},new ArticlePreloader.Loader(){public void load(Item item,Repository.Result<Document> result){calls.add(new Fetch(item,result));}public void cancel(){cancellations++;}},40,()->{},true);Field f=DiscoveryController.class.getDeclaredField("preloader");f.setAccessible(true);f.set(controller,controlled);}catch(Exception e){throw new IllegalStateException(e);}});
+        ui(()->{try{ArticlePreloader controlled=new ArticlePreloader(activity,()->{},new ArticlePreloader.Loader(){public void load(Item item,Repository.Result<Document> result){calls.add(new Fetch(item,result));}public void cancel(){cancellations++;}},40,()->{},true);DiscoveryWarmupProbe.installNative(controller,controlled);}catch(Exception e){throw new IllegalStateException(e);}});
     }
     private void scrollTo(int first){controller.interacting(true);controller.viewport(first);controller.interacting(false);}
     private Document body(Fetch fetch){Document doc=new Document();doc.url=fetch.item.url;doc.title=fetch.item.title;doc.blocks.add(new Block("text","这是受控预读正文，不代表真实平台内容或用户偏好。".repeat(20)));ArticleVersion.capture(fetch.item,doc);return doc;}
@@ -52,19 +52,19 @@ final class PrefetchLifecycleProbe {
             ui(()->old.result.success(body(old)));check(onUi(()->cache[0].cachedArticle(old.item)==null),"old same-URL callback cannot fulfill the newer retry");
             ui(()->retried.result.success(body(retried)));await("retried body cached",()->cache[0].cachedArticle(retried.item)!=null);
             check(onUi(()->ArticleVersion.matches(retried.item,cache[0].cachedArticle(retried.item))),"current retry publishes its matching body normally");
-            await("work before memory pressure",()->((ArticlePreloader)field(controller,"preloader")).busy());
+            await("work before memory pressure",()->DiscoveryWarmupProbe.busy(controller));
             Fetch trimmed=calls.get(calls.size()-1);int trimCount=calls.size(),trimCancels=cancellations;long trimmedAt=SystemClock.elapsedRealtime();
             ui(()->activity.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW));
-            check(onUi(()->!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())&&!((ArticlePreloader)field(controller,"preloader")).busy()&&cancellations>trimCancels),"real Activity memory trim cancels pending speculation and clears its action lease");
+            check(onUi(()->!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())&&!DiscoveryWarmupProbe.busy(controller)&&cancellations>trimCancels),"real Activity memory trim cancels pending speculation and clears its action lease");
             check(onUi(()->PrefetchPolicy.restriction(activity.getApplicationContext()).contains("内存恢复")),"memory recovery admission is shared by other foreground pipelines in the App process");
             for(int n=0;n<8;n++){ui(()->controller.viewport((int)field(controller,"viewport")));Thread.sleep(250);}
             check(onUi(()->calls.size()==trimCount),"passive layout callbacks cannot restart prefetch immediately after memory trim");
             ui(()->{scrollTo(far);});Thread.sleep(1100);
-            check(onUi(()->calls.size()==trimCount&&field(controller,"recommendation")==null),"new scroll and explicit model request respect the memory recovery interval");
+            check(onUi(()->calls.size()==trimCount),"new scroll requests respect the memory recovery interval");
             ui(()->trimmed.result.success(body(trimmed)));
             check(onUi(()->cache[0].cachedArticle(trimmed.item)==null),"late response from memory-trimmed work cannot populate shared cache");
             while(SystemClock.elapsedRealtime()<trimmedAt+PrefetchPolicy.MEMORY_RECOVERY_MS+500)Thread.sleep(250);
-            check(onUi(()->calls.size()==trimCount&&!((ArticlePreloader)field(controller,"preloader")).busy()&&field(controller,"recommendation")==null),"memory recovery has no timer that restarts speculation or models while idle");
+            check(onUi(()->calls.size()==trimCount&&!DiscoveryWarmupProbe.busy(controller)),"memory recovery has no timer that restarts speculation while idle");
             ui(()->activity.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN));
             check(onUi(()->PrefetchPolicy.restriction(activity).isEmpty()),"UI-hidden notification alone is not treated as new memory pressure after recovery");
             ui(()->scrollTo(0));await("fresh action after memory recovery",()->calls.size()>trimCount);
@@ -79,17 +79,17 @@ final class PrefetchLifecycleProbe {
             else check(false,"recreated page resumes viewport prefetch without manual refresh");
             ui(()->recreatedWork.result.success(body(recreatedWork)));check(onUi(()->cache[0].cachedArticle(recreatedWork.item)==null),"destroyed controller cannot publish its late body into the replacement page");
             Fetch beforeHome=calls.get(calls.size()-1);int homeCount=calls.size();shell("input keyevent 3");await("actual background",()->!(boolean)field(controller,"foreground"));
-            ui(()->beforeHome.result.success(body(beforeHome)));check(onUi(()->cache[0].cachedArticle(beforeHome.item)==null&&!((ArticlePreloader)field(controller,"preloader")).busy()),"HOME cancels speculative work and rejects its late body");
+            ui(()->beforeHome.result.success(body(beforeHome)));check(onUi(()->cache[0].cachedArticle(beforeHome.item)==null&&!DiscoveryWarmupProbe.busy(controller)),"HOME cancels speculative work and rejects its late body");
             shell("am start -n "+test.getTargetContext().getPackageName()+"/app.New.DiscoveryActivity -f 0x10020000");await("foreground automatic restart",()->(boolean)field(controller,"foreground")&&calls.size()>homeCount);
             check(true,"returning from HOME resumes viewport prefetch without manual refresh");
             Fetch beforeSleep=calls.get(calls.size()-1);int sleepCount=calls.size();
             shell("input keyevent 223");
             await("actual screen off",()->!((PowerManager)activity.getSystemService(android.content.Context.POWER_SERVICE)).isInteractive()&&!(boolean)field(controller,"foreground"));
-            check(onUi(()->!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())&&!((ArticlePreloader)field(controller,"preloader")).busy()),"screen off clears the action lease and cancels the real speculative loader");
+            check(onUi(()->!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())&&!DiscoveryWarmupProbe.busy(controller)),"screen off clears the action lease and cancels the real speculative loader");
             ui(()->beforeSleep.result.success(body(beforeSleep)));
             check(onUi(()->cache[0].cachedArticle(beforeSleep.item)==null),"screen-off late body cannot publish into the shared cache");
             for(int n=0;n<8;n++){ui(()->controller.viewport((int)field(controller,"viewport")));Thread.sleep(250);}
-            check(onUi(()->calls.size()==sleepCount&&!((ArticlePreloader)field(controller,"preloader")).busy()),"screen-off layout callbacks do not restart requests");
+            check(onUi(()->calls.size()==sleepCount&&!DiscoveryWarmupProbe.busy(controller)),"screen-off layout callbacks do not restart requests");
             shell("input keyevent 224");shell("wm dismiss-keyguard");
             await("screen-on foreground restart",()->((PowerManager)activity.getSystemService(android.content.Context.POWER_SERVICE)).isInteractive()&&(boolean)field(controller,"foreground")&&calls.size()>sleepCount);
             check(true,"waking the unsecured test emulator resumes foreground prefetch without manual refresh");
@@ -99,7 +99,7 @@ final class PrefetchLifecycleProbe {
                 // Exercise the actual controller path used by layout and automatic callbacks.
                 ui(()->controller.viewport((int)field(controller,"viewport")));Thread.sleep(250);
             }
-            check(onUi(()->!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())&&!((ArticlePreloader)field(controller,"preloader")).busy()),"passive viewport callbacks cannot renew the action lease; expiry cancels real pending work");
+            check(onUi(()->!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())&&!DiscoveryWarmupProbe.busy(controller)),"passive viewport callbacks cannot renew the action lease; expiry cancels real pending work");
             check(onUi(()->calls.size()==idleCount&&cancellations>idleCancels),"no speculative request starts after idle expiry despite repeated layout callbacks");
             ui(()->idleWork.result.success(body(idleWork)));
             check(onUi(()->cache[0].cachedArticle(idleWork.item)==null),"expired speculative response cannot publish into shared cache");

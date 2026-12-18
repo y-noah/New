@@ -15,9 +15,9 @@ public final class ArticleReadHistory {
     public static String database(Context context,String diagnostic){
         return (context.getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0&&diagnostic!=null&&diagnostic.matches("test-ui-[a-z0-9-]+\\.db")?diagnostic:FeedStore.DATABASE;
     }
-    public boolean seen(HotCandidate candidate){return seen(candidate.source,candidate.originalUrl);}
+    public boolean seen(HotCandidate candidate){return prefs.getLong(candidate.readIdentity(),0)>0;}
     public boolean seen(Source source,String url){long at=prefs.getLong(ArticleReadIdentity.key(source,url),0);return at>0;}
-    public void mark(HotCandidate candidate,long at){mark(candidate.source,candidate.originalUrl,at);}
+    public void mark(HotCandidate candidate,long at){markKey(candidate.readIdentity(),at);}
     public void mark(Source source,String url,long at){markKey(ArticleReadIdentity.key(source,url),at);}
     private void markKey(String key,long at){
         if(at<=0||at>System.currentTimeMillis()+60000)return;

@@ -99,7 +99,12 @@ final class ArticlePreloader implements AutoCloseable {
         return ArticleVersion.sameRequest(item,active)||wholeTopics&&item.url.equals(active.url);
     }
     private final Runnable pump=this::next;
-    private boolean cachedVersion(Item item,Document document){return ArticleVersion.readableCached(item,document,System.currentTimeMillis(),repo.offline());}
+    private boolean cachedVersion(Item item,Document document){
+        boolean offline=repo.offline();
+        // An older title can still be shown immediately, but is not fresh evidence.
+        return ArticleVersion.readableCached(item,document,System.currentTimeMillis(),offline)
+                &&(offline||!revalidateHidden||ArticleVersion.matches(item,document));
+    }
     private void next(){
         ArticleSessionSnapshot.run(this::nextSnapshot);
     }
@@ -186,13 +191,13 @@ final class ArticlePreloader implements AutoCloseable {
         if(retainedForeground){deferredNetwork=true;return;}
         if(repo.offline()){failed(request,"当前离线且正文尚未缓存",false);return;}
         trace("native-route");
-        if(SourceSession.usesWeb(activity,item)){loadDynamic(item,request);return;}
+        if(SourceSession.webOnly(activity,item)){loadDynamic(item,request);return;}
         repo.article(item,new Repository.Result<Document>(){
             public void success(Document doc){
                 if(!valid(request))return;
                 // Repository.article has already saved this session-checked acquisition.
                 if(SourceSession.nativeDocumentReady(item.source,doc))complete(item,doc,false);
-                else{loadDynamic(item,request);if(dynamic!=null)dynamic.confirmWeiboGate(doc);}
+                else{loadDynamic(item,request);if(dynamic!=null)dynamic.confirmNativePage(doc);}
             }
             public void failure(String why){if(valid(request))loadDynamic(item,request);}
             public void failure(ArticleFailure failure){if(!valid(request))return;if(failure.mayFallbackFromNative(item.source))loadDynamic(item,request);else failed(request,failure);}

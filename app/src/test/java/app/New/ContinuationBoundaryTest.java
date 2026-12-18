@@ -12,6 +12,16 @@ public class ContinuationBoundaryTest {
     private Document page(String data)throws Exception {
         return ZhihuAnswers.parse(item,new JSONObject("{\"data\":"+data+"}"));
     }
+    @Test public void questionFirstPagePreservesContextAndRejectsAnswerDeepLinks()throws Exception {
+        assertTrue(ZhihuAnswers.firstPage(item).startsWith("https://www.zhihu.com/api/v4/questions/123/answers?"));
+        assertEquals("",ZhihuAnswers.firstPage(new Item(Source.ZHIHU,"单条回答",item.url+"/answer/456","")));
+        JSONObject question=new JSONObject().put("id",123).put("detail","<p>问题背景</p>");
+        JSONArray data=new JSONArray();
+        for(int id=1;id<=2;id++)data.put(new JSONObject().put("id",id).put("question",question).put("content","<p>这是回答"+id+"</p>"));
+        Document result=ZhihuAnswers.parse(item,new JSONObject().put("data",data));
+        assertEquals(2,AnswerStream.answers(result));
+        assertEquals(1,result.sections.stream().filter(part->part.id.equals("zhihu-question-123")).count());
+    }
     @Test public void repeatingApiPageDoesNotInventProgress()throws Exception {
         Document first=page("[{\"id\":1,\"content\":\"<p>原回答</p>\"}]");
         Set<String> ids=AnswerStream.answerIds(first);

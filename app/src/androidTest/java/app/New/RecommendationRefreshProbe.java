@@ -35,17 +35,24 @@ final class RecommendationRefreshProbe {
             await("initial feed",()->(boolean)field(controller,"ready")&&((List<?>)field(home,"feed")).size()>2);ui(()->controller.interacting(true));
             serial=(ExecutorService)field(controller,"storage");FeedStore store=(FeedStore)field(controller,"store");long original=(long)field(controller,"snapshot");List<FeedStore.Row> originalRows=new ArrayList<>((List<FeedStore.Row>)field(home,"feed"));int seenCount=Math.min(10,originalRows.size()-1);List<String> seen=new ArrayList<>();for(int n=0;n<seenCount;n++)seen.add(originalRows.get(n).eventId);
             serial.submit(()->{store.recordExposed(original,seen,System.currentTimeMillis());store.recordConsumed(originalRows.get(1).candidate,System.currentTimeMillis());}).get(5,TimeUnit.SECONDS);
+            List<String> originalIds=serial.submit(()->store.readSnapshot(original,100,0).stream().map(row->row.eventId).toList()).get(5,TimeUnit.SECONDS);
+            check(originalRows.size()==FeedBatch.SIZE&&originalIds.size()==items.size(),"seed contains a full page and all distinct stories");
             barrier(serial,first);long beforeEpoch=(long)field(controller,"explicitRefreshEpoch");Object oldView=field(home,"feed");
             ui(()->{publish(original);long wall=System.nanoTime(),cpu=Debug.threadCpuTimeNanos();((View)field(home,"updates")).performClick();report.append("REFRESH_CLICK rows=").append(originalRows.size()).append(" synchronousWallMs=").append((System.nanoTime()-wall)/1000000.0).append(" synchronousCpuMs=").append((Debug.threadCpuTimeNanos()-cpu)/1000000.0).append('\n');((View)field(home,"updates")).performClick();});
             check(onUi(()->(long)field(controller,"explicitRefreshEpoch")==beforeEpoch+1&&field(home,"feed")==oldView),"rapid real dot clicks coalesce into one request while storage is blocked");
             first.countDown();await("explicit refreshed view",()->!(boolean)field(controller,"explicitRefreshRunning")&&(long)field(controller,"snapshot")!=original);
             long refreshed=(long)field(controller,"snapshot");List<FeedStore.Row> view=new ArrayList<>((List<FeedStore.Row>)field(home,"feed"));
-            check(view.get(0).eventId.equals(originalRows.get(seenCount).eventId),"real update click brings first eligible unseen candidate to the front");
-            check(view.stream().noneMatch(row->row.eventId.equals(originalRows.get(1).eventId))&&serial.submit(()->store.readSnapshot(refreshed,100,0).get(69).eventId.equals(originalRows.get(1).eventId)).get(5,TimeUnit.SECONDS),"qualified read moves to the end of the full pool and stays outside the next 20-row batch");
+            // Whole pages rotate even when only part of the first page was visible.
+            List<String> remaining=originalIds.subList(originalRows.size(),originalIds.size());
+            check(view.stream().map(row->row.eventId).toList().equals(remaining.subList(0,FeedBatch.SIZE)),
+                    "real update click advances the entire delivered page in order");
+            List<String> stored=serial.submit(()->store.readSnapshot(refreshed,100,0).stream().map(row->row.eventId).toList()).get(5,TimeUnit.SECONDS);
+            check(stored.equals(remaining)&&!stored.contains(originalRows.get(1).eventId),
+                    "next snapshot contains exactly the remaining undelivered stories and omits the read article");
             check(serial.submit(()->store.activeSnapshot()==refreshed).get(5,TimeUnit.SECONDS),"new view is active in SQLite");
             ArticleProgressBinding.Scope[] progressScope={null};ui(()->progressScope[0]=ArticleProgressBinding.scope(home,originalRows.get(0).candidate));
             if(discussion)Thread.sleep(1100); // Source timestamps have second precision; new reply must follow real exposure.
-            serial.submit(()->{long time=System.currentTimeMillis(),shown=store.recentExposure(List.of(originalRows.get(0)),time).get(originalRows.get(0).eventId).shownAt;
+            long updated=serial.submit(()->{long time=System.currentTimeMillis(),shown=store.recentExposure(List.of(originalRows.get(0)),time).get(originalRows.get(0).eventId).shownAt;
                 Set<Long> oldBody=new HashSet<>(),newBody=new HashSet<>(),marked=new HashSet<>();for(long n=0;n<300;n++)oldBody.add(n);newBody.addAll(oldBody);for(long n=300;n<428;n++){newBody.add(n);marked.add(n);}
                 ArticleProgressHistory evidence=new ArticleProgressHistory(store.getWritableDatabase());String identity=originalRows.get(0).candidate.id,scope=progressScope[0].key;
                 if(discussion){
@@ -57,15 +64,19 @@ final class RecommendationRefreshProbe {
                 }else{
                     evidence.observe(new ArticleProgressEvidence.Snapshot(identity,scope,shown-100,shown-1000,oldBody,Set.of()),time);evidence.presented(identity,scope,shown,time);
                     evidence.observe(new ArticleProgressEvidence.Snapshot(identity,scope,time-1,time-2,newBody,marked),time);
-                }return null;
+                }
+                // The previous rotation no longer contains the delivered article. Supply
+                // a fresh board revision as a real collector would before testing progress.
+                store.upsertSnapshot(selected,store.beginRefresh(selected),items,time);
+                return store.commitRanking(store.version("sources"),time,"cold","all",CandidateOrder.arrange(items,false));
             }).get(5,TimeUnit.SECONDS);
-            ui(()->{publish(refreshed);((View)field(home,"updates")).performClick();});await("real scoped progress refresh",()->!(boolean)field(controller,"explicitRefreshRunning")&&(long)field(controller,"snapshot")!=refreshed);
+            ui(()->{publish(updated);((View)field(home,"updates")).performClick();});await("real scoped progress refresh",()->!(boolean)field(controller,"explicitRefreshRunning")&&(long)field(controller,"snapshot")!=refreshed);
             long protectedSnapshot=(long)field(controller,"snapshot");check(onUi(()->((List<FeedStore.Row>)field(home,"feed")).get(0).eventId.equals(originalRows.get(0).eventId)),discussion?"actual controller promotes a parsed marked new V2EX reply through scoped worker prefilter":"worker prefilter plus current account scope lets actual controller promote a persisted same-article revision");
-            barrier(serial,account);Object accountView=field(home,"feed");ui(()->{publish(original);((View)field(home,"updates")).performClick();});
+            barrier(serial,account);Object accountView=field(home,"feed");ui(()->{publish(updated);((View)field(home,"updates")).performClick();});
             preferences.edit().putString("namespace","refresh-account-"+UUID.randomUUID()).commit();account.countDown();await("changed account cancels refresh publication",()->!(boolean)field(controller,"explicitRefreshRunning"));
             check(onUi(()->field(home,"feed")==accountView&&(long)field(controller,"snapshot")==protectedSnapshot)&&serial.submit(store::activeSnapshot).get(5,TimeUnit.SECONDS)==protectedSnapshot,"account/cache namespace change during explicit refresh rejects late view activation");
             preferences.edit().putString("namespace",originalNamespace).commit();
-            barrier(serial,second);Object acceptedView=field(home,"feed");ui(()->{publish(original);((View)field(home,"updates")).performClick();controller.stop();});second.countDown();serial.submit(()->{}).get(8,TimeUnit.SECONDS);test.waitForIdleSync();
+            barrier(serial,second);Object acceptedView=field(home,"feed");ui(()->{publish(updated);((View)field(home,"updates")).performClick();controller.stop();});second.countDown();serial.submit(()->{}).get(8,TimeUnit.SECONDS);test.waitForIdleSync();
             check(onUi(()->field(home,"feed")==acceptedView&&(long)field(controller,"snapshot")==protectedSnapshot&&!(boolean)field(controller,"explicitRefreshRunning")),"backgrounding cancels late refresh publication and clears the in-flight request");
             check(serial.submit(store::activeSnapshot).get(5,TimeUnit.SECONDS)==protectedSnapshot,"late background result cannot activate its prepared snapshot");
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}

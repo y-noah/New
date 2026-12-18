@@ -40,6 +40,10 @@ final class SourceSession {
         if(!remembersWeb(source))return;
         context.getSharedPreferences("source-session",0).edit().putBoolean(source.name()+"-web",true).apply();
     }
+    static boolean webOnly(Context context,Item item){
+        if(item.source==Source.ZHIHU&&!ZhihuAnswers.firstPage(item).isEmpty()&&authenticatedZhihu(item.url))return false;
+        return usesWeb(context,item);
+    }
     static boolean usesWeb(Context context,Item item){
         return !(item.source==Source.WEIBO&&VideoPolicy.weiboTopic(item.url))&&usesWeb(context,item.source);
     }

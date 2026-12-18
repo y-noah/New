@@ -62,7 +62,7 @@ final class DynamicHandoffProbe {
                         });
                     }
                 },20,()->{});
-                ((ArticlePreloader)field(controller,"preloader")).close();set(controller,"preloader",loader[0]);loader[0].offer(Collections.singletonList(item));
+                DiscoveryWarmupProbe.installWeb(controller,loader[0]);loader[0].offer(Collections.singletonList(item));
             });
             check(requested.await(8,TimeUnit.SECONDS),"real speculative WebView begins loading before click");
             monitor=test.addMonitor(MainActivity.class.getName(),null,false);

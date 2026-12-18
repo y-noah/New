@@ -21,13 +21,30 @@ final class ReadingHistory {
         }catch(JSONException ignored){}
         return edit.commit();
     }
-    JSONObject get(String url){try{JSONObject state=new JSONObject(prefs.getString(url,""));
-        boolean offline=ReadingNetwork.offline(context);
-        long age=System.currentTimeMillis()-state.optLong("bodyAt");
-        if(state.optInt("bodyFormat")!=1||!ArticleDiskCache.session(url).equals(state.optString("session"))||!new ArticleDiskCache(context).namespace().equals(state.optString("namespace"))||age<0||age>ArticleDiskCache.MAX_AGE)state.remove("document");
-        if(state.has("document")){Document body=decode(state.getJSONObject("document"));if(body.loginRequired||body.sourceUnavailable||body.filteredVideo||!ArticleSession.contentCurrent(body)||!TiebaReplyRelations.canReuse(body,offline)||!HupuDiscussion.canReuse(body,offline))state.remove("document");}
-        return state;
-    }catch(Exception ignored){return null;}}
+    static final class Snapshot {
+        final JSONObject state;
+        final Document body;
+        Snapshot(JSONObject state,Document body){this.state=state;this.body=body;}
+    }
+    JSONObject get(String url){Snapshot snapshot=load(url,true);return snapshot==null?null:snapshot.state;}
+    Snapshot load(String url,boolean includeBody){
+        try{
+            String encoded=prefs.getString(url,null);
+            if(encoded==null)return null;
+            JSONObject state=new JSONObject(encoded);
+            long age=System.currentTimeMillis()-state.optLong("bodyAt");
+            if(includeBody&&state.has("document")&&state.optInt("bodyFormat")==1&&age>=0&&age<=ArticleDiskCache.MAX_AGE
+                    &&ArticleDiskCache.session(url).equals(state.optString("session"))
+                    &&new ArticleDiskCache(context).namespace().equals(state.optString("namespace"))){
+                Document body=restore(state);
+                boolean offline=ReadingNetwork.offline(context);
+                if(!body.loginRequired&&!body.sourceUnavailable&&!body.filteredVideo&&ArticleSession.contentCurrent(body)
+                        &&TiebaReplyRelations.canReuse(body,offline)&&HupuDiscussion.canReuse(body,offline))return new Snapshot(state,body);
+            }
+            state.remove("document");
+            return new Snapshot(state,null);
+        }catch(Exception ignored){return null;}
+    }
     void save(String url,Document doc,Set<String> expanded,int position){
         save(url,doc,expanded,position,null);
     }

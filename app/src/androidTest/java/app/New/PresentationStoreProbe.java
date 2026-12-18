@@ -43,9 +43,9 @@ final class PresentationStoreProbe {
                 upgraded.recordPresentation(pool.subList(1,10),now+6);
                 FeedStore.Row read=pool.get(10),failed=pool.get(11),rejected=pool.get(12);
                 new ArticleReadHistory(test.getTargetContext(),database).mark(read.candidate,now+6);
-                Set<String> deferred=Set.of(failed.candidate.id);
+                // Both unavailable bodies must be supplied explicitly by the caller.
+                Set<String> deferred=Set.of(failed.candidate.id,rejected.candidate.id);
                 List<FeedStore.Row> rebuilt=new ArrayList<>(pool.subList(1,60));
-                rebuilt.set(11,rejected);
                 FeedStore.Row arrival=rows(6000,1,now+7).get(0);
                 rebuilt.add(arrival);
                 long rebuiltId=upgraded.commitRanking(upgraded.version("sources"),now+7,"cold","all",rebuilt);

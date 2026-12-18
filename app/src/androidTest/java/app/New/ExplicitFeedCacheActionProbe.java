@@ -35,7 +35,7 @@ final class ExplicitFeedCacheActionProbe {
             try(FeedStore store=new FeedStore(test.getTargetContext(),database)){for(Source source:Source.values())store.enable(source,source==Source.THEPAPER);store.upsertSnapshot(Source.THEPAPER,store.beginRefresh(Source.THEPAPER),candidates,now);}
             activity=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("test_database",database));
             controller=(DiscoveryController)field(activity,"controller");worker=(ExecutorService)field(controller,"storage");
-            ui(()->{try{((ArticlePreloader)field(controller,"preloader")).close();ArticlePreloader loader=new ArticlePreloader(activity,()->{},new ArticlePreloader.Loader(){public void load(Item item,Repository.Result<Document> result){calls++;}public void cancel(){}},40,()->{},true);Field f=DiscoveryController.class.getDeclaredField("preloader");f.setAccessible(true);f.set(controller,loader);}catch(Exception e){throw new IllegalStateException(e);}});
+            ui(()->{try{ArticlePreloader loader=new ArticlePreloader(activity,()->{},new ArticlePreloader.Loader(){public void load(Item item,Repository.Result<Document> result){calls++;}public void cancel(){}},40,()->{},true);DiscoveryWarmupProbe.installNative(controller,loader);}catch(Exception e){throw new IllegalStateException(e);}});
             await("initial foreground prefetch",()->calls>0&&!((List<?>)field(controller,"rows")).isEmpty()&&((List<?>)field(controller,"rows")).size()<=FeedBatch.SIZE);
             check(true,"actual foreground controller starts body transport with fresh source data");
             long frozen=(long)field(controller,"snapshot");String frozenRows=((List<?>)field(controller,"rows")).toString();
@@ -73,7 +73,7 @@ final class ExplicitFeedCacheActionProbe {
             check(onUi(()->calls>before),"accepted update starts new body transport without scrolling");
             int afterClick=calls;long expiry=SystemClock.elapsedRealtime()+((ActionPrefetchBudget)field(controller,"prefetchBudget")).remaining(SystemClock.elapsedRealtime())+1000;
             while(SystemClock.elapsedRealtime()<expiry){ui(()->controller.viewport(0));Thread.sleep(250);}
-            check(onUi(()->!active()&&!((ArticlePreloader)field(controller,"preloader")).busy()&&calls==afterClick),"clicked window naturally expires despite repeated passive layout callbacks");
+            check(onUi(()->!active()&&!DiscoveryWarmupProbe.busy(controller)&&calls==afterClick),"clicked window naturally expires despite repeated passive layout callbacks");
             ui(controller::stop);int stopped=calls;
             ui(()->{publish(clicked);((View)field(activity,"updates")).performClick();controller.viewport(0);});Thread.sleep(900);
             check(onUi(()->!active()&&calls==stopped),"background update callbacks cannot grant credit or start transport");

@@ -79,6 +79,55 @@ final class ArticleDiskCache {
     private boolean readerPinned(String url){return pinnedTopicUrls().contains(url);}
     private File file(String url,String namespace,String session){return new File(root(),HotCandidate.hash(namespace+"\n"+session+"\n"+url)+".json");}
     private File file(String url,String namespace,String session,String post){File parent=file(url,namespace,session);return post.isEmpty()?parent:new File(root(),parent.getName().replace(".json","-")+HotCandidate.hash(post)+".json");}
+    // Only exact, previously decoded files may skip JSON parsing at page admission.
+    // File names bind the URL, cache namespace and account. Topics have extra post sessions.
+    private static final class Receipt {
+        final long at;
+        final byte[] digest;
+        final boolean offline;
+        final Map<String,String> posts;
+        final long oldest;
+        Receipt(Document root,byte[] digest,boolean offline){
+            at=root.cachedAt;this.digest=digest;this.offline=offline;
+            long first=at;
+            if(root.topic==null)posts=Collections.emptyMap();
+            else{
+                posts=new HashMap<>();
+                posts.put(root.topic.postUrl,root.topic.postSession);
+                for(Document body:root.topicBodies.values()){
+                    first=Math.min(first,body.cachedAt);
+                    if(body.topic!=null)posts.put(body.topic.postUrl,body.topic.postSession);
+                }
+            }
+            oldest=first;
+        }
+        boolean current(long now){
+            if(now<at||now-oldest>MAX_AGE)return false;
+            for(Map.Entry<String,String> post:posts.entrySet())if(!post.getValue().equals(session(post.getKey())))return false;
+            return true;
+        }
+    }
+    private static final android.util.LruCache<File,Receipt> receipts=new android.util.LruCache<>(256);
+    boolean verified(Item item,String namespace,String session,boolean offline,long now){
+        if(Looper.myLooper()==Looper.getMainLooper())throw new IllegalStateException("Disk cache must run on worker");
+        File path=file(item.url,namespace,session);
+        Receipt receipt=receipts.get(path);
+        if(receipt!=null&&receipt.offline==offline&&receipt.current(now)
+                &&item.selectedTopicPost.isEmpty()&&namespace.equals(namespace())&&path.length()<=MAX_TOPIC_ENTRY){
+            try(InputStream input=new FileInputStream(path)){
+                java.security.MessageDigest hash=java.security.MessageDigest.getInstance("SHA-256");
+                byte[] buffer=new byte[16384];int count,total=0;
+                while((count=input.read(buffer))!=-1){
+                    total+=count;
+                    if(total>MAX_TOPIC_ENTRY||Thread.currentThread().isInterrupted())return false;
+                    hash.update(buffer,0,count);
+                }
+                if(java.security.MessageDigest.isEqual(receipt.digest,hash.digest()))return true;
+            }catch(Exception unavailable){return false;}
+        }
+        Hit hit=read(item.url,namespace,session,offline,now);
+        return hit!=null&&TopicBundle.initialReady(hit.document)&&ArticleVersion.readableCached(item,hit.document,now,offline);
+    }
     static final class Hit {final Document document;final long at;Hit(Document document,long at){this.document=document;this.at=at;}}
     Hit read(String url,String namespace,String session,boolean offline,long now){
         return read(url,namespace,session,offline,now,"");
@@ -109,6 +158,8 @@ final class ArticleDiskCache {
             // Migrate a previous version's last-post-only record before another
             // post replaces the topic slot. Preserve its acquisition timestamp.
             if(post.isEmpty()&&doc.topic!=null)writeRecord(TopicBundle.leaf(doc),namespace,session,at,retention,doc.topic.postUrl);
+            if(post.isEmpty()&&TopicBundle.initialReady(doc))
+                receipts.put(file,new Receipt(doc,java.security.MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()),offline));
             file.setLastModified(now);return new Hit(doc,at);
         }catch(Exception ex){file.delete();return null;}
     }

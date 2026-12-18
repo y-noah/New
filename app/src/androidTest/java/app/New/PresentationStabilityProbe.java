@@ -35,8 +35,8 @@ final class PresentationStabilityProbe {
             DiscoveryController old=(DiscoveryController)field(home,"controller");ExecutorService oldWorker=(ExecutorService)field(old,"storage");workers.add(oldWorker);ui(old::close);oldWorker.awaitTermination(8,TimeUnit.SECONDS);
             ui(()->{
                 controller=new DiscoveryController(home,home,true,new HotSourceCollector.Transport(){public boolean offline(){return false;}public HotSourceCollector.Request start(Source source,boolean browser,Repository.Result<List<Item>> callback){return ()->{};}});
-                set(home,"controller",controller);workers.add((ExecutorService)field(controller,"storage"));((ArticlePreloader)field(controller,"preloader")).close();
-                set(controller,"preloader",new ArticlePreloader(home,()->{},new ArticlePreloader.Loader(){public void load(Item item,Repository.Result<Document> callback){startedBodies++;}public void cancel(){}},75,()->{},true));controller.start();
+                set(home,"controller",controller);workers.add((ExecutorService)field(controller,"storage"));
+                DiscoveryWarmupProbe.installNative(controller,new ArticlePreloader(home,()->{},new ArticlePreloader.Loader(){public void load(Item item,Repository.Result<Document> callback){startedBodies++;}public void cancel(){}},75,()->{},true));controller.start();
             });
             await("cold native feed with hung bodies",()->rows().size()==15);await("never-completing body source starts",()->startedBodies>0);
             Set<String> seen=ids();

@@ -51,7 +51,7 @@ final class LiveBatchCacheProbe {
             long now=SystemClock.elapsedRealtime();
             if(now>=nextStatus){String status=name+" prepared="+acquired.size()+"/"+items.size()+" elapsedMs="+(now-started)+"\n";report.append(status);Bundle update=new Bundle();update.putString("stream",status);test.sendStatus(1,update);nextStatus=now+15000;}
             if(acquired.size()==items.size())break;
-            if(onUi(()->!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())&&!((ArticlePreloader)field(controller,"preloader")).busy()))break;
+            if(onUi(()->!((ActionPrefetchBudget)field(controller,"prefetchBudget")).active(SystemClock.elapsedRealtime())&&!DiscoveryWarmupProbe.busy(controller)))break;
             Thread.sleep(250);
         }
         for(Item item:items)report.append("BODY batch=").append(name).append(" source=").append(item.source).append(" id=").append(HotCandidate.hash(item.url)).append(" preparedMs=").append(acquired.getOrDefault(item.url,-1L)).append('\n');
@@ -90,7 +90,7 @@ final class LiveBatchCacheProbe {
             try(FeedStore seed=new FeedStore(context,database)){for(Source source:Source.values())seed.enable(source,sources.contains(source));for(Source source:sources){List<HotCandidate> subset=new ArrayList<>();for(HotCandidate item:pool)if(item.source==source)subset.add(item);seed.upsertSnapshot(source,seed.beginRefresh(source),subset,observed);}}
             home=(DiscoveryActivity)test.startActivitySync(new Intent(context,DiscoveryActivity.class).putExtra("test_database",database).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));controller=(DiscoveryController)field(home,"controller");storage=(ExecutorService)field(controller,"storage");
             await("ordinary finite home ready",()->(boolean)field(controller,"ready")&&(boolean)field(controller,"foreground")&&!rows().isEmpty(),15000);
-            check(onUi(()->(boolean)field(controller,"autoRefresh")&&field(field(controller,"preloader"),"loader")==null),"ordinary caching enabled without replacing loader or suspending models");
+            check(onUi(()->(boolean)field(controller,"autoRefresh")&&DiscoveryWarmupProbe.usesProductionLoaders(controller)),"ordinary caching enabled without replacing loader or suspending models");
             List<Item> before=batch();int cold=0;for(Item item:before)if(!file(item).exists())cold++;report.append("INITIAL pool=").append(pool.size()).append(" displayed=").append(before.size()).append(" coldDiskAtFirstObservation=").append(cold).append("; no cache clearing\n");
             Map<String,Long> initial=runBatch("initial",before);long first=(long)field(controller,"snapshot");
             Thread.sleep(2000);
@@ -101,7 +101,7 @@ final class LiveBatchCacheProbe {
             check(removed,"old non-shared body files evicted after actual replacement; oldUnique="+old);
             check(after.stream().map(i->i.source).distinct().count()>=2,"actual displayed live batch includes multiple public sources");
             shell("input keyevent 3");await("actual Android background",()->!(boolean)field(controller,"foreground"),5000);drain();Map<String,String> stopped=inventory();for(int n=0;n<10;n++){ui(()->controller.viewport(0));Thread.sleep(500);}
-            check(stopped.equals(inventory())&&onUi(()->!((ArticlePreloader)field(controller,"preloader")).busy()),"background passive callbacks cannot launch body work or create files");
+            check(stopped.equals(inventory())&&onUi(()->!DiscoveryWarmupProbe.busy(controller)),"background passive callbacks cannot launch body work or create files");
             offlineReaders(after,database);
             report.append("RESULT initial=").append(initial.size()).append('/').append(before.size()).append(" refreshed=").append(refreshed.size()).append('/').append(after.size()).append("\n");
         }catch(Throwable error){failures++;report.append("ERROR ").append(android.util.Log.getStackTraceString(error)).append('\n');}

@@ -1,6 +1,7 @@
 package app.New;
 
 import java.util.*;
+import app.New.discovery.FeedStore;
 import java.util.function.Predicate;
 import static app.New.Models.*;
 
@@ -17,6 +18,27 @@ final class ArticleWarmupOrder {
         append(ordered,current.subList(shown,current.size()),browser);
         ordered.addAll(later);
         return ordered;
+    }
+
+    /** Independent boards keep their displayed order and never evict the home window. */
+    static List<Item> board(List<FeedStore.Row> rows,int first,int count){
+        List<Item> result=new ArrayList<>();
+        if(first<0||first>=rows.size()||count<=0)return result;
+        int end=first+Math.min(rows.size()-first,Math.min(12,count)+2);
+        for(int i=first;i<end;i++)if(!rows.get(i).candidate.video)result.add(rows.get(i).candidate.readerItem());
+        return result;
+    }
+
+    /** Slow next-page requests must not displace visible articles. */
+    static void promoteNext(List<Item> ordered,List<Item> next,int after){
+        for(Source source:List.of(Source.ZHIHU,Source.HUPU)){
+            for(Item item:next){
+                if(item.source!=source)continue;
+                if((source==Source.HUPU||SourceSession.authenticatedZhihu(item.url))&&ordered.remove(item))
+                    ordered.add(Math.min(after,ordered.size()),item);
+                break;
+            }
+        }
     }
 
     private static void append(List<Item> ordered,List<Item> tier,Predicate<Item> browser){

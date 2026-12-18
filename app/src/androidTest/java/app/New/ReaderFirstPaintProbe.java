@@ -20,15 +20,36 @@ final class ReaderFirstPaintProbe {
     private Object field(String name)throws Exception{Field f=MainActivity.class.getDeclaredField(name);f.setAccessible(true);return f.get(reader);}
     private void call(String name,Class<?>[] types,Object... args)throws Exception{Method m=MainActivity.class.getDeclaredMethod(name,types);m.setAccessible(true);m.invoke(reader,args);}
     private void ui(Runnable action){test.runOnMainSync(action);}
+    private static boolean hasLabel(View view,String label){
+        if(view instanceof android.widget.TextView text&&label.contentEquals(text.getText()))return true;
+        if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++)if(hasLabel(group.getChildAt(i),label))return true;
+        return false;
+    }
+    private void preview(Item item){
+        ui(()->{try{
+            Field reading=MainActivity.class.getDeclaredField("reading");reading.setAccessible(true);reading.set(reader,null);
+            Field start=MainActivity.class.getDeclaredField("readerStartedAt");start.setAccessible(true);
+            start.setLong(reader,SystemClock.elapsedRealtime()-3100);
+            call("showLoading",new Class<?>[]{});
+            View pane=(View)field("content");
+            check(hasLabel(pane,item.title)&&hasLabel(pane,item.source.label)&&hasLabel(pane,item.snippet),"preview exposes the source, headline and distinct summary before extraction");
+            check(!hasLabel(pane,"打开原文"),"source action is deferred until the slow-read callback");
+        }catch(Exception e){throw new IllegalStateException(e);}});
+        test.waitForIdleSync();
+        ui(()->{try{
+            check(hasLabel((View)field("content"),"打开原文")&&field("reading")==null,"delayed source action does not publish a preview as a body");
+        }catch(Exception e){throw new IllegalStateException(e);}});
+    }
     void run(){
         String database="test-ui-first-paint.db";
         try{
             // No initial item: onCreate finishes; prevent finish in the lifecycle by
             // supplying a preseeded memory cache, just as a real cached opening does.
-            Item item=new Item(Source.ITHOME,"正文首帧切换验证","https://www.ithome.com/0/first-paint-987654.htm","");
+            Item item=new Item(Source.ITHOME,"正文首帧切换验证","https://www.ithome.com/0/first-paint-987654.htm","",false,"列表摘要在正文之前可见",null);
             Document doc=new Document();doc.url=item.url;doc.title=item.title;doc.blocks.add(new Block("text","可见正文首帧，加载界面只能在这些文字已绘制后撤下。".repeat(20)));ArticleVersion.capture(item,doc);
             Repository cache=new Repository(test.getTargetContext());cache.cacheArticle(doc);cache.close();
             reader=(MainActivity)test.startActivitySync(new Intent(test.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("discovery_item",item.json().toString()).putExtra("test_database",database));
+            preview(item);
             for(int round=0;round<3;round++){
                 View[] retained={null};WebView[] target={null};
                 ui(()->{try{

@@ -19,7 +19,8 @@ final class ArticleFailure {
     static ArticleFailure from(Exception error){
         String message=Repository.explain(error);
         if(error instanceof Repository.HttpFailure){Repository.HttpFailure http=(Repository.HttpFailure)error;return http(message,http.status,http.retryAt);}
-        if(error instanceof java.net.SocketTimeoutException||error instanceof java.net.UnknownHostException||error instanceof java.net.ConnectException||error instanceof java.net.SocketException)return new ArticleFailure(Kind.TRANSIENT,message);
+        if(error instanceof java.net.SocketTimeoutException)return new ArticleFailure(Kind.TRANSIENT,"连接超时，请检查网络后重试。");
+        if(error instanceof java.net.UnknownHostException||error instanceof java.net.SocketException)return new ArticleFailure(Kind.TRANSIENT,"连接中断，请检查网络后重试。");
         if(error instanceof javax.net.ssl.SSLException||error instanceof SecurityException)return new ArticleFailure(Kind.PERMANENT,message);
         return unknown(message);
     }

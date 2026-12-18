@@ -15,7 +15,7 @@ import java.util.*;
  * Source commits and feed snapshots are transactions with stale-result checks.
  */
 public final class FeedStore extends SQLiteOpenHelper {
-    private static final int DATABASE_VERSION=18;
+    private static final int DATABASE_VERSION=19;
     public static final String DATABASE="personalized-hot-topics-v1.db";
     public static final long BODY_LANGUAGE_TTL=10*60_000L;
     public static final long VIDEO_EVIDENCE_TTL=7L*24*60*60*1000;
@@ -29,6 +29,7 @@ public final class FeedStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE sources (id TEXT PRIMARY KEY, requested INTEGER NOT NULL DEFAULT 0, committed INTEGER NOT NULL DEFAULT 0, success_at INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'EMPTY', error TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, retry_at INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE candidates (id TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES sources(id), payload TEXT NOT NULL, text_hash TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, rank INTEGER NOT NULL, active INTEGER NOT NULL)");
         db.execSQL("CREATE INDEX candidates_source ON candidates(source,active,rank)");
+        createBoardHistory(db);
         createSnapshots(db);
         createPresentations(db);
         FeedExposureHistory.create(db);
@@ -37,8 +38,14 @@ public final class FeedStore extends SQLiteOpenHelper {
             ContentValues v=new ContentValues();v.put("id",source.name());v.put("enabled",HotSourceCatalog.defaultEnabled(source)?1:0);db.insertOrThrow("sources",null,v);
         }
     }
+    private static void createBoardHistory(SQLiteDatabase db){
+        db.execSQL("CREATE TABLE board_items(source TEXT NOT NULL REFERENCES sources(id), headline TEXT NOT NULL, added_at INTEGER NOT NULL, retired_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(source,headline))");
+        db.execSQL("CREATE INDEX board_additions ON board_items(source,added_at)");
+    }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
-        if(oldVersion<16||oldVersion>17||newVersion!=18)throw new IllegalStateException("Explicit data migration required");
+        if(oldVersion<16||oldVersion>=DATABASE_VERSION||newVersion!=DATABASE_VERSION)throw new IllegalStateException("Explicit data migration required");
+        createBoardHistory(db);
+        if(oldVersion==18)return;
         if(oldVersion==16)removeRetiredPreferences(db);
         // A snapshot can contain several sources in one serialized row.
         db.execSQL("DELETE FROM snapshots");
@@ -84,7 +91,7 @@ public final class FeedStore extends SQLiteOpenHelper {
     }
     /** Select a bounded hot window from the current unread source supply. */
     public List<Row> selectRecommendations(List<Row> ranked,long now){
-        List<Row> ordered=FeedSourceBalance.arrange(unread(ranked),balanceTurn());
+        List<Row> ordered=FeedSourceBalance.arrange(unread(ranked),balanceTurn(),quietBoards(db(),now));
         int limit=RecommendationWindow.sizeForPages(recommendationPages());
         return new ArrayList<>(ordered.subList(0,Math.min(ordered.size(),limit)));
     }
@@ -104,7 +111,7 @@ public final class FeedStore extends SQLiteOpenHelper {
                 try{lastShown.put(Source.valueOf(name),cursor.getLong(1));}catch(IllegalArgumentException ignored){}
             }
         }
-        return FeedSourceBalance.orderAdmission(eligible,turn,lastShown);
+        return FeedSourceBalance.orderAdmission(eligible,turn,lastShown,quietBoards(db,now));
     }
     public void recordPresentation(Collection<Row> visible,long now){recordPresentation(visible,now,false);}
     public void recordPresentation(Collection<Row> visible,long now,boolean balanced){
@@ -196,6 +203,18 @@ public final class FeedStore extends SQLiteOpenHelper {
             db.setTransactionSuccessful();return new RefreshFallback(next,true);
         }catch(JSONException error){throw new IllegalStateException(error);}finally{db.endTransaction();}
     }
+    /** Read-only refill plan. Never advance the presentation cycle before the tap. */
+    public List<Row> planRefill(List<Row> ranked,Set<String> visible,long now){
+        List<Row> eligible=unread(ranked);
+        eligible.removeIf(row->row.entries.stream().anyMatch(member->visible.contains(member.id)));
+        Map<String,Long> previous=delivered(now);
+        eligible.sort(Comparator.comparingLong(row->{
+            long at=0;
+            for(HotCandidate member:row.entries)at=Math.max(at,previous.getOrDefault(member.id,0L));
+            return at;
+        }));
+        return selectRecommendations(eligible,now);
+    }
     public List<Row> unpresented(List<Row> rows,long now){return RecommendationWindow.undelivered(unread(rows),delivered(now).keySet());}
     /** Local next batch with the current source revision. */
     public long presentationSnapshot(long id,String filter,List<Row> preferred,long now){
@@ -228,12 +247,51 @@ public final class FeedStore extends SQLiteOpenHelper {
             long revision=scalar(db,"SELECT requested FROM sources WHERE id=?",source.name());db.setTransactionSuccessful();return revision;
         }finally{db.endTransaction();}
     }
+    private static final String CHANGED_AT="board_changed:";
+    private static final String ADDED_AT="board_added:";
+    private static Set<Source> quietBoards(SQLiteDatabase db,long now){
+        Set<Source> quiet=EnumSet.noneOf(Source.class);
+        try(Cursor c=db.rawQuery("SELECT s.id,m.value,s.success_at FROM sources s JOIN meta m ON m.key=?||s.id WHERE s.enabled=1",new String[]{ADDED_AT})){
+            while(c.moveToNext())if(BoardFreshness.quiet(c.getLong(1),c.getLong(2),now))quiet.add(Source.valueOf(c.getString(0)));
+        }
+        return quiet;
+    }
+    // Inside the accepted snapshot transaction. Rejected, failed and interrupted requests
+    // leave the previous content clock intact. No article text is retained in this table.
+    private static void recordBoard(SQLiteDatabase db,Source source,Collection<HotCandidate> items,long at){
+        String id=source.name();
+        db.execSQL("DELETE FROM board_items WHERE source=? AND retired_at>0 AND retired_at<=?",new Object[]{id,at-BoardFreshness.DAY});
+        Set<String> active=new HashSet<>(),retired=new HashSet<>();
+        try(Cursor c=db.rawQuery("SELECT headline,retired_at FROM board_items WHERE source=?",new String[]{id})){
+            while(c.moveToNext())(c.getLong(1)==0?active:retired).add(c.getString(0));
+        }
+        if(active.isEmpty()){
+            // On an upgrade use the previous committed board as the baseline.
+            try(Cursor c=db.rawQuery("SELECT payload FROM candidates WHERE active=1 AND source=?",new String[]{id})){
+                while(c.moveToNext())active.add(BoardFreshness.key(parse(c.getString(0))));
+            }
+            long previous=scalar(db,"SELECT success_at FROM sources WHERE id=?",id);
+            long start=active.isEmpty()||previous<=0?at:previous;
+            for(String key:active)db.execSQL("INSERT INTO board_items(source,headline,added_at) VALUES(?,?,0)",new Object[]{id,key});
+            db.execSQL("INSERT OR REPLACE INTO meta VALUES (?,?)",new Object[]{CHANGED_AT+id,start});
+            db.execSQL("INSERT OR REPLACE INTO meta VALUES (?,?)",new Object[]{ADDED_AT+id,start});
+        }
+        boolean initial=active.isEmpty();
+        BoardFreshness.Delta delta=BoardFreshness.compare(items,active,retired);
+        if(!delta.changed())return;
+        for(String key:delta.removed)db.execSQL("UPDATE board_items SET retired_at=? WHERE source=? AND headline=?",new Object[]{at,id,key});
+        for(String key:delta.returned)db.execSQL("UPDATE board_items SET retired_at=0 WHERE source=? AND headline=?",new Object[]{id,key});
+        for(String key:delta.added)db.execSQL("INSERT INTO board_items(source,headline,added_at) VALUES(?,?,?)",new Object[]{id,key,initial?0:at});
+        db.execSQL("INSERT OR REPLACE INTO meta VALUES (?,?)",new Object[]{CHANGED_AT+id,at});
+        if(!delta.added.isEmpty())db.execSQL("INSERT OR REPLACE INTO meta VALUES (?,?)",new Object[]{ADDED_AT+id,at});
+    }
     public boolean upsertSnapshot(Source source,long revision,List<HotCandidate> candidates,long at){
         if(candidates.isEmpty()||candidates.size()>500)throw new IllegalArgumentException("Source snapshot size is invalid");
         LinkedHashMap<String,HotCandidate> unique=new LinkedHashMap<>();
         for(HotCandidate candidate:candidates){if(candidate.source!=source)throw new IllegalArgumentException("Mixed source snapshot");unique.putIfAbsent(candidate.id,candidate);}
         SQLiteDatabase db=db();db.beginTransaction();try{
             if(!refreshing(db,source,revision))return false;
+            recordBoard(db,source,unique.values(),at);
             db.execSQL("UPDATE candidates SET active=0 WHERE source=?",new Object[]{source.name()});
             for(HotCandidate c:unique.values()){
                 long first=scalar(db,"SELECT first_seen FROM candidates WHERE id=?",c.id);
@@ -276,8 +334,13 @@ public final class FeedStore extends SQLiteOpenHelper {
     public void cancelRefresh(Source source,long revision){
         db().execSQL("UPDATE sources SET requested=requested+1,status=CASE WHEN success_at>0 THEN 'STALE' ELSE 'EMPTY' END,error='' WHERE id=? AND requested=? AND committed<? AND status='REFRESHING'",new Object[]{source.name(),revision,revision});
     }
-    public JSONObject sourceState(Source source){try(Cursor c=db().rawQuery("SELECT requested,committed,success_at,status,error,enabled,retry_at,failures FROM sources WHERE id=?",new String[]{source.name()})){
-        if(!c.moveToFirst())throw new IllegalStateException("Source absent");return new JSONObject().put("requested",c.getLong(0)).put("committed",c.getLong(1)).put("lastSuccessAt",c.getLong(2)).put("status",c.getString(3)).put("error",c.getString(4)).put("enabled",c.getInt(5)!=0).put("retryAt",c.getLong(6)).put("failures",c.getLong(7));
+    public JSONObject sourceState(Source source){
+        long now=System.currentTimeMillis();
+        try(Cursor c=db().rawQuery("SELECT requested,committed,success_at,status,error,enabled,retry_at,failures,"
+                +"(SELECT value FROM meta WHERE key=?),"
+                +"(SELECT count(*) FROM board_items WHERE source=? AND added_at>0 AND added_at>? AND added_at<=?) FROM sources WHERE id=?",
+                new String[]{CHANGED_AT+source.name(),source.name(),""+(now-BoardFreshness.DAY),""+now,source.name()})){
+        if(!c.moveToFirst())throw new IllegalStateException("Source absent");return new JSONObject().put("requested",c.getLong(0)).put("committed",c.getLong(1)).put("lastSuccessAt",c.getLong(2)).put("status",c.getString(3)).put("error",c.getString(4)).put("enabled",c.getInt(5)!=0).put("retryAt",c.getLong(6)).put("failures",c.getLong(7)).put("lastChangedAt",c.getLong(8)).put("newCount24h",c.getInt(9));
     }catch(JSONException e){throw new IllegalStateException(e);}}
     public void enable(Source source,boolean enabled){SQLiteDatabase db=db();db.beginTransaction();try{ContentValues v=new ContentValues();v.put("enabled",enabled?1:0);if(db.update("sources",v,"id=? AND enabled<>?",new String[]{source.name(),enabled?"1":"0"})>0){
         db.execSQL("UPDATE sources SET requested=requested+1,status=CASE WHEN status='REFRESHING' THEN CASE WHEN success_at>0 THEN 'STALE' ELSE 'EMPTY' END ELSE status END WHERE id=?",new Object[]{source.name()});bump(db,"sources");
@@ -370,6 +433,12 @@ public final class FeedStore extends SQLiteOpenHelper {
             this.entries=Collections.unmodifiableList(new ArrayList<>(entries));this.refreshBasePosition=refreshBasePosition;
         }
         public Row withRefreshBasePosition(int position){return new Row(eventId,candidate,reason,entries,position);}
+        private volatile String encoded;
+        public String encoded(){
+            String value=encoded;
+            if(value==null)encoded=value=payload().toString();
+            return value;
+        }
         JSONObject payload(){
             JSONObject value=candidate.json();JSONArray sources=new JSONArray();for(HotCandidate entry:entries)sources.put(entry.json());
             try{
@@ -397,7 +466,7 @@ public final class FeedStore extends SQLiteOpenHelper {
         if(rows.size()>5000)throw new IllegalArgumentException("Feed too large");SQLiteDatabase db=db();db.beginTransaction();try{
             if(scalar(db,"SELECT value FROM meta WHERE key='sources'")!=sourceVersion){db.setTransactionSuccessful();return -1;}
             ContentValues v=new ContentValues();v.put("source_version",sourceVersion);v.put("created_at",at);v.put("mode",mode);v.put("filter",filter);long id=db.insertOrThrow("snapshots",null,v);
-            int position=0;for(Row row:unread(rows)){ContentValues item=new ContentValues();item.put("snapshot",id);item.put("position",position++);item.put("event_id",row.eventId);item.put("payload",row.payload().toString());item.put("reason",HotCandidate.clean(row.reason,120));db.insertOrThrow("snapshot_rows",null,item);}
+            int position=0;for(Row row:unread(rows)){ContentValues item=new ContentValues();item.put("snapshot",id);item.put("position",position++);item.put("event_id",row.eventId);item.put("payload",row.encoded());item.put("reason",HotCandidate.clean(row.reason,120));db.insertOrThrow("snapshot_rows",null,item);}
             long active=scalar(db,"SELECT value FROM meta WHERE key='active_snapshot'");
             if(active>0)db.execSQL("DELETE FROM snapshots WHERE id<>? AND id NOT IN (SELECT id FROM snapshots ORDER BY id DESC LIMIT 2)",new Object[]{active});
             else db.execSQL("DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY id DESC LIMIT 3)");db.setTransactionSuccessful();return id;
@@ -488,15 +557,16 @@ public final class FeedStore extends SQLiteOpenHelper {
     /** Freeze the verified first screen; language evidence may advance the source version. */
     public long admitPrepared(String mode,String filter,List<Row> ranked,List<Row> target,long now){
         if(target.isEmpty())return -1;
-        List<Row> ordered=new ArrayList<>();
-        Set<String> selected=new HashSet<>();
         long sourceVersion=version("sources");
-        for(Row row:target){
-            for(HotCandidate member:row.entries)if(!currentCandidate(member))return -1;
-            ordered.add(row);selected.add(row.eventId);
-        }
+        for(Row row:target)for(HotCandidate member:row.entries)if(!currentCandidate(member))return -1;
+        return commitRanking(sourceVersion,now,mode,filter,admissionOrder(ranked,target));
+    }
+    public static List<Row> admissionOrder(List<Row> ranked,List<Row> target){
+        List<Row> ordered=new ArrayList<>(target);
+        Set<String> selected=new HashSet<>();
+        for(Row row:target)selected.add(row.eventId);
         for(Row row:ranked)if(!selected.contains(row.eventId))ordered.add(row);
-        return commitRanking(sourceVersion,now,mode,filter,ordered);
+        return ordered;
     }
     public long latestSnapshot(){return scalar(db(),"SELECT MAX(id) FROM snapshots");}
     public long activeSnapshot(){long id=scalar(db(),"SELECT value FROM meta WHERE key='active_snapshot'");return scalar(db(),"SELECT COUNT(*) FROM snapshots WHERE id=?",""+id)>0?id:latestSnapshot();}
@@ -515,7 +585,7 @@ public final class FeedStore extends SQLiteOpenHelper {
         }return 0;
     }
     public void anchor(long snapshot,String eventId,int offset){ContentValues v=new ContentValues();v.put("anchor",eventId);v.put("offset",offset);db().update("snapshots",v,"id=?",new String[]{""+snapshot});}
-    public void clearDerivedCache(){SQLiteDatabase db=db();db.beginTransaction();try{db.delete("snapshots",null,null);db.delete("candidates",null,null);db.delete("article_progress",null,null);db.execSQL("UPDATE sources SET requested=requested+1,status='EMPTY',error='',success_at=0");bump(db,"sources");db.setTransactionSuccessful();}finally{db.endTransaction();}}
+    public void clearDerivedCache(){SQLiteDatabase db=db();db.beginTransaction();try{db.delete("snapshots",null,null);db.delete("candidates",null,null);db.delete("board_items",null,null);db.delete("meta","key GLOB ? OR key GLOB ?",new String[]{CHANGED_AT+"*",ADDED_AT+"*"});db.delete("article_progress",null,null);db.execSQL("UPDATE sources SET requested=requested+1,status='EMPTY',error='',success_at=0");bump(db,"sources");db.setTransactionSuccessful();}finally{db.endTransaction();}}
     /** Explicit user cleanup only. VACUUM is intentionally never part of scrolling or inference. */
     public boolean reclaimCacheSpace(){
         SQLiteDatabase db=db();if(db.inTransaction())throw new IllegalStateException("Compaction requires a committed transaction");

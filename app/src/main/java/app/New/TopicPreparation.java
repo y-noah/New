@@ -34,7 +34,7 @@ final class TopicPreparation implements AutoCloseable {
     }
     static boolean supports(Item item){return item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url);}
     private static String key(Item item){return item.url+"|"+ArticleVersion.hash(item);}
-    private boolean cachedVersion(Item item,Document doc){return ArticleVersion.readableCached(item,doc,System.currentTimeMillis(),ReadingNetwork.offline(activity));}
+    private boolean cachedVersion(Item item,Document doc){return ArticleVersion.readableCached(item,doc,System.currentTimeMillis(),false);}
     void plan(List<Item> candidates){
         ArticleSessionSnapshot.run(()->planSnapshot(candidates));
     }

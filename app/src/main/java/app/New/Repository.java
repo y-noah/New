@@ -144,7 +144,9 @@ public final class Repository {
             if(WeiboPost.sameSearchCookiePath(searchPeer,target))return peerCookie;
             return null;
         };
-        String userAgent=SourceSession.readingUserAgent(context,item.source);
+        // The desktop topic search returns posts in HTML. The mobile page is a script shell.
+        String userAgent=item.source==Source.WEIBO&&"s.weibo.com".equals(UrlPolicy.host(item.url))&&VideoPolicy.weiboTopic(item.url)
+                ?DESKTOP_UA:SourceSession.readingUserAgent(context,item.source);
         long cacheEpoch=articleCacheEpoch();
         String cacheSession=ArticleCookies.fingerprint(item.url,cookie,peerCookie);
         requests.submit(ticket->{
@@ -153,7 +155,17 @@ public final class Repository {
                 java.util.function.Predicate<String> pageGuard=topic?target->TiebaTopic.id(target)==TiebaTopic.id(item.url):
                         !searchPeer.isEmpty()?VideoPolicy::weiboTopic:DiscussionPages.supports(item.source,item.url)?target->DiscussionPages.samePage(item.source,item.url,target):null;
                 Document doc;
-                try{
+                String answers=ZhihuAnswers.firstPage(item);
+                if(!answers.isEmpty()){
+                    // Same-question API used by AnswerStream. Scope cookies to the API path
+                    // and never follow cross-question redirects or cache a shell as an answer.
+                    String scoped=manager.getCookie(answers);
+                    if(!SourceSession.authenticatedZhihuCookie(scoped)
+                            ||!cacheSession.equals(ArticleDiskCache.session(item.url)))throw new java.io.IOException("登录状态已变化");
+                    byte[] json=bytes(answers,scoped,item.url,4*1024*1024,ticket,userAgent,answers::equals);
+                    doc=ZhihuAnswers.parse(item,new org.json.JSONObject(new String(json,StandardCharsets.UTF_8)));
+                    if(AnswerStream.answers(doc)==0||doc.loginRequired||doc.sourceUnavailable)throw new java.io.IOException("暂无可读回答");
+                }else try{
                     String[] responseUrl={item.url};
                     String html=new String(bytes(item.url,cookie,item.url,4*1024*1024,ticket,userAgent,pageGuard,redirectCookies,
                             searchPeer.isEmpty()?null:target->responseUrl[0]=target),StandardCharsets.UTF_8);
@@ -162,15 +174,28 @@ public final class Repository {
                 }catch(WeiboPost.VisitorRequired gate){doc=WeiboPost.gateDocument(item.url);}
                 if(topic){
                     List<Item> choices=List.copyOf(doc.related);Item post=TiebaTopic.target(item,choices);if(post==null)throw new java.io.IOException("话题当前没有所选的可读取帖子");
-                    ticket.check();String postCookie=CookieManager.getInstance().getCookie(post.url),postSession=ArticleCookies.fingerprint(post.url,postCookie);long selectedAt=System.currentTimeMillis();
-                    String body=new String(bytes(post.url,postCookie,item.url,4*1024*1024,ticket,userAgent,target->DiscussionPages.samePage(Source.TIEBA,post.url,target)),StandardCharsets.UTF_8);
-                    Document thread=explicitReading?SourceParser.readingArticle(Source.TIEBA,body,post.url):SourceParser.article(Source.TIEBA,body,post.url);
+                    ticket.check();
+                    long selected=System.currentTimeMillis();
+                    String postSession=ArticleDiskCache.session(post.url),mobile=TiebaMobilePost.url(post.url);
+                    Document thread=null;
+                    if(!mobile.isEmpty())try{
+                        String scoped=manager.getCookie(mobile);
+                        byte[] page=bytes(mobile,scoped,item.url,4*1024*1024,ticket,userAgent,mobile::equals);
+                        if(java.util.Objects.equals(scoped,manager.getCookie(mobile)))
+                            thread=TiebaMobilePost.parse(new String(page,StandardCharsets.UTF_8),post);
+                    }catch(HttpFailure failure){
+                        if(failure.status==429||failure.retryAt>System.currentTimeMillis())throw failure;
+                    }catch(java.io.IOException unavailable){ticket.check();}
+                    // Pass a validated choice to the normal browser fallback without
+                    // classifying the empty shell as an acquired body.
+                    if(thread==null){thread=new Document();thread.url=post.url;}
                     if(thread.title.trim().isEmpty())thread.title=post.title;
-                    doc=TiebaTopic.attach(item.url,choices,thread,postSession,selectedAt);
+                    doc=TiebaTopic.attach(item.url,choices,thread,postSession,selected);
+                    doc.cachedNamespace=disk.namespace();doc.cachedSession=cacheSession;
                 }
                 if(doc.title.trim().isEmpty()&&!topic)doc.title=item.title;
                 ArticleVersion.capture(item,doc);
-                ticket.check();if(!cacheArticle(doc,cacheEpoch,cacheSession)){main.post(()->{if(!ticket.cancelled())cb.failure(ArticleFailure.session());});return;}Document result=doc;main.post(()->{if(!ticket.cancelled()){if(cacheEpoch==articleCacheEpoch()&&ArticleSession.contentCurrent(result)&&cacheSession.equals(ArticleDiskCache.session(item.url)))cb.success(result);else cb.failure(ArticleFailure.session());}});
+                ticket.check();if((!topic||doc.hasContent())&&!cacheArticle(doc,cacheEpoch,cacheSession)){main.post(()->{if(!ticket.cancelled())cb.failure(ArticleFailure.session());});return;}Document result=doc;main.post(()->{if(!ticket.cancelled()){if(cacheEpoch==articleCacheEpoch()&&ArticleSession.contentCurrent(result)&&cacheSession.equals(ArticleDiskCache.session(item.url)))cb.success(result);else cb.failure(ArticleFailure.session());}});
             }
             catch(Exception e) { main.post(()->{if(!ticket.cancelled())cb.failure(ArticleFailure.from(e).forNativeArticle(item.source));}); }
         });

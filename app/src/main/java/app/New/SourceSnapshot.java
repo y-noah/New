@@ -22,7 +22,7 @@ final class SourceSnapshot {
                 // the bridge limit on their own. Never trim prose, mutate the live page,
                 // or remove the external script tag used to recognize Weibo's visitor gate.
                 (source==Source.ZHIHU||source==Source.WEIBO||source==Source.TIEBA||source==Source.BAIDU?
-                    "if(html&&html.length>=4194304){var copy=document.implementation.createHTMLDocument('').importNode(document.documentElement,true);"+
+                    "if(html&&html.length>="+(source==Source.ZHIHU||source==Source.WEIBO?131072:4194304)+"){var copy=document.implementation.createHTMLDocument('').importNode(document.documentElement,true);"+
                     "copy.querySelectorAll('script:not([src]),style').forEach(function(n){n.remove();});html=copy.outerHTML;}":"")+
                 "return JSON.stringify({url:location.href,ready:document.readyState!=='loading',replyTimes:replyTimes,expanding:expanding,login:login,html:html!==null&&html.length<4194304?html:null});})()";
     }

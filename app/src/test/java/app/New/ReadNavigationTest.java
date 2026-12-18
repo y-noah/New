@@ -5,6 +5,17 @@ import static org.junit.Assert.*;
 
 public class ReadNavigationTest {
     private static final String OLD="https://s.weibo.com/weibo?q=test",NEXT="https://m.weibo.cn/search?containerid=test";
+    @Test public void readableBodiesRecheckPromptlyWithoutShorteningGateWait(){
+        Models.Document doc=new Models.Document();
+        doc.blocks.add(new Models.Block("text","正文"));
+        assertTrue(ReadNavigation.recheckDelay(doc,1)<300);
+        assertFalse(ReadNavigation.settled(doc,1,true));
+        assertFalse(ReadNavigation.settled(doc,2,false));
+        doc.loginRequired=true;
+        assertEquals(1200,ReadNavigation.recheckDelay(doc,1));
+        doc.loginRequired=false;doc.sourceUnavailable=true;
+        assertEquals(1200,ReadNavigation.recheckDelay(doc,2));
+    }
     @Test public void emptyTopicAndUnavailableShellCanHydrateAfterSecondSnapshot(){
         Models.Document shell=new Models.Document();shell.sourceUnavailable=true;
         for(int sample=1;sample<5;sample++){

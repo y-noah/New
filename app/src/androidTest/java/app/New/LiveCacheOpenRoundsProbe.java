@@ -46,7 +46,7 @@ final class LiveCacheOpenRoundsProbe {
     private String warmStatus(){
         List<FeedStore.Row> rows=batch();String[] status={""};ui(()->{
             int cached=0;for(FeedStore.Row row:rows)if(repo.cachedArticle(row.candidate.readerItem())!=null)cached++;
-            status[0]=" cached="+cached+" readerPending="+ReaderStartup.pending()+" preloaderBusy="+((ArticlePreloader)field(controller,"preloader")).busy()+" budgetMs="+((ActionPrefetchBudget)field(controller,"prefetchBudget")).remaining(SystemClock.elapsedRealtime())+" collecting="+field(controller,"loading")+" modelBusy="+(field(controller,"recommendation")!=null)+" foreground="+field(controller,"foreground")+" restriction="+PrefetchPolicy.restriction(home);
+            status[0]=" cached="+cached+" readerPending="+ReaderStartup.pending()+" preloaderBusy="+DiscoveryWarmupProbe.busy(controller)+" budgetMs="+((ActionPrefetchBudget)field(controller,"prefetchBudget")).remaining(SystemClock.elapsedRealtime())+" collecting="+field(controller,"loading")+" modelBusy="+(field(controller,"recommendation")!=null)+" foreground="+field(controller,"foreground")+" restriction="+PrefetchPolicy.restriction(home);
         });return status[0];
     }
     private Document cachedBody(Item item){

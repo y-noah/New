@@ -11,6 +11,10 @@ public final class FeedSourceBalance {
     /** Choose the front page from bodies already admitted by the caller. */
     static List<FeedStore.Row> orderAdmission(List<FeedStore.Row> rows,
             long turn,Map<Source,Long> lastShown){
+        return orderAdmission(rows,turn,lastShown,Collections.emptySet());
+    }
+    static List<FeedStore.Row> orderAdmission(List<FeedStore.Row> rows,
+            long turn,Map<Source,Long> lastShown,Set<Source> quiet){
         Map<Source,List<FeedStore.Row>> bySource=new EnumMap<>(Source.class);
         Map<Source,DoubleSummaryStatistics> metrics=new EnumMap<>(Source.class);
         Map<FeedStore.Row,Double> corrections=new HashMap<>();
@@ -51,7 +55,7 @@ public final class FeedSourceBalance {
                 long missed=turn-lastShown.getOrDefault(source,0L);
                 long wait=used==0&&missed>=ROTATE_AFTER_MISSED_PAGES?missed:0;
                 double heat=1+0.30*SourceHeat.strength(row.candidate)+0.15*corrections.getOrDefault(row,0.0);
-                double score=heat/(1+used);
+                double score=heat*weight(source,quiet)/(1+used);
                 int index=position.get(row);
                 if(wait>bestWait||wait==bestWait&&(score>bestScore||score==bestScore&&index<bestPosition)){
                     bestSource=source;bestWait=wait;bestScore=score;bestPosition=index;
@@ -89,13 +93,17 @@ public final class FeedSourceBalance {
     }
     public static List<FeedStore.Row> arrange(List<FeedStore.Row> rows){return arrange(rows,0);}
     public static List<FeedStore.Row> arrange(List<FeedStore.Row> rows,long turn){
+        return arrange(rows,turn,Collections.emptySet());
+    }
+    private static double weight(Source source,Set<Source> quiet){return quiet.contains(source)?0.5:1;}
+    static List<FeedStore.Row> arrange(List<FeedStore.Row> rows,long turn,Set<Source> quiet){
         List<FeedStore.Row> result=new ArrayList<>();
         Map<Source,ArrayDeque<Integer>> queues=new EnumMap<>(Source.class);
         for(int n=0;n<rows.size();n++)queues.computeIfAbsent(rows.get(n).candidate.source,k->new ArrayDeque<>()).add(n);
         while(!queues.isEmpty()){
             int remaining=0;for(ArrayDeque<Integer> queue:queues.values())remaining+=queue.size();
             int slots=Math.min(FeedBatch.SIZE-result.size()%FeedBatch.SIZE,remaining);
-            Map<Source,Integer> quotas=allocate(queues,slots,turn+result.size()/FeedBatch.SIZE);
+            Map<Source,Integer> quotas=allocate(queues,slots,turn+result.size()/FeedBatch.SIZE,quiet);
             Map<Source,Integer> emitted=new EnumMap<>(Source.class);
             for(int slot=0;slot<slots;slot++){
                 Source chosen=null;double best=Double.MAX_VALUE;int first=Integer.MAX_VALUE;
@@ -110,22 +118,24 @@ public final class FeedSourceBalance {
         }
         return result;
     }
-    private static Map<Source,Integer> allocate(Map<Source,ArrayDeque<Integer>> queues,int slots,long turn){
+    private static Map<Source,Integer> allocate(Map<Source,ArrayDeque<Integer>> queues,int slots,long turn,Set<Source> quiet){
         Map<Source,Integer> quotas=new EnumMap<>(Source.class);
         Set<Source> sources=EnumSet.copyOf(queues.keySet());
         int left=slots;
+        double total=0;for(Source source:sources)total+=weight(source,quiet);
         // Water-fill only when a source cannot supply its share. Pool length is
         // a capacity bound, never a source's weight or a popularity signal.
         while(!sources.isEmpty()){
-            double share=left/(double)sources.size();List<Source> shortSources=new ArrayList<>();
-            for(Source source:sources)if(queues.get(source).size()<share)shortSources.add(source);
+            double share=left/total;List<Source> shortSources=new ArrayList<>();
+            for(Source source:sources)if(queues.get(source).size()<share*weight(source,quiet))shortSources.add(source);
             if(shortSources.isEmpty())break;
-            for(Source source:shortSources){int size=queues.get(source).size();quotas.put(source,size);left-=size;sources.remove(source);}
+            for(Source source:shortSources){int size=queues.get(source).size();quotas.put(source,size);left-=size;total-=weight(source,quiet);sources.remove(source);}
         }
         if(left==0)return quotas;
-        double share=left/(double)sources.size(),fractionSum=0;int extra=left;
+        double fractionSum=0;int extra=left;
         Map<Source,Double> fractions=new EnumMap<>(Source.class);
         for(Source source:sources){
+            double share=left*weight(source,quiet)/total;
             int base=(int)Math.floor(share);quotas.put(source,base);extra-=base;
             fractions.put(source,share-base);fractionSum+=share-base;
         }

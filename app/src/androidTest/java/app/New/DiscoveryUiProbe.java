@@ -137,7 +137,7 @@ final class DiscoveryUiProbe {
         java.util.concurrent.atomic.AtomicInteger loads=new java.util.concurrent.atomic.AtomicInteger(),cancels=new java.util.concurrent.atomic.AtomicInteger();
         ArticlePreloader[] loader={null};
         ui(()->{controller().interacting(true);loader[0]=new ArticlePreloader(activity,()->{},new ArticlePreloader.Loader(){public void cancel(){cancels.incrementAndGet();}public void load(Item i,Repository.Result<Document> cb){loads.incrementAndGet();callback.set(cb);started.countDown();}},20,()->{});
-            try{Field slot=DiscoveryController.class.getDeclaredField("preloader");slot.setAccessible(true);((ArticlePreloader)slot.get(controller())).close();slot.set(controller(),loader[0]);}catch(Exception ex){throw new IllegalStateException(ex);}loader[0].offer(Collections.singletonList(item));});
+            DiscoveryWarmupProbe.installWeb(controller(),loader[0]);loader[0].offer(Collections.singletonList(item));});
         check(started.await(5,TimeUnit.SECONDS),"handoff request starts in discovery");
         Instrumentation.ActivityMonitor monitor=instrumentation.addMonitor(MainActivity.class.getName(),null,false);Activity reader=null;
         try{

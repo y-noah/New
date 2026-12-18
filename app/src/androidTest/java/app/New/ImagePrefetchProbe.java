@@ -68,7 +68,7 @@ final class ImagePrefetchProbe {
             controller=(DiscoveryController)field(discovery,"controller");storage=(ExecutorService)field(controller,"storage");
             await("three image requests",()->requested.size()>=3);
             check(requested.get(0).endsWith("-first.png")&&requested.get(1).endsWith("-first.png")&&requested.get(2).endsWith("-first.png")&&new HashSet<>(requested).size()==3,"current viewport spreads first figures across topics before downloading second figures");
-            check(onUi(()->!((ArticlePreloader)field(controller,"preloader")).busy()),"body acquisition completes before image requests start");
+            check(onUi(()->!DiscoveryWarmupProbe.busy(controller)),"body acquisition completes before image requests start");
             String first=requested.get(0),abandoned=requested.get(2);HotCandidate selected=onUiCandidate(first);
             ReaderImages diskReader=new ReaderImages(u->android.webkit.CookieManager.getInstance().getCookie(u),(url,ref,cookies)->{throw new IOException("Network must not run for prepared image");},8192);diskReader.attach(test.getTargetContext());
             check(Arrays.equals(png,diskReader.load(first,selected.originalUrl)),"before any card click a new image cache instance restores the proactive bytes from disk");

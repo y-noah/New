@@ -49,11 +49,10 @@ final class ReserveFeedProbe {
             ui(()->{
                 cache=new Repository(home);controller=new DiscoveryController(home,home,true,new HotSourceCollector.Transport(){public boolean offline(){return false;}public HotSourceCollector.Request start(Source source,boolean browser,Repository.Result<List<Item>> result){boardCalls++;board=result;return ()->{};}});
                 set(home,"controller",controller);workers.add((ExecutorService)field(controller,"storage"));
-                ((ArticlePreloader)field(controller,"preloader")).close();
                 ArticlePreloader loader=new ArticlePreloader(home,()->{},new ArticlePreloader.Loader(){public void load(Item item,Repository.Result<Document> result){bodies.add(new Body(item,result));}public void cancel(){}},FeedReserve.CAPACITY,()->{},true);
                 loader.observeFailure(item->{try{java.lang.reflect.Method method=DiscoveryController.class.getDeclaredMethod("bodyFailed",Item.class);method.setAccessible(true);method.invoke(controller,item);}catch(Exception error){throw new IllegalStateException(error);}});
                 loader.observePrepared((item,doc)->{try{java.lang.reflect.Method method=DiscoveryController.class.getDeclaredMethod("bodyPrepared",Item.class,Document.class);method.setAccessible(true);method.invoke(controller,item,doc);}catch(Exception error){throw new IllegalStateException(error);}});
-                set(controller,"preloader",loader);controller.start();
+                DiscoveryWarmupProbe.installNative(controller,loader);controller.start();
             });
             await("initial acquisition begins",()->!bodies.isEmpty());
             check(onUi(()->rows().size()==FeedBatch.SIZE),"cold native titles remain usable before optional body prefetch completes");
@@ -82,12 +81,12 @@ final class ReserveFeedProbe {
                 check(restoredCount==FeedBatch.SIZE,"every published body restores after RAM eviction even following an acquisition failure");
                 await("first future acquisition",()->bodies.size()>(FeedBatch.SIZE+1));String failedFuture=bodies.get((FeedBatch.SIZE+1)).item.url;
                 ui(()->bodies.get((FeedBatch.SIZE+1)).result.failure("controlled future failure"));
-                completeBatch((FeedBatch.SIZE+2),(FeedBatch.SIZE*FeedReserve.ROUNDS));await("replacement future preparation settles",()->!((ArticlePreloader)field(controller,"preloader")).busy());
+                completeBatch((FeedBatch.SIZE+2),(FeedBatch.SIZE*FeedReserve.ROUNDS));await("replacement future preparation settles",()->!DiscoveryWarmupProbe.busy(controller));
                 check(onUi(()->((FeedReserve)field(controller,"reserve")).future().size()==(FeedBatch.SIZE*FeedReserve.ROUNDS)&&((FeedReserve)field(controller,"reserve")).future().stream().noneMatch(row->row.candidate.originalUrl.equals(failedFuture))),"failed future slot is replaced proactively before a refresh is requested");
 
             }else{
             await("first future body in flight",()->bodies.size()==(FeedBatch.SIZE+1));
-            ArticlePreloader preparing=(ArticlePreloader)field(controller,"preloader");Object inFlight=field(preparing,"active");
+            ArticlePreloader preparing=DiscoveryWarmupProbe.nativeReader(controller);Object inFlight=field(preparing,"active");
             java.io.File orphan=new java.io.File(new java.io.File(home.getCacheDir(),"article-bodies-v1"),HotCandidate.hash("publication-cleanup-orphan")+".json");
             java.nio.file.Files.write(orphan.toPath(),"{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             Object budget=field(controller,"prefetchBudget");long lease=(long)field(budget,"deadline"),epoch=(long)field(controller,"prefetchEpoch");
@@ -102,7 +101,7 @@ final class ReserveFeedProbe {
             check(onUi(()->field(preparing,"active")==inFlight&&bodies.size()==(FeedBatch.SIZE+1)),"scrolling lets the single in-flight body finish without starting another request");
             ui(()->controller.interacting(false));Thread.sleep(800);
             check(onUi(()->field(preparing,"active")==inFlight&&bodies.size()==(FeedBatch.SIZE+1)),"ending a scroll resumes the same acquisition rather than restarting its source");
-            completeBatch(FeedBatch.SIZE,(FeedBatch.SIZE*FeedReserve.ROUNDS));await("initial cache settles",()->!((ArticlePreloader)field(controller,"preloader")).busy());
+            completeBatch(FeedBatch.SIZE,(FeedBatch.SIZE*FeedReserve.ROUNDS));await("initial cache settles",()->!DiscoveryWarmupProbe.busy(controller));
             Field writerField=ArticleDiskCache.class.getDeclaredField("writer");writerField.setAccessible(true);((ExecutorService)writerField.get(null)).submit(()->{}).get(8,TimeUnit.SECONDS);
             ArticleDiskCache disk=new ArticleDiskCache(home);String[] namespace={null};Map<String,String> sessions=new HashMap<>();ui(()->{namespace[0]=disk.namespace();for(Body body:bodies)sessions.put(body.item.url,ArticleDiskCache.session(body.item.url));});
             int saved=0;for(Body body:bodies)if(disk.read(body.item.url,namespace[0],sessions.get(body.item.url),false,System.currentTimeMillis())!=null)saved++;
@@ -137,7 +136,7 @@ final class ReserveFeedProbe {
             ui(()->board.failure("controlled offline"));await("source failure settles",()->!(boolean)field(controller,"loading"));
             check(onUi(()->rows().size()==FeedBatch.SIZE&&(long)field(controller,"snapshot")==visible),"failed source poll preserves the readable cached screen");
             ui(controller::stop);int calls=boardCalls,started=bodies.size();ui(()->{((Runnable)field(controller,"poolUpdate")).run();controller.viewport(0);});Thread.sleep(800);
-            check(onUi(()->boardCalls==calls&&bodies.size()==started&&!((ArticlePreloader)field(controller,"preloader")).busy()),"background cancels both polling and speculative body acquisition");
+            check(onUi(()->boardCalls==calls&&bodies.size()==started&&!DiscoveryWarmupProbe.busy(controller)),"background cancels both polling and speculative body acquisition");
             check(onUi(()->!((Handler)field(controller,"main")).hasCallbacks((Runnable)field(controller,"poolUpdate"))),"no five-minute callback survives background stop");
             }
             }

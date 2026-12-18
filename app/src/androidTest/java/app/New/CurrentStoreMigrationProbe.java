@@ -46,6 +46,7 @@ final class CurrentStoreMigrationProbe {
                 }
                 db.execSQL("INSERT INTO sources(id) VALUES ('QBITAI')");
                 db.execSQL("INSERT INTO candidates VALUES ('obsolete','QBITAI','{}','',0,0,1,1)");
+                db.execSQL("DROP TABLE board_items");
                 db.setVersion(16);
             }
             try(FeedStore reopened=new FeedStore(test.getTargetContext(),name)){
@@ -55,12 +56,25 @@ final class CurrentStoreMigrationProbe {
                         throw new IllegalStateException("Retired table survived: "+table);
                 }
                 if(count(db,"SELECT count(*) FROM sources WHERE id='QBITAI'")!=0||count(db,"SELECT count(*) FROM candidates WHERE id='obsolete'")!=0
-                        ||db.getVersion()!=18||reopened.recommendationPages()!=5||reopened.activeSnapshot()!=0
+                        ||db.getVersion()!=19||reopened.recommendationPages()!=5||reopened.activeSnapshot()!=0
                         ||!reopened.currentCandidate(article)||!new ArticleReadHistory(test.getTargetContext(),name).seen(article)
                         ||count(db,"SELECT count(*) FROM feed_exposure WHERE read_at>0")!=1){
                     throw new IllegalStateException("Migration did not retain active source metadata, settings and read facts");
                 }
-                result.putString("stream","PASS v16 → v18 removes retired ranking and preference data; preserves sources, settings and read facts\n");
+                long id=reopened.commitRanking(reopened.version("sources"),now,"cold","all",
+                        List.of(new FeedStore.Row("kept",article,"")));
+                reopened.activateSnapshot(id);
+                db.execSQL("DROP TABLE board_items");
+                db.setVersion(18);
+            }
+            try(FeedStore updated=new FeedStore(test.getTargetContext(),name)){
+                if(updated.activeSnapshot()<=0||!updated.currentCandidate(article)||updated.recommendationPages()!=5)
+                    throw new IllegalStateException("v18 migration dropped the active snapshot or settings");
+                updated.upsertSnapshot(Source.THEPAPER,updated.beginRefresh(Source.THEPAPER),List.of(article),now+1);
+                org.json.JSONObject board=updated.sourceState(Source.THEPAPER);
+                if(board.getLong("lastChangedAt")!=now||board.getInt("newCount24h")!=0)
+                    throw new IllegalStateException("Unchanged migrated board counted as new");
+                result.putString("stream","PASS v16 and v18 upgrades preserve live data and initialize headline history\n");
                 status=Activity.RESULT_OK;
             }
         }catch(Throwable failure){

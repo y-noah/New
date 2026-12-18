@@ -30,7 +30,7 @@ final class BodyLanguageFlowProbe {
             await(()->(boolean)field(controller,"ready")&&((List<?>)field(activity,"feed")).size()==3);
             HotCandidate target=candidates.get(0);Document prose=new Document();prose.url=target.originalUrl;prose.title=target.title;
             prose.blocks.add(new Block("text","This report describes scientific observations and discusses their implications for future research. ".repeat(10)));
-            ui(()->{Repository repo=new Repository(activity);ArticleVersion.capture(target.readerItem(),prose);repo.cacheArticle(prose);repo.close();((ArticlePreloader)field(controller,"preloader")).offer(Collections.singletonList(target.readerItem()));});
+            ui(()->{Repository repo=new Repository(activity);ArticleVersion.capture(target.readerItem(),prose);repo.cacheArticle(prose);repo.close();DiscoveryWarmupProbe.offer(controller,target.readerItem());});
             FeedStore store=(FeedStore)field(controller,"store");long until=SystemClock.elapsedRealtime()+8000;boolean recorded=false;
             while(!recorded&&SystemClock.elapsedRealtime()<until){recorded=storage.submit(()->store.candidates(100,0).stream().anyMatch(c->c.id.equals(target.id)&&c.bodyLanguage==ContentLanguage.Body.NON_CHINESE)).get(3,TimeUnit.SECONDS);if(!recorded)Thread.sleep(50);}
             check(recorded,"real preloader cache hit persists foreign body evidence through controller");

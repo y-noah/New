@@ -126,7 +126,10 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         list=new ListView(this);configureListFocus();list.setVerticalScrollBarEnabled(false);list.setDivider(null);list.setCacheColorHint(bg);list.setSelector(android.R.color.transparent);list.setClipToPadding(false);list.setPadding(0,dp(48),0,dp(12));list.setAdapter(adapter);
         navigation=new FeedNavigationLayout(this,list,top,()->controller!=null&&("feed".equals(page)||sourceHotPage()),()->{if(sourceHotPage())refreshSourceHot();else refreshFeed();});
         navigation.observeToolbarVisibility(this::updateRefreshAnimation);
-        list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScrollStateChanged(AbsListView view,int state){navigation.scrollState(state);topicScrolling=state!=0;if(topicPreparation!=null)topicPreparation.interacting(topicScrolling);if(!topicScrolling){if(sourceHotPage()&&hotSource==Source.TIEBA)planTopics();publishPreparedTopics();}if(controller!=null)controller.scrollState(state);}public void onScroll(AbsListView view,int first,int count,int total){View child=list.getChildAt(0);navigation.scrolled(first,child==null?0:child.getTop());if("feed".equals(page)&&!feed.isEmpty()){feedPosition=first;feedOffset=child==null?0:child.getTop();if(controller!=null)controller.scrollViewport(first,count,feedOffset);}else if(!topicScrolling&&sourceHotPage()&&hotSource==Source.TIEBA&&count>0)planTopics();sampleExposure();}});
+        list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScrollStateChanged(AbsListView view,int state){navigation.scrollState(state);topicScrolling=state!=0;if(topicPreparation!=null)topicPreparation.interacting(topicScrolling);if(!topicScrolling){if(sourceHotPage()&&hotSource==Source.TIEBA)planTopics();publishPreparedTopics();}if(controller!=null)controller.scrollState(state);}public void onScroll(AbsListView view,int first,int count,int total){View child=list.getChildAt(0);navigation.scrolled(first,child==null?0:child.getTop());if("feed".equals(page)&&!feed.isEmpty()){feedPosition=first;feedOffset=child==null?0:child.getTop();if(controller!=null)controller.scrollViewport(first,count,feedOffset);}else if(sourceHotPage()&&count>0){
+            if(!topicScrolling&&hotSource==Source.TIEBA)planTopics();
+            planBoard(first,count);
+        }sampleExposure();}});
         list.getViewTreeObserver().addOnGlobalLayoutListener(exposureLayout);
         root.addView(navigation,new LinearLayout.LayoutParams(-1,0,1));
         pageHeading();
@@ -233,13 +236,18 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     Document preparedTopicForOpen(Item item){return TopicPreparation.supports(item)?topicPreparation.ready(item):null;}
     private void open(HotCandidate candidate){
         if(openingReader)return;
+        long openedAt=android.os.SystemClock.elapsedRealtime();
         Item selected=candidate.readerItem();Document prepared=preparedTopicForOpen(selected);
         hideSearchKeyboard();
         if(ReaderStartup.failed()){new AlertDialog.Builder(this).setMessage("阅读器暂时未准备好，可以重试准备。当前列表会保留。").setNegativeButton("取消",null).setPositiveButton("重试准备",(dialog,which)->prepareReader(candidate,true)).show();return;}
         if(ReaderStartup.pending()){prepareReader(candidate,false);return;}
-        openingReader=true;long openedAt=android.os.SystemClock.elapsedRealtime();String preparedToken=prepared==null?null:PreparedTopicHandoff.offer(selected,prepared);remember();String prefetchPlan=controller.readerPrefetchPlan(candidate);String handoff=controller.handoff(candidate.readerItem());controller.stop();
+        openingReader=true;String preparedToken=prepared==null?null:PreparedTopicHandoff.offer(selected,prepared);remember();String prefetchPlan=controller.readerPrefetchPlan(candidate);String handoff=controller.handoff(selected);controller.stop(true);
         try{startActivity(new Intent(this,MainActivity.class).putExtra("discovery_item",candidate.readerItem().json().toString()).putExtra("discovery_candidate",candidate.json().toString()).putExtra("reader_prefetch_plan",prefetchPlan).putExtra("test_database",getIntent().getStringExtra("test_database")).putExtra("article_handoff",handoff).putExtra("prepared_topic",preparedToken).putExtra("reader_open_started",openedAt).putExtra("direct_reader",true));}
         catch(RuntimeException failure){ArticleHandoff.cancel(handoff);throw failure;}
+    }
+    private void planBoard(int first,int count){
+        if(controller!=null&&sourceHotPage()&&sourceHotState!=null&&sourceHotState.optBoolean("enabled"))
+            controller.boardViewport(sourceHotRows,first,count);
     }
     private boolean sourceHotPage(){return SOURCE_HOT_PAGE.equals(page);}
     private void showSourceHot(Source source){
@@ -279,6 +287,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
             nativeShellReady();
             adapter.notifyDataSetChanged();
             if(source==Source.TIEBA&&!topicScrolling)planTopics();
+            list.post(()->planBoard(list.getFirstVisiblePosition(),list.getChildCount()));
             updateToolbar();
             if(!manualResult&&state!=null){
                 // Leaving for a reader cancels foreground requests. Resume only a
@@ -326,14 +335,18 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
             if(n==0){controller.stop();startActivityForResult(new Intent(this,LoginActivity.class).putExtra("source",source.name()).putExtra("url",source.login).putExtra("board",true),201);loginReturn=source;}
             else if(n==1)controller.refreshSourceHot(source,null);
             else if(n==2)controller.retryBrowser(source);
-            else{JSONObject current=sources.get(source);new AlertDialog.Builder(this).setTitle(source.label).setMessage(sourceStatus(current)+(current==null||current.optString("error").isEmpty()?"":"\n"+current.optString("error"))).setPositiveButton("关闭",null).show();}
+            else{JSONObject current=sources.get(source);new AlertDialog.Builder(this).setTitle(source.label).setMessage(sourceStatus(current)+sourceChanges(current)+(current==null||current.optString("error").isEmpty()?"":"\n"+current.optString("error"))).setPositiveButton("关闭",null).show();}
         }).show();
+    }
+    private String sourceChanges(JSONObject state){
+        if(state==null||state.optLong("lastChangedAt")<=0)return "";
+        return "\n最近内容变化："+time(state.optLong("lastChangedAt"))+"\n近 24 小时新上榜："+state.optInt("newCount24h")+" 条";
     }
     private String sourceStatus(JSONObject state){return sourceStatus(state,true);}
     private String sourceStatus(JSONObject state,boolean includeSuccess){
         if(state==null)return "正在读取本机状态";
         String value=state.optString("status"),label;
-        switch(value){case "READY":label="已更新";break;case "REFRESHING":label="正在刷新";break;case "OFFLINE":label="离线，保留缓存";break;case "LOGIN_REQUIRED":label="需登录或访问受限";break;case "RATE_LIMITED":label="平台限制了刷新频率";break;case "STALE":label="本机缓存";break;case "EMPTY":label="尚未获取";break;default:label="暂未取得新内容";}
+        switch(value){case "READY":label="已检查";break;case "REFRESHING":label="正在刷新";break;case "OFFLINE":label="离线，保留缓存";break;case "LOGIN_REQUIRED":label="需登录或访问受限";break;case "RATE_LIMITED":label="平台限制了刷新频率";break;case "STALE":label="本机缓存";break;case "EMPTY":label="尚未获取";break;default:label="暂未取得新内容";}
         long last=state.optLong("lastSuccessAt");return (!state.optBoolean("enabled")?"已关闭 · ":"")+label+(includeSuccess&&last>0?"\n最近成功："+time(last):"")+(state.optLong("retryAt")>System.currentTimeMillis()?"\n可重试："+time(state.optLong("retryAt")):"");
     }
     private void chooseReadingSource(FeedStore.Row row){
@@ -412,7 +425,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         pauseExposure();feedIdentities=new HashSet<>();for(FeedStore.Row row:rows)feedIdentities.add(row.eventId);
         nativeFeedReady=true;readerAfterNativeDraw();
         if(restoreAnchor!=null){position=Math.min(restorePosition,Math.max(0,rows.size()-1));for(int n=0;n<rows.size();n++)if(EventGroups.matches(rows.get(n),restoreAnchor)){position=n;break;}offset=restoreOffset;restoreAnchor=null;}
-        feedReceived=true;feed=rows;planTopics();settleEmpty();this.newest=newest;feedPosition=position;feedOffset=offset;
+        feedReceived=true;feed=rows;if(!refreshing)planTopics();settleEmpty();this.newest=newest;feedPosition=position;feedOffset=offset;
         updateToolbar();
         if("feed".equals(page)){adapter.notifyDataSetChanged();if(position==0&&offset==0)list.setSelectionFromTop(0,0);else selectPosition(position,offset);}
     }

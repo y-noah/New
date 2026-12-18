@@ -29,10 +29,14 @@ public class ShortHeadlineGroupingTest {
         List<HotCandidate> candidates=new ArrayList<>();JSONArray pool=corpus.getJSONArray("candidates");for(int n=0;n<pool.length();n++)candidates.add(HotCandidate.fromJson(pool.getJSONObject(n)));
         List<FeedStore.Row> rows=CandidateOrder.arrange(candidates,false);Set<String> members=new HashSet<>();int groups=0,shortGroups=0,appointments=0;
         Set<String> shortTitles=Set.of("香港将上线网约车","杨幂给林俊杰伴舞","住房公积金更好用了");
-        for(FeedStore.Row row:rows){for(HotCandidate c:row.entries)assertTrue("Every identity occurs exactly once",members.add(c.id));if(row.entries.size()>1){groups++;assertEquals(2,row.entries.size());if(shortTitles.contains(row.candidate.title))shortGroups++;
+        for(FeedStore.Row row:rows){for(HotCandidate c:row.entries)assertTrue("Every identity occurs exactly once",members.add(c.id));if(row.entries.size()>1){groups++;if(row.entries.stream().anyMatch(c->c.title.contains("卢拉")&&c.title.contains("连任"))){
+                assertEquals(3,row.entries.size());
+                assertEquals(Set.of("巴西总统卢拉赢得连任","卢拉成功连任，当选巴西新一任总统"),Set.copyOf(row.entries.stream().map(c->c.title).toList()));
+            }else assertEquals(2,row.entries.size());
+            if(shortTitles.contains(row.candidate.title))shortGroups++;
             if(row.entries.stream().anyMatch(c->c.title.contains("总导演"))){appointments++;assertEquals(Set.of("2027 羊年央视春晚总导演公布，于蕾连续五年扛起重任","于蕾出任2027羊年央视春晚总导演，连续第5年执导春晚"),Set.copyOf(row.entries.stream().map(c->c.title).toList()));}
         }}
-        assertEquals(270,candidates.size());assertEquals(269,members.size());assertEquals(260,rows.size());assertEquals(9,groups);assertEquals(3,shortGroups);assertEquals(1,appointments);
+        assertEquals(270,candidates.size());assertEquals(269,members.size());assertEquals(258,rows.size());assertEquals(10,groups);assertEquals(3,shortGroups);assertEquals(1,appointments);
     }
     @Test public void samePlatformAmbiguityExplicitThreadsAndSubstantiveContextStaySeparate(){
         String title="香港将上线网约车";HotCandidate a=item(Models.Source.WEIBO,"a",title),b=item(Models.Source.BAIDU,"b",title);

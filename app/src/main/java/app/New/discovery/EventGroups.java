@@ -84,6 +84,7 @@ public final class EventGroups {
         Map<String,String> resolved=bridgeKeys(rows);
         Map<String,List<FeedStore.Row>> buckets=new LinkedHashMap<>();
         for(FeedStore.Row row:rows)buckets.computeIfAbsent(resolved.get(row.candidate.id),ignored->new ArrayList<>()).add(row);
+        EventHeadlineVariants.combine(buckets);
         List<FeedStore.Row> result=new ArrayList<>();
         for(Map.Entry<String,List<FeedStore.Row>> bucket:buckets.entrySet()){
             List<FeedStore.Row> members=bucket.getValue();FeedStore.Row first=members.get(0);String key=bucket.getKey();
