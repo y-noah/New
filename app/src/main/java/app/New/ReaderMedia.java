@@ -17,6 +17,7 @@ final class ReaderMedia {
         String host=UrlPolicy.host(media);
         for(Source source:Source.values())if(UrlPolicy.belongs(source,page)){
             switch(source){
+                case THEPAPER:return host.equals("cloudvideo.thepaper.cn");
                 case BBC:return host.equals("ichef.bbci.co.uk");
                 case CLS:return UrlPolicy.domain(host,"cls.cn")||UrlPolicy.domain(host,"cailianpress.com");
                 case SSPAI:return UrlPolicy.domain(host,"sspai.com")||UrlPolicy.domain(host,"sspai.net");

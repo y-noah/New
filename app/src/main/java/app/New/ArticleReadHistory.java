@@ -39,6 +39,9 @@ public final class ArticleReadHistory {
         List<FeedStore.Row> result=new ArrayList<>();
         for(FeedStore.Row row:rows){
             boolean seen=false;for(HotCandidate entry:row.entries)if(seen(entry)){seen=true;break;}
+            HotCandidate primary=row.candidate;
+            if(!seen&&row.entries.size()==1&&ArticleAccess.restricted(primary.originalUrl,System.currentTimeMillis(),
+                    ()->ArticleDiskCache.session(primary.originalUrl)))continue;
             if(!seen)result.add(row);
         }
         return result;

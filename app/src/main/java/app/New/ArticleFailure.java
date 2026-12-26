@@ -8,8 +8,14 @@ final class ArticleFailure {
     final String message;
     final int httpStatus;
     final long retryAt;
+    final java.util.List<Models.Item> topicPosts;
+    ArticleFailure withTopicPosts(java.util.List<Models.Item> posts){
+        return new ArticleFailure(kind,message,httpStatus,retryAt,java.util.List.copyOf(posts));
+    }
     ArticleFailure(Kind kind,String message){this(kind,message,0,0);}
-    private ArticleFailure(Kind kind,String message,int httpStatus,long retryAt){this.kind=kind;this.message=message;this.httpStatus=httpStatus;this.retryAt=retryAt;}
+    private ArticleFailure(Kind kind,String message,int httpStatus,long retryAt){this(kind,message,httpStatus,retryAt,java.util.List.of());}
+    private ArticleFailure(Kind kind,String message,int httpStatus,long retryAt,java.util.List<Models.Item> posts){
+        topicPosts=posts;this.kind=kind;this.message=message;this.httpStatus=httpStatus;this.retryAt=retryAt;}
     static ArticleFailure unknown(String message){return new ArticleFailure(Kind.UNKNOWN,message);}
     static ArticleFailure session(){return new ArticleFailure(Kind.SESSION_CHANGED,"登录或缓存状态已变化，请重新读取");}
     static ArticleFailure http(String message,int status,long retryAt){
@@ -29,7 +35,7 @@ final class ArticleFailure {
         return !retried&&retryAt<=now&&(kind==Kind.SESSION_CHANGED||retryable()&&foregroundWaitMillis>=0&&foregroundWaitMillis<EARLY_FOREGROUND_FAILURE_MS);
     }
     private boolean nytTransportFailure(Models.Source source){return source==Models.Source.NYT&&kind==Kind.TRANSIENT&&httpStatus==0;}
-    boolean mayFallbackFromNative(Models.Source source){return !nytTransportFailure(source)&&mayFallback();}
+    boolean mayFallbackFromNative(Models.Source source){return topicPosts.isEmpty()&&!nytTransportFailure(source)&&mayFallback();}
     ArticleFailure forNativeArticle(Models.Source source){
         return nytTransportFailure(source)?new ArticleFailure(kind,"纽约时报中文网连接失败。请确认当前网络可访问来源后重试。"):this;
     }

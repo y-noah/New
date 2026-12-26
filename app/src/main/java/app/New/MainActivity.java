@@ -271,6 +271,19 @@ public final class MainActivity extends Activity {
         frame();scroller();status("正在整理内容…","");
     }
     private void showFailure(Item item,ArticleFailure error,boolean web){
+        if(!error.topicPosts.isEmpty()&&TiebaTopic.isTopic(item.url)){
+            status(item.title,"当前帖子访问受限，可以选择其他帖子或打开话题来源页。");
+            if(!item.snippet.isBlank())content.addView(text(item.snippet,14,MUTED));
+            content.addView(button("打开话题来源页",()->login(item,true)));
+            content.addView(button("重试当前帖子",()->open(item,false)));
+            for(Item post:error.topicPosts){
+                if(post.video||!post.url.equals(TiebaTopic.postUrl(item.url,post.url)))continue;
+                content.addView(button(post.title,()->open(post,true)));
+                if(!post.snippet.isBlank())content.addView(text(post.snippet,14,MUTED));
+            }
+            return;
+        }
+        if(web)ArticleAccess.failure(item,error);
         boolean offline=error.kind==ArticleFailure.Kind.OFFLINE;
         Document cached=offline||error.kind==ArticleFailure.Kind.TRANSIENT?repo.cachedArticle(item):null;
         boolean available=cached!=null&&cached.hasContent()&&usableBody(item,cached);
@@ -410,6 +423,7 @@ public final class MainActivity extends Activity {
     /** Repository has already checked this memory/disk hit and installed it in memory. */
     private void renderCached(Document doc){render(doc,false);}
     private void render(Document doc,boolean updateCache) {
+        if(doc.hasContent()&&!doc.sourceUnavailable&&!doc.loginRequired)ArticleAccess.recovered(doc.url);
         bodyReadyAt=android.os.SystemClock.elapsedRealtime();
         if(historicalViewport!=null){ReadingViewport restored=SavedReadingViewport.restore(doc,historicalViewport);historicalViewport=null;if(restored!=null&&openPosition>dp(2)){pendingViewport=restored;pendingViewportFallback=openPosition;openPosition=-1;}}
         if(doc.filteredVideo){

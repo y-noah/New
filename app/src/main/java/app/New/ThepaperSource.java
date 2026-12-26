@@ -31,10 +31,16 @@ final class ThepaperSource {
             String id=articleId(url);Element state=page.selectFirst("script#__NEXT_DATA__");if(id.isEmpty()||state==null)return null;
             JSONObject props=new JSONObject(state.data()).getJSONObject("props").getJSONObject("pageProps");
             JSONObject detail=props.getJSONObject("detailData").getJSONObject("contentDetail");
-            if(!id.equals(props.optString("contId"))||!id.equals(detail.optString("contId"))||detail.optInt("contType",-1)!=0||detail.optBoolean("paywalled")||!detail.optString("link").trim().isEmpty())return null;
+            int type=detail.optInt("contType",-1);
+            if(!id.equals(props.optString("contId"))||!id.equals(detail.optString("contId"))||(type!=0&&type!=9)||detail.optBoolean("paywalled")||!detail.optString("link").trim().isEmpty())return null;
             String content=detail.optString("content");if(content.trim().isEmpty())return null;
             org.jsoup.nodes.Document clean=Jsoup.parse("",url);clean.head().appendElement("meta").attr("name","author").attr("content",detail.optString("author"));
-            clean.body().appendElement("h1").text(detail.optString("name"));clean.body().appendElement("article").attr("id","quiet-paper-body").html(content);return clean;
+            clean.body().appendElement("h1").text(detail.optString("name"));clean.body().appendElement("article").attr("id","quiet-paper-body").html(content);
+            if(type==9){
+                if(clean.selectFirst("#quiet-paper-body video")==null)return null;
+                clean.head().appendElement("meta").attr("property","og:type").attr("content","video");
+            }
+            return clean;
         }catch(Exception ignored){return null;}
     }
 }

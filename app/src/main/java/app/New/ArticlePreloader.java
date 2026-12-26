@@ -226,6 +226,7 @@ final class ArticlePreloader implements AutoCloseable {
         if(!valid(request))return;
         if(retainedForeground){bufferedFailure=failure;return;}
         boolean obsoleteScope=failure.kind==ArticleFailure.Kind.SESSION_CHANGED||activeSession!=null&&!activeSession.current();
+        if(!obsoleteScope)ArticleAccess.failure(active,failure);
         trace("failed kind="+failure.kind+" status="+failure.httpStatus);Item failedItem=active;Repository.Result<Document> cb=foreground;foreground=null;active=null;activeSession=null;dynamic=null;
         String key=attemptKey(failedItem);Attempt previous=attempted.get(key);long now=SystemClock.elapsedRealtime();
         boolean offline=failure.kind==ArticleFailure.Kind.OFFLINE;

@@ -38,6 +38,31 @@ final class RequestQueue implements AutoCloseable {
             if(old!=null)cancellations.execute(old::disconnect);
         }
     }
+    interface Load {String read(Ticket ticket)throws Exception;}
+
+    // Called inside a foreground request. Keep the original socket alive if the feed misses.
+    String withSlowFallback(Ticket owner,long delayMs,Load primary,Load backup)throws Exception{
+        owner.check();
+        Ticket page=register(),feed=register();
+        CompletionService<String> ready=new ExecutorCompletionService<>(workers);
+        try{
+            page.future=ready.submit(()->{page.check();return primary.read(page);});
+            Future<String> first=ready.poll(delayMs,TimeUnit.MILLISECONDS);
+            if(first!=null)return first.get();
+            owner.check();
+            feed.future=ready.submit(()->{feed.check();return backup.read(feed);});
+            first=ready.take();
+            if(first==feed.future){
+                try{String alternate=first.get();if(alternate!=null)return alternate;}
+                catch(ExecutionException ignored){/* The article request is still running. */}
+                first=ready.take();
+            }
+            return first.get();
+        }catch(ExecutionException failed){
+            if(failed.getCause() instanceof Exception)throw (Exception)failed.getCause();
+            throw failed;
+        }finally{cancel(page);cancel(feed);}
+    }
     synchronized Ticket submit(Consumer<Ticket> work){
         if(closed)throw new RejectedExecutionException("Request queue closed");
         cancelPending();Ticket ticket=new Ticket();latest=ticket;

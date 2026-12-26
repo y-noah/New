@@ -45,6 +45,9 @@ final class SourceSession {
         return usesWeb(context,item);
     }
     static boolean usesWeb(Context context,Item item){
+        // Visiting the login page must not disable the topic reader. It uses the same
+        // scoped cookies and retains the browser fallback for incomplete pages.
+        if(item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url))return false;
         return !(item.source==Source.WEIBO&&VideoPolicy.weiboTopic(item.url))&&usesWeb(context,item.source);
     }
     static boolean usesWeb(Context context,Source source){

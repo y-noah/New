@@ -21,6 +21,22 @@ final class StructuredSources {
         if(!result.canPresent())result.notice="尚未取得可整理的内容；来源可能需要登录、仍在加载或已调整页面。可打开来源页确认后重试。";
         return result;
     }
+    // The hot board often publishes a better topic introduction than the search results.
+    static Document baiduTopic(Item item,String html){
+        if(item.source!=Source.BAIDU||!UrlPolicy.belongs(Source.BAIDU,item.url)||!"/s".equals(java.net.URI.create(item.url).getPath()))return null;
+        for(Element row:org.jsoup.Jsoup.parse(html,Source.BAIDU.endpoint).select("a[data-rank-body][href]")){
+            if(!item.url.equals(UrlPolicy.normalize(Source.BAIDU.endpoint,row.attr("href"))))continue;
+            Element title=row.selectFirst("[data-rank-title-text]"),intro=row.selectFirst("[data-rank-desc]");
+            if(title==null||!item.title.equals(title.text())||intro==null||intro.text().length()<20||intro.text().equals(item.title))continue;
+            Document out=new Document();out.url=item.url;out.title=item.title;
+            Section section=new Section("search-intro","话题介绍 · 百度热搜摘要",false);
+            section.blocks.add(new Block("text",intro.text()));
+            out.sections.add(section);out.blocks.addAll(section.blocks);
+            cleanStoredSearch(out);
+            return out;
+        }
+        return null;
+    }
     private static void baidu(Element page,Document out){
         Element content=page.selectFirst("#content_left,#results");if(content==null)return;
         Element intro=content.selectFirst(".rel-baikan-content,[tpl=rel_brief_head] [class^=summary_]");

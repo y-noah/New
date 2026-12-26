@@ -338,7 +338,15 @@ public final class DynamicReader {
         replacement=new DynamicReader(owner,item,callback,sessionRetries-1,explicitReading,deadlineAt,startedAt);return true;
     }
     private void fail(String reason){fail(ArticleFailure.unknown(reason));}
-    private void fail(ArticleFailure reason) { if(ended)return;stopInspecting();pendingFailure=reason;if(ownsWeb){ownsWeb=false;SourceSurface.release(web);}deliver(); }
+    private void fail(ArticleFailure reason) {
+        if(ended)return;
+        stopInspecting();
+        // A post-level refusal does not invalidate the public topic directory.
+        pendingFailure=reason.httpStatus==403&&!topicPostUrl.isEmpty()&&!topicChoices.isEmpty()
+                ?reason.withTopicPosts(topicChoices):reason;
+        if(ownsWeb){ownsWeb=false;SourceSurface.release(web);}
+        deliver();
+    }
     private void deliver(){
         if(closed||callback==null||(pendingResult==null&&pendingFailure==null))return;
         Repository.Result<Document> result=callback;Document document=pendingResult;ArticleFailure reason=pendingFailure;

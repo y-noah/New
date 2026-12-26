@@ -156,7 +156,18 @@ public final class Repository {
                         !searchPeer.isEmpty()?VideoPolicy::weiboTopic:DiscussionPages.supports(item.source,item.url)?target->DiscussionPages.samePage(item.source,item.url,target):null;
                 Document doc;
                 String answers=ZhihuAnswers.firstPage(item);
-                if(!answers.isEmpty()){
+                Document topicIntro=null;
+                if(item.source==Source.BAIDU&&item.url.contains("sa=fyb_news")){
+                    String board=Source.BAIDU.endpoint;
+                    try{
+                        String data=new String(bytes(board,manager.getCookie(board),board,2*1024*1024,ticket,DESKTOP_UA,board::equals),StandardCharsets.UTF_8);
+                        topicIntro=StructuredSources.baiduTopic(item,data);
+                    }catch(HttpFailure failure){
+                        if(failure.status==429||failure.retryAt>System.currentTimeMillis())throw failure;
+                    }catch(java.io.IOException unavailable){ticket.check();}
+                }
+                if(topicIntro!=null)doc=topicIntro;
+                else if(!answers.isEmpty()){
                     // Same-question API used by AnswerStream. Scope cookies to the API path
                     // and never follow cross-question redirects or cache a shell as an answer.
                     String scoped=manager.getCookie(answers);
@@ -165,6 +176,13 @@ public final class Repository {
                     byte[] json=bytes(answers,scoped,item.url,4*1024*1024,ticket,userAgent,answers::equals);
                     doc=ZhihuAnswers.parse(item,new org.json.JSONObject(new String(json,StandardCharsets.UTF_8)));
                     if(AnswerStream.answers(doc)==0||doc.loginRequired||doc.sourceUnavailable)throw new java.io.IOException("暂无可读回答");
+                }else if(explicitReading&&item.source==Source.SOLIDOT&&SolidotSource.articleUrl(item.url)){
+                    String html=requests.withSlowFallback(ticket,850,
+                            page->new String(bytes(item.url,cookie,item.url,4*1024*1024,page,userAgent,item.url::equals),StandardCharsets.UTF_8),
+                            feed->SolidotSource.feedArticle(new String(bytes(SolidotSource.FEED,null,Source.SOLIDOT.endpoint,
+                                    1024*1024,feed,userAgent,SolidotSource.FEED::equals),StandardCharsets.UTF_8),item));
+                    ticket.check();
+                    doc=SourceParser.readingArticle(item.source,html,item.url);
                 }else try{
                     String[] responseUrl={item.url};
                     String html=new String(bytes(item.url,cookie,item.url,4*1024*1024,ticket,userAgent,pageGuard,redirectCookies,
@@ -185,6 +203,15 @@ public final class Repository {
                             thread=TiebaMobilePost.parse(new String(page,StandardCharsets.UTF_8),post);
                     }catch(HttpFailure failure){
                         if(failure.status==429||failure.retryAt>System.currentTimeMillis())throw failure;
+                        if(failure.status==403){
+                            ArticleFailure denied=ArticleFailure.from(failure).withTopicPosts(choices);
+                            main.post(()->{
+                                if(ticket.cancelled())return;
+                                boolean current=cacheEpoch==articleCacheEpoch()&&cacheSession.equals(ArticleDiskCache.session(item.url));
+                                cb.failure(current?denied:ArticleFailure.session());
+                            });
+                            return;
+                        }
                     }catch(java.io.IOException unavailable){ticket.check();}
                     // Pass a validated choice to the normal browser fallback without
                     // classifying the empty shell as an acquired body.
@@ -194,6 +221,10 @@ public final class Repository {
                     doc.cachedNamespace=disk.namespace();doc.cachedSession=cacheSession;
                 }
                 if(doc.title.trim().isEmpty()&&!topic)doc.title=item.title;
+                if(item.source==Source.HUPU&&HupuDiscussion.accessDenied(doc)){
+                    ticket.check();
+                    ArticleAccess.deny(item.url,cacheSession,System.currentTimeMillis());
+                }
                 ArticleVersion.capture(item,doc);
                 ticket.check();if((!topic||doc.hasContent())&&!cacheArticle(doc,cacheEpoch,cacheSession)){main.post(()->{if(!ticket.cancelled())cb.failure(ArticleFailure.session());});return;}Document result=doc;main.post(()->{if(!ticket.cancelled()){if(cacheEpoch==articleCacheEpoch()&&ArticleSession.contentCurrent(result)&&cacheSession.equals(ArticleDiskCache.session(item.url)))cb.success(result);else cb.failure(ArticleFailure.session());}});
             }
