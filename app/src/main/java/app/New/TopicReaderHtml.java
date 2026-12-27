@@ -35,16 +35,16 @@ final class TopicReaderHtml {
         org.jsoup.nodes.Document page=Jsoup.parse(html);Element main=page.selectFirst("main");if(main==null)return html;
         Element title=main.selectFirst("h1");if(title==null)return html;title.text(item.title);
         for(Element element:new ArrayList<>(main.children()))if(element!=title&&!element.normalName().equals("style"))element.remove();
-        int ready=0,total=0;for(Item post:doc.topic.choices)if(!post.video){total++;if(TopicBundle.find(doc,post.url)!=null)ready++;}
+        int total=0;for(Item post:doc.topic.choices)if(!post.video)total++;
 
         Element answers=new Element("div").addClass("topic-answers");
         int shown=0;for(int n=0;n<doc.topic.choices.size();n++){
             Item post=doc.topic.choices.get(n);if(post.video)continue;if(shown>=visible(expanded))break;
             Document part=TopicBundle.find(doc,post.url);if(part==null)continue;shown++;boolean open=postOpen(doc,part,expanded);
             Element card=answers.appendElement("article").addClass("topic-answer").attr("data-post-url",post.url).attr("id","reading-topic-"+n);
-            String actualTitle=part!=null&&!part.title.isBlank()?part.title:post.title;
+            String actualTitle=!part.title.isBlank()?part.title:post.title;
             card.appendElement("h2").addClass("topic-answer-title").text(actualTitle);
-            if(part!=null&&open){
+            if(open){
                 Set<String> all=new HashSet<>(expanded);for(Section section:ReaderHtml.sections(part))all.add(section.id);
                 Element rendered=Jsoup.parse(ReaderHtml.render(part,Source.TIEBA,19,false,all,false)).selectFirst("main");
                 Element body=new Element("div").addClass("topic-post-body");for(Element node:new ArrayList<>(rendered.children()))if(!node.normalName().equals("h1")&&!node.normalName().equals("style"))body.appendChild(node);
@@ -62,7 +62,11 @@ final class TopicReaderHtml {
                     if(count==0)comments.appendElement("p").addClass("meta").text("当前尚未取得评论，可尝试继续加载。");
                     card.appendChild(comments);
                 }
-            }else if(!post.snippet.isBlank())card.appendElement("p").addClass("preview").text(post.snippet);
+            }else{
+                String preview=ArticleText.summary(actualTitle,post.snippet);
+                if(preview.isEmpty())preview=ArticleText.preview(actualTitle,part);
+                if(!preview.isEmpty())card.appendElement("p").addClass("preview").text(preview);
+            }
             Element toggle=card.appendElement("a").addClass("action topic-post-toggle").attr("href",ReaderHtml.ACTION+"topic?index="+n).attr("aria-expanded",Boolean.toString(open)).attr("aria-controls","reading-topic-"+n);
             if(open)toggle.addClass("section-collapse").attr("aria-label","收起当前内容").attr("title","收起当前内容").html("<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='m6 14 6-6 6 6M6 19l6-6 6 6'/></svg>");
             else toggle.text("展开阅读 ↓");

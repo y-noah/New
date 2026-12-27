@@ -22,21 +22,6 @@ final class StructuredSources {
         return result;
     }
     // The hot board often publishes a better topic introduction than the search results.
-    static Document baiduTopic(Item item,String html){
-        if(item.source!=Source.BAIDU||!UrlPolicy.belongs(Source.BAIDU,item.url)||!"/s".equals(java.net.URI.create(item.url).getPath()))return null;
-        for(Element row:org.jsoup.Jsoup.parse(html,Source.BAIDU.endpoint).select("a[data-rank-body][href]")){
-            if(!item.url.equals(UrlPolicy.normalize(Source.BAIDU.endpoint,row.attr("href"))))continue;
-            Element title=row.selectFirst("[data-rank-title-text]"),intro=row.selectFirst("[data-rank-desc]");
-            if(title==null||!item.title.equals(title.text())||intro==null||intro.text().length()<20||intro.text().equals(item.title))continue;
-            Document out=new Document();out.url=item.url;out.title=item.title;
-            Section section=new Section("search-intro","话题介绍 · 百度热搜摘要",false);
-            section.blocks.add(new Block("text",intro.text()));
-            out.sections.add(section);out.blocks.addAll(section.blocks);
-            cleanStoredSearch(out);
-            return out;
-        }
-        return null;
-    }
     private static void baidu(Element page,Document out){
         Element content=page.selectFirst("#content_left,#results");if(content==null)return;
         Element intro=content.selectFirst(".rel-baikan-content,[tpl=rel_brief_head] [class^=summary_]");
@@ -57,7 +42,8 @@ final class StructuredSources {
     }
     /** Old search-result caches must not revive the removed link directory. */
     static void cleanStoredSearch(Document out){
-        if(!UrlPolicy.belongs(Source.BAIDU,out.url)||!"/s".equals(java.net.URI.create(out.url).getPath()))return;
+        if(!BaiduNews.topic(out.url)||BaiduNews.report(out))return;
+        out.sourceUnavailable=true;
         java.util.List<Section> old=new ArrayList<>(out.sections);
         out.sections.removeIf(s->s.id.startsWith("search-")&&!s.id.equals("search-intro")&&!s.id.equals("search-summary"));
         if(out.sections.isEmpty())for(Section section:old){
@@ -77,6 +63,11 @@ final class StructuredSources {
         out.related.clear();out.notice="以下为百度返回的话题介绍或摘要，不是新闻原文。";
     }
 
+    static String topicIntro(Document doc){
+        for(Section section:doc.sections)if(section.id.equals("topic-intro"))
+            for(Block block:section.blocks)if("text".equals(block.type)&&ArticleText.distinct(doc.title,block.value))return block.value;
+        return "";
+    }
     private static void tiebaTopic(Element page,Document out){
         Element topic=page.selectFirst(".topic-wrapper");if(topic==null)return;
         Element description=topic.selectFirst(".topic-desc");

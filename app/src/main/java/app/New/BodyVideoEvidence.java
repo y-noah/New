@@ -7,7 +7,21 @@ final class BodyVideoEvidence {
     static boolean classify(Source source,Document doc){
         if(doc.loginRequired||doc.sourceUnavailable)return false;
         if(source==Source.WEIBO&&VideoPolicy.weiboTopic(doc.url))return false;
-        return doc.videoTopic||doc.filteredVideo;
+        if(doc.filteredVideo)return true;
+        if(!doc.videoTopic)return false;
+        // Posters, player controls, video captions and replies are not a main article.
+        int characters=0;
+        for(Section part:ReaderHtml.sections(doc)){
+            if(ReaderHtml.discussion(part)&&!part.answer||part.label.startsWith("视频简介"))continue;
+            for(Block b:part.blocks){
+                if("image".equals(b.type)&&UrlPolicy.https(b.value)&&!b.value.equals(doc.videoPoster))return false;
+                if("text".equals(b.type)&&ArticleText.distinct(doc.title,b.value)){
+                    characters+=b.value.trim().length();
+                    if(characters>=60)return false;
+                }
+            }
+        }
+        return true;
     }
     /** Absence of a video tag is not evidence. Require substantial primary prose;
      * replies, summaries, notices and later thread pages cannot reclassify a topic. */

@@ -24,10 +24,22 @@ final class RequestQueue implements AutoCloseable {
         private volatile boolean cancelled;
         private volatile Future<?> future;
         private HttpURLConnection connection;
+        private long deadline;
+        void limitNetwork(long millis){deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(millis);}
+        void checkNetwork()throws InterruptedIOException{
+            check();
+            if(deadline!=0&&System.nanoTime()>=deadline)throw new java.net.SocketTimeoutException();
+        }
         boolean cancelled(){return cancelled;}
         void check()throws InterruptedIOException {if(cancelled||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Request superseded");}
         synchronized void bind(HttpURLConnection next)throws InterruptedIOException {
             if(cancelled){next.disconnect();throw new InterruptedIOException("Request superseded");}
+            if(deadline!=0){
+                checkNetwork();
+                int remaining=(int)Math.max(1,TimeUnit.NANOSECONDS.toMillis(deadline-System.nanoTime()));
+                next.setConnectTimeout(Math.min(1800,remaining));
+                next.setReadTimeout(Math.min(2600,remaining));
+            }
             connection=next;
         }
         synchronized void unbind(HttpURLConnection previous){if(connection==previous)connection=null;}

@@ -8,7 +8,11 @@ import static org.junit.Assert.*;
 public class SourceRecoveryTest {
     @Test public void postRefusalKeepsTheTopicListWithoutRetryingTheBrowser(){
         Item post=new Item(Source.TIEBA,"帖子","https://tieba.baidu.com/p/12345","");
-        ArticleFailure failure=ArticleFailure.http("访问受限",403,0).withTopicPosts(java.util.List.of(post));
+        Document topic=SourceParser.readingArticle(Source.TIEBA,
+                "<div class='topic-wrapper'><div class='topic-desc'>平台提供的话题介绍</div></div>",
+                "https://tieba.baidu.com/hottopic/browse/hottopic?topic_id=123");
+        ArticleFailure failure=ArticleFailure.http("访问受限",403,0).withTopicPosts(java.util.List.of(post),StructuredSources.topicIntro(topic));
+        assertEquals("平台提供的话题介绍",failure.topicIntro);
         assertFalse(failure.mayFallbackFromNative(Source.TIEBA));
         assertFalse(failure.retryable());
         assertEquals(post,failure.topicPosts.get(0));
@@ -58,20 +62,6 @@ public class SourceRecoveryTest {
             assertEquals("original",queue.withSlowFallback(owner,1,t->{release.await();return "original";},t->{release.countDown();return null;}));
             assertEquals("feed",queue.withSlowFallback(owner,1,t->{Thread.sleep(5000);return "slow";},t->"feed"));
         }
-    }
-
-    @Test public void baiduOnlyUsesAnExactOfficialTopic(){
-        String url="https://www.baidu.com/s?wd=test&sa=fyb_news";
-        String page="<a data-rank-body href='https://www.baidu.com/s?wd=test&amp;sa=fyb_news'>"
-            +"<span data-rank-title-text>新闻主题</span><span data-rank-desc>这是热搜榜上由来源提供的话题介绍，用于核实内容是否匹配。</span></a>";
-        Item topic=new Item(Source.BAIDU,"新闻主题",url,"");
-        Document d=StructuredSources.baiduTopic(topic,page);
-        assertTrue(d.hasContent());
-        assertTrue(d.notice.contains("摘要"));
-        assertEquals(url,d.url);
-        assertNull(StructuredSources.baiduTopic(topic,page.replace("wd=test","wd=other")));
-        assertNull(StructuredSources.baiduTopic(topic,page.replace("新闻主题","另一主题")));
-        assertNull(StructuredSources.baiduTopic(topic,page.replace("data-rank-desc","class")));
     }
 
     @Test public void hupuDenialDoesNotFollowAccountChangesOrSuccessfulRetries(){

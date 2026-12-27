@@ -17,8 +17,7 @@ final class ReaderLoadStatus {
     }
 
     static String summary(Item item){
-        String snippet=item.snippet.trim();
-        return item.title!=null&&item.title.contains(snippet)?"":snippet;
+        return ArticleText.summary(item.title,item.snippet);
     }
 
     static String reason(ArticleFailure error){

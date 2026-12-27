@@ -9,7 +9,7 @@ import static app.New.Models.*;
 
 /** Identity-matched source thread state. Account identifiers are never retained. */
 final class HupuDiscussion {
-    static final int BODY_REVISION=4;
+    static final int BODY_REVISION=5;
     static final String PAGE_NOTICE="仅展示来源当前页已提供的主帖与回复；热门回复与普通回复按来源顺序整理，相同回复只保留一次，不代表全部讨论。";
     static boolean canReuse(Document doc,boolean offline){return offline||!UrlPolicy.belongs(Source.HUPU,doc.sourceUrl())||doc.hupuBodyRevision==BODY_REVISION;}
     private static final String ACCESS_DENIED="虎扑暂未开放这条帖子，可打开来源页确认权限。";
@@ -56,6 +56,7 @@ final class HupuDiscussion {
             Element title=page.selectFirst("h1");out.title=title==null?thread.optString("title"):title.text();out.byline=author(thread);
             if(page(url)==1){
                 Element body=visibleContent(Jsoup.parseBodyFragment(thread.optString("content"),url).body());
+                if(!corroborate)expandPoll(body,thread);
                 // A valid public thread can have an empty opening post while its
                 // actual discussion remains readable (e.g. 643478433). Do not
                 // discard identity-matched replies just because no main block exists.
@@ -71,6 +72,28 @@ final class HupuDiscussion {
             if(!out.hasContent()&&out.filteredSectionIds.isEmpty())throw new IllegalArgumentException();
             return out;
         }catch(Exception invalid){out=new Document();out.url=url;out.sourceUnavailable=true;out.notice="尚未取得身份及页码匹配的虎扑正文，可在来源页确认后重试。";return out;}
+    }
+    /** Public text polls are represented by an empty span and a separate, ID-matched option list. */
+    private static void expandPoll(Element body,JSONObject thread){
+        Element marker=body.selectFirst("span[data-type=vote][data-vote-id]");
+        if(marker==null||!marker.text().isEmpty())return;
+        String id=marker.attr("data-vote-id");
+        if(!id.matches("[1-9][0-9]{0,19}"))return;
+        try{
+            JSONObject app=new JSONObject(thread.optString("format")).getJSONObject("appJsonV3");
+            if(!"vote".equals(app.optString("activeTab")))return;
+            JSONObject vote=app.getJSONObject("data").getJSONObject("voteInfo");
+            if(!id.equals(vote.optString("voteId"))||!"text".equals(vote.optString("voteType")))return;
+            JSONArray choices=vote.getJSONArray("choices");
+            if(choices.length()<2||choices.length()>100)return;
+            Element poll=new Element("span").text("投票选项");
+            for(int i=0;i<choices.length();i++){
+                Object name=choices.getJSONObject(i).opt("name");
+                if(!(name instanceof String)||((String)name).trim().isEmpty())return;
+                poll.appendElement("br");poll.appendText((i+1)+". "+((String)name).trim());
+            }
+            marker.replaceWith(poll);
+        }catch(JSONException ignored){/* A malformed optional card must not hide the rest of a post. */}
     }
     /** LOGIN_SEE is an audience rule, not evidence of a failed login. Require the
      * same successful response to identify a signed-in viewer AND render the body.

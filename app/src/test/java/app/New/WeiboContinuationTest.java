@@ -13,6 +13,31 @@ public class WeiboContinuationTest {
     private static String link(String url){return "<a href='"+url+"'>全文</a>";}
     private static Document parse(String html){return SourceParser.article(Source.WEIBO,html,SEARCH);}
     private static String authored(String author,String body){return "<div class='card-wrap'><header class='weibo-top'><h3 class='m-text-cut'>"+author+"<img class='vipicon'></h3><h4 class='m-text-cut'>2小时前 来自某客户端</h4></header><div class='weibo-og'><div class='weibo-text'>"+body+"</div></div></div>";}
+    private static final String PREVIEW="<p class='txt' node-type='feed_list_content'>开场的几句话…<a action-type='fl_unfold'>展开<i>c</i></a></p>";
+    private static final String FULL="<p class='txt' node-type='feed_list_content_full' style='display:none'>开场的几句话，随后还有实质内容。<a action-type='fl_fold'>收起<i>d</i></a></p>";
+    @Test public void desktopSearchShowsOneCompletePostWithoutCollapsedCopy(){
+        Document d=parse("<div class='card-wrap'>"+PREVIEW+FULL+"</div>");
+        assertEquals(1,d.sections.size());
+        assertEquals("开场的几句话，随后还有实质内容。",d.sections.get(0).blocks.get(0).value);
+        assertFalse(ArticleText.incomplete(d));
+    }
+    @Test public void missingFullTextIsNotSatisfiedByAnotherCardOrEmptyHiddenNode(){
+        Document d=parse("<div class='card-wrap'>"+PREVIEW+"<p class='txt' node-type='feed_list_content_full'></p></div><div class='card-wrap'>"+FULL+"</div>");
+        assertEquals(2,d.sections.size());assertTrue(ArticleText.incomplete(d));
+        assertFalse(ArticleText.incomplete(parse(card("明天将展开讨论",""))));
+    }
+    @Test public void unmatchedAdjacentTextIsNotDeleted(){
+        Document d=parse("<div class='card-wrap'>"+PREVIEW+FULL.replace("开场的几句话","另一个人的观点")+"</div>");
+        assertEquals(2,d.sections.size());
+    }
+    @Test public void aVideoCaptionCanBeFollowedByAnOpenCompletePost(){
+        Document doc=parse(authored("第一位","当我过度节俭带来廉价人生后... #关于节俭的想法# L作者的微博视频")
+                +authored("第二位","#话题#")+authored("第三位","从日常生活中的选择谈起，逐项说明家庭开销的变化。".repeat(7)+"这里是结尾")
+                +authored("第四位","另一个长回答。".repeat(30)));
+        Set<String> expanded=new HashSet<>();ReaderHtml.expandPrimary(doc,expanded);
+        assertEquals(Set.of(doc.sections.get(0).id,doc.sections.get(2).id),expanded);
+        assertTrue(ReaderHtml.render(doc,Source.WEIBO,14,false,expanded,false).contains("这里是结尾"));
+    }
     @Test public void mobilePostsRetainTheirOwnHeaderAuthorsWithoutTimeOrBadges(){
         Document d=parse(authored("甲作者","第一条正文")+authored("乙作者","第二条正文"));
         assertEquals("微博 · 甲作者",d.sections.get(0).label);assertEquals("微博 · 乙作者",d.sections.get(1).label);

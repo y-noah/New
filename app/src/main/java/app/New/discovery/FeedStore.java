@@ -359,7 +359,7 @@ public final class FeedStore extends SQLiteOpenHelper {
                 new String[]{source.name()})){
             while(cursor.moveToNext()){
                 HotCandidate candidate=parse(cursor.getString(0));
-                rows.add(new Row(candidate.id,candidate,""));
+                if(HotSourceCatalog.contentEligible(candidate))rows.add(new Row(candidate.id,candidate,""));
             }
         }
         return rows;

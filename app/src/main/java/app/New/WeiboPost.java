@@ -58,6 +58,42 @@ final class WeiboPost {
         }
         return null;
     }
+    // A desktop result can include the collapsed paragraph immediately before its full copy.
+    static void preferFullText(org.jsoup.nodes.Document page){
+        for(Element full:page.select(".card-wrap .txt[node-type=feed_list_content_full]")){
+            full.select("a[action-type=fl_fold]").remove();
+            Element preview=full.previousElementSibling();
+            if(preview==null||!preview.is(".txt[node-type=feed_list_content]"))continue;
+            Element copy=preview.clone();copy.select("a[action-type=fl_unfold]").remove();
+            String start=copy.text().replaceFirst("(?:…+|[.]{3})$","").trim();
+            String body=full.text();
+            if(!start.isEmpty()&&body.length()>=start.length()&&body.startsWith(start.substring(0,Math.min(start.length(),24))))preview.remove();
+        }
+    }
+    private static boolean post(Section part){
+        return part.label.equals("微博")||part.label.startsWith("微博 · ");
+    }
+    private static boolean substantial(Section part){
+        if(!post(part)||!part.continuationUrl.isEmpty())return false;
+        int count=0;
+        for(Block block:part.blocks){
+            if("image".equals(block.type)&&UrlPolicy.https(block.value))return true;
+            if(!"text".equals(block.type))continue;
+            String text=block.value.replaceAll("#[^#\\n]+#|\\S*的微博视频|\\s+","").trim();
+            if(text.endsWith("展开c")||text.endsWith("…")||text.endsWith("..."))continue;
+            count+=text.codePointCount(0,text.length());
+        }
+        return count>=36;
+    }
+    // Preserve post order and the first author's words. Expand one more complete post
+    // when the first card is just a caption or a link to a video.
+    static void expandTopic(java.util.List<Section> posts,java.util.Set<String> expanded){
+        if(posts.size()<2||!post(posts.get(0))||substantial(posts.get(0)))return;
+        for(int i=1;i<posts.size();i++){
+            Section next=posts.get(i);
+            if(substantial(next)){expanded.add(next.id);return;}
+        }
+    }
     static boolean fulltextLabel(Element a){return a.text().trim().matches("(?:…|\\.\\.\\.)?(?:全文|展开全文)");}
     static String continuation(String page,Element root){
         if(!VideoPolicy.weiboTopic(page))return "";

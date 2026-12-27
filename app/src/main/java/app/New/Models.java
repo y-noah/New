@@ -140,7 +140,19 @@ public final class Models {
         public final List<Block> blocks=new ArrayList<>();
         public final List<Item> related=new ArrayList<>();
         public final List<Section> sections=new ArrayList<>();
-        public boolean hasContent() { return blocks.stream().anyMatch(b->!b.type.equals("video")&&!b.type.equals("separator")); }
+        // The reader renders sections instead of flat blocks when both are present.
+        public boolean hasContent() {
+            if(sections.isEmpty())return visible(blocks);
+            for(Section section:sections)if(visible(section.blocks))return true;
+            return false;
+        }
+        private boolean visible(List<Block> parts){
+            for(Block b:parts){
+                if("image".equals(b.type)&&UrlPolicy.https(b.value))return true;
+                if("text".equals(b.type)&&ArticleText.distinct(title,b.value))return true;
+            }
+            return false;
+        }
         public boolean canPresent() { return hasContent()||!related.isEmpty()||unsupportedVideo||filteredVideo||filteredVideos>0||loginRequired||sourceUnavailable; }
         public boolean containsImage(String url) {
             for(Document body:topicBodies.values())if(body.containsImage(url))return true;

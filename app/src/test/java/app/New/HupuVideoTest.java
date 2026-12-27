@@ -24,6 +24,13 @@ public class HupuVideoTest {
         assertTrue(d.sections.isEmpty());assertFalse(d.hasContent());
     }
 
+    @Test public void separateProseAndPhotosSurviveAnAttachedVideo(){
+        for(String content:new String[]{"现场情况和事件经过都已在这篇独立文字报道中写明。".repeat(5),"<img src='https://example.org/photo.jpg'>"}){
+            Document d=parse(videoMain().replace("<p></p>","<p>"+content+"</p>"),reply("回复"),"");
+            assertFalse(d.filteredVideo);assertFalse(d.videoTopic);assertTrue(d.unsupportedVideo);
+            assertTrue(d.hasContent());
+        }
+    }
     @Test public void videoOnlyNoticeSurvivesNoReadableTextFallback() {
         Document d=parse(videoMain(),"","");
         assertFalse("An unsupported video must not become invented readable text",d.hasContent());

@@ -57,7 +57,12 @@ public final class SourceParser {
         } else {
             org.jsoup.nodes.Document d=Jsoup.parse(raw,source==Source.WEIBO?"https://s.weibo.com/top/summary":source.endpoint);
             String selector=source==Source.WEIBO?"#pl_top_realtimehot td.td-02 a":"a.p-title";
-            for(Element a:d.select(selector)) {Element row=a.closest("tr,li,.topic-item,.post-item");add(out,source,a.text(),a.absUrl("href"),"",VideoPolicy.row(row==null?a:row));}
+            for(Element a:d.select(selector)){
+                Element row=a.closest("tr,li,.topic-item,.post-item");
+                Element badge=source==Source.HUPU&&a.is(".post-title > a.p-title")?a.nextElementSibling():null;
+                boolean video=badge!=null&&badge.is("span.iconshipin2.bbs-sl-web-post-shipin");
+                add(out,source,a.text(),a.absUrl("href"),"",video||VideoPolicy.row(row==null?a:row));
+            }
         }
         if(out.isEmpty()) throw new IllegalStateException("未读到榜单，可能需要登录或平台已调整页面");
         return VideoPolicy.filter(out);
@@ -91,7 +96,15 @@ public final class SourceParser {
     static Document readingArticle(Source source,String html,String url){return article(source,html,url,true);}
     private static Document article(Source source,String html,String url,boolean explicitReading) {
         org.jsoup.nodes.Document d=Jsoup.parse(html,url);
-        Document result=parseArticle(source,d,url,explicitReading);
+        Document result=parseArticle(source,d,url);
+        if(result.videoTopic){
+            result.videoTopic=BodyVideoEvidence.classify(source,result);
+            if(result.videoTopic&&!explicitReading){
+                Document filtered=new Document();filtered.url=url;filtered.title=result.title;
+                filtered.videoTopic=true;filtered.filteredVideo=true;filtered.filteredVideos=1;
+                filtered.notice="已过滤视频主题，不展示视频帖及其回复。";return filtered;
+            }
+        }
         if(!result.loginRequired&&!result.sourceUnavailable&&!result.filteredVideo&&!result.videoTopic&&result.notice.isEmpty()){
             long generic=ArticleUpdateEvidence.modified(source,d,url,System.currentTimeMillis());
             if(result.sourceModifiedAt>0&&generic>0&&result.sourceModifiedAt!=generic)result.sourceModifiedAt=0;
@@ -100,7 +113,7 @@ public final class SourceParser {
         }
         return result;
     }
-    private static Document parseArticle(Source source,org.jsoup.nodes.Document d,String url,boolean explicitReading){
+    private static Document parseArticle(Source source,org.jsoup.nodes.Document d,String url){
         ReadingContent.prune(d);if(source==Source.ZHIHU)ZhihuImages.prepare(d,url);if(source==Source.SSPAI)ReadingContent.sspai(d);
         if(source==Source.BBC)return BbcChineseSource.article(d,url);
         if(source==Source.NYT)return NytChineseSource.article(d,url);
@@ -108,17 +121,16 @@ public final class SourceParser {
         if(source==Source.THEPAPER){d=ThepaperSource.articlePage(d,url);if(d==null){Document unavailable=new Document();unavailable.url=url;unavailable.sourceUnavailable=true;unavailable.notice="尚未取得澎湃文章正文，可在来源页检查访问状态";return unavailable;}}
         if(StructuredSources.supports(source))return StructuredSources.article(source,d,url);
         if(source==Source.CLS)d.select(".related-article-box,.related-article-content-box").remove();
-        if(source==Source.WEIBO&&WeiboPost.accessGate(url,d))return WeiboPost.gateDocument(url);
+        if(source==Source.WEIBO){
+            if(WeiboPost.accessGate(url,d))return WeiboPost.gateDocument(url);
+            WeiboPost.preferFullText(d);
+        }
         Document result=new Document(); result.url=url;
         Element h=d.selectFirst(source==Source.SOLIDOT?".bg_htit h2":"h1");
         result.title=h==null?d.title():h.text();
         if(source==Source.CLS){Element title=d.selectFirst(".title-box");if(title!=null)result.title=title.text();}
         boolean mainVideo=VideoPolicy.mainPost(source,d,url);
         result.videoTopic=mainVideo;
-        if(mainVideo&&!explicitReading){
-            result.filteredVideo=true;result.filteredVideos=1;
-            result.notice="已过滤视频主题，不展示视频帖及其回复。";return result;
-        }
         Element author=d.selectFirst("meta[name=author]");
         if(author!=null)result.byline=author.attr("content").trim();
         if(source==Source.V2EX){Element member=d.selectFirst(".header small.gray a[href^=/member/]");if(member!=null)result.byline=member.text().trim();}
@@ -152,7 +164,7 @@ public final class SourceParser {
         }
         Set<String> seen=new HashSet<>();
         Set<List<?>> seenWeiboPosts=new HashSet<>();
-        boolean hasVideo=mainVideo;
+        boolean hasVideo=mainVideo,articlePlayer=false;
         // Hupu's main video is a sibling of the text region, not inside it.
         // Inspect only observed main-post containers, excluding recommendation players.
         if(source==Source.HUPU)for(Element main:d.select("[class*='post-content_main-post-info']")) {
@@ -160,14 +172,14 @@ public final class SourceParser {
             Element owned=main.clone();
             owned.select("aside,nav,.recommend,.recommend-list,.related-recommend,.advertisement,.ad,.feed-ad-container,.reply-list-wrapper").remove();
             if(!owned.select("video").isEmpty())hasVideo=true;
-            if(explicitReading&&mainVideo)ReaderMedia.capture(result,owned);
+            if(mainVideo)ReaderMedia.capture(result,owned);
         }
         for(Element root:d.select(selector)) {
             boolean nested=false;
             for(Element p:root.parents()) if(p.is(selector)) { nested=true; break; }
             if(nested) continue;
             if(root.closest("aside,nav,.recommend,.recommend-list,.related-recommend,.advertisement,.feed-ad-container")!=null)continue;
-            boolean primaryVideo=explicitReading&&mainVideo&&(source!=Source.HUPU||root.closest(".reply-list-wrapper")==null);
+            boolean primaryVideo=mainVideo&&(source!=Source.HUPU||root.closest(".reply-list-wrapper")==null);
             if(VideoPolicy.videoSection(source,root)&&!primaryVideo){
                 result.filteredSectionIds.add(sectionId(source,root));
                 result.filteredVideos=result.filteredSectionIds.size();continue;
@@ -178,7 +190,10 @@ public final class SourceParser {
             if(!continuation.isEmpty())for(Element a:clean.select("a[href]"))
                 if(WeiboPost.fulltextLabel(a)&&WeiboPost.same(continuation,UrlPolicy.normalize(url,a.attr("href"))))a.remove();
             clean.select("aside,nav,.recommend,.recommend-list,.related-recommend,.advertisement,.ad,.feed-ad-container").remove();
-            if(VideoPolicy.player(clean)||clean.text().contains("视频加载中"))hasVideo=true;
+            boolean player=VideoPolicy.player(clean);
+            if(player||clean.text().contains("视频加载中"))hasVideo=true;
+            if(player&&(source==Source.CLS||source==Source.ITHOME||source==Source.INFOQ
+                    ||source==Source.SOLIDOT||source==Source.THEPAPER))articlePlayer=true;
             ReaderMedia.position(result,clean);
             clean.select(VideoPolicy.PLAYERS).remove();
             clean.select("script,style,iframe,video,audio,form,button,input,textarea,nav,aside,.recommend,.advertisement,.ad,.RichContent-actions,.feed-ad-container").remove();
@@ -249,6 +264,10 @@ public final class SourceParser {
         }
         if(source==Source.HUPU&&!result.blocks.isEmpty())
             result.notice=(result.notice.isEmpty()?"":result.notice+" ")+"仅展示当前页已加载的帖子和回复；未加载部分不会显示，不代表全部楼层。";
+        // Some article pages carry only a player, without an explicit video type.
+        // Even a short independent text block or a photo keeps an untyped story.
+        if(articlePlayer&&result.notice.isEmpty()&&result.blocks.stream().noneMatch(b->
+                "image".equals(b.type)||"text".equals(b.type)&&ArticleText.distinct(result.title,b.value)))result.videoTopic=true;
         result.unsupportedVideo=hasVideo;
         if(hasVideo)result.notice=(result.notice.isEmpty()?"":result.notice+" ")+(ReaderMedia.allowed(result.url,result.videoUrl)?"原文包含视频，主动点击后才加载；播放受限时可在来源页查看。":"原文包含视频；当前整理文字和图片，视频可在来源页观看。");
         if(result.filteredVideos>0)result.notice=(result.notice.isEmpty()?"":result.notice+" ")+VideoPolicy.filteredNotice(result.filteredVideos);

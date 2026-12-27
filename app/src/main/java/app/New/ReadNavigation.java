@@ -16,7 +16,7 @@ final class ReadNavigation {
     // Real bodies and confirmed permission denials do not need the extra wait.
     static boolean settled(Models.Document doc,int samples,boolean stable){
         if(!stable||samples<2)return false;
-        return samples>=5||!doc.loginRequired&&(!doc.sourceUnavailable||HupuDiscussion.accessDenied(doc));
+        return samples>=5||!doc.loginRequired&&!ArticleText.incomplete(doc)&&(!doc.sourceUnavailable||HupuDiscussion.accessDenied(doc));
     }
     static int recheckDelay(Models.Document doc,int samples){
         // Reconfirm real content promptly. Preserve the longer hydration window for gates.

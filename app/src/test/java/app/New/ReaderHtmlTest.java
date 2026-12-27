@@ -58,6 +58,18 @@ public class ReaderHtmlTest {
         assertTrue(html.contains("class='media-fallback'"));assertTrue(html.contains(ReaderHtml.ACTION+"login"));
         assertFalse(html.contains("<video"));assertFalse(html.contains("<iframe"));assertFalse(html.contains("<script"));
     }
+    @Test public void videoNoticeIsOneSmallLinkWithoutAnEmptyPlayer(){
+        Document d=new Document();d.url="https://www.cls.cn/detail/1";d.title="视频新闻";
+        d.unsupportedVideo=true;d.notice="原文包含视频；当前整理文字和图片，视频可在来源页观看。";
+        for(boolean dark:new boolean[]{false,true}){
+            org.jsoup.nodes.Document page=org.jsoup.Jsoup.parse(ReaderHtml.render(d,Source.CLS,14,dark,java.util.Set.of(),false));
+            assertEquals(1,page.select(".media-fallback a").size());
+            assertEquals(ReaderHtml.ACTION+"login",page.selectFirst(".media-fallback a").attr("href"));
+            assertTrue(page.select(".media-fallback p,.media-fallback strong,.notice,.media-stage").isEmpty());
+            assertFalse(page.text().contains("原文包含视频"));
+            assertFalse(page.html().contains(".media-fallback{aspect-ratio"));
+        }
+    }
     @Test public void imageCaptionIsAnIndependentRetryEntryWithoutPageScripts(){
         Document d=new Document();d.title="Image";d.url="https://www.cls.cn/detail/1";
         String image="https://example.com/photo.png?a=1&b=2";d.blocks.add(new Block("image",image));

@@ -25,6 +25,14 @@ public final class TopicReaderHtmlTest {
         TiebaTopic.attach(ROOT,choices(),doc,"a".repeat(64),123);ArticleVersion.capture(topic,doc);return doc;
     }
     private org.jsoup.nodes.Document page(Document doc,Set<String> expanded){return Jsoup.parse(TopicReaderHtml.decorate(topic,doc,ReaderHtml.render(doc,Source.TIEBA,19,false,expanded,false),expanded));}
+    @Test public void missingDirectorySummaryUsesTheRightPostWithoutReplies(){
+        Document doc=thread(A,"首帖标题","不可折叠为正文的回复");
+        doc.url=A;
+        TiebaTopic.attach(ROOT,List.of(new Item(Source.TIEBA,doc.title,A,"")),doc,"a".repeat(64),123);
+        org.jsoup.nodes.Document html=page(doc,Set.of(TopicReaderHtml.collapsedKey(doc)));
+        assertEquals("这篇帖子自己的正文",html.selectFirst(".topic-answer>.preview").text());
+        assertFalse(html.text().contains("不可折叠为正文的回复"));
+    }
     @Test public void topicHeadingDoesNotBecomeTheDefaultThreadTitle(){
         Document doc=thread(A,"韩网热议浪漫上单选手","只属于第一帖的评论");org.jsoup.nodes.Document html=page(doc,Set.of());
         assertEquals(topic.title,html.selectFirst("h1").text());assertEquals(doc.title,html.selectFirst(".topic-answer-title").text());

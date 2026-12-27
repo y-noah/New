@@ -31,7 +31,7 @@ final class ReadingLanguageRecorder {
     }
     /** Copy mutable lists and acquisition fields, sharing only immutable prose blocks. */
     static Document snapshot(Document document){
-        Document copy=new Document();copy.url=document.url;copy.topic=document.topic;copy.metadataHash=document.metadataHash;
+        Document copy=new Document();copy.title=document.title;copy.videoPoster=document.videoPoster;copy.url=document.url;copy.topic=document.topic;copy.metadataHash=document.metadataHash;
         copy.cachedAt=document.cachedAt;copy.cachedSession=document.cachedSession;copy.cachedNamespace=document.cachedNamespace;
         copy.loginRequired=document.loginRequired;copy.sourceUnavailable=document.sourceUnavailable;copy.filteredVideo=document.filteredVideo;copy.videoTopic=document.videoTopic;
         copy.blocks.addAll(document.blocks);

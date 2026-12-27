@@ -20,6 +20,25 @@ public class HupuDiscussionTest {
         assertFalse(HupuDiscussion.accessDenied(mismatch));
         assertFalse(SourceSession.nativeDocumentReady(Source.HUPU,mismatch));
     }
+    @Test public void publicTextPollShowsOnlyItsOwnOptions()throws Exception{
+        JSONObject value=state(1),thread=detail(value).getJSONObject("thread");
+        String marker="<span data-type='vote' data-vote-id='1234'></span>";
+        JSONObject vote=new JSONObject().put("voteId",1234).put("voteType","text").put("choices",
+                new JSONArray().put(new JSONObject().put("name","甲选项")).put(new JSONObject().put("name","乙选项")));
+        JSONObject format=new JSONObject().put("appJsonV3",new JSONObject().put("activeTab","vote")
+                .put("data",new JSONObject().put("voteInfo",vote)));
+        thread.put("content","<p>"+marker+"</p>").put("format",format.toString());
+        Document doc=SourceParser.article(Source.HUPU,html(value),URL);
+        assertTrue(doc.sections.get(0).label.startsWith("主帖"));
+        assertTrue(doc.blocks.stream().anyMatch(b->b.value.contains("1. 甲选项")));
+        assertTrue(doc.blocks.stream().anyMatch(b->b.value.contains("2. 乙选项")));
+        for(String other:new String[]{marker.replace("1234","12345"),"<div hidden>"+marker+"</div>",""}){
+            thread.put("content",other);
+            assertFalse(SourceParser.article(Source.HUPU,html(value),URL).blocks.stream().anyMatch(b->b.value.contains("甲选项")));
+        }
+        thread.put("content","<p>可读主帖</p>"+marker).put("format","{");
+        assertTrue(SourceParser.article(Source.HUPU,html(value),URL).blocks.stream().anyMatch(b->b.value.contains("可读主帖")));
+    }
     @Test public void emptyPublicMainStillKeepsIdentityMatchedDiscussion()throws Exception{
         JSONObject value=state(1);detail(value).getJSONObject("thread").put("content","<p></p>");
         Document doc=SourceParser.article(Source.HUPU,html(value),URL);

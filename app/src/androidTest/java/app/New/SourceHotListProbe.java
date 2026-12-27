@@ -82,6 +82,8 @@ final class SourceHotListProbe {
             });
             await(()->!ReaderStartup.pending()&&!ReaderStartup.deferred()&&!ReaderStartup.failed(),"reader startup is ready");
             String marker="隔离的共享阅读缓存正文，平台热榜应直接复用这段内容。";
+            Field owner=DiscoveryActivity.class.getDeclaredField("controller");owner.setAccessible(true);
+            DiscoveryController controller=(DiscoveryController)owner.get(home);
             ui(()->{
                 Item item=cached.readerItem();Document body=new Document();
                 body.url=item.url;body.title=item.title;body.blocks.add(new Block("text",marker));
@@ -90,8 +92,10 @@ final class SourceHotListProbe {
                 try{
                     repository.cacheArticle(body);
                     check(repository.cachedArticle(item)!=null,"shared article cache is ready before navigation");
+                    controller.topicPrepared(item,body);
                 }finally{repository.close();}
             });
+            await(()->find(root(),marker)!=null,"verified body supplies the visible board-only row preview");
             Instrumentation.ActivityMonitor monitor=test.addMonitor(MainActivity.class.getName(),null,false);
             try{
                 ui(()->{

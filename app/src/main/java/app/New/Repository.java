@@ -44,7 +44,7 @@ public final class Repository {
     boolean cacheArticle(Document d,long expectedEpoch){return cacheArticle(d,expectedEpoch,ArticleDiskCache.session(d.url));}
     private boolean cacheArticle(Document d,long expectedEpoch,String session){synchronized(Repository.class){
         if(expectedEpoch!=articleEpoch||!ArticleSession.contentCurrent(d)||!session.equals(ArticleDiskCache.session(d.url))||(d.cachedSession!=null&&(!session.equals(d.cachedSession)||!disk.namespace().equals(d.cachedNamespace))))return false;
-        if(d.filteredVideo||d.loginRequired||d.sourceUnavailable){
+        if(d.filteredVideo||d.loginRequired||d.sourceUnavailable||ArticleText.incomplete(d)){
             // Keep the session stamp for evidence without persisting the response.
             if((d.filteredVideo||d.loginRequired&&WeiboPost.VISITOR_NOTICE.equals(d.notice))&&d.cachedSession==null){
                 d.cachedAt=System.currentTimeMillis();d.cachedSession=session;d.cachedNamespace=disk.namespace();
@@ -61,7 +61,8 @@ public final class Repository {
         for(String key:new java.util.LinkedHashSet<>(java.util.Arrays.asList(doc.url,ArticleCacheKey.of(doc)))){articles.put(key,new CachedDocument(doc));articleTimes.put(key,at);articleSessions.put(key,session);}
         for(Document body:doc.topicBodies.values()){String key=ArticleCacheKey.of(body);articles.put(key,new CachedDocument(body));articleTimes.put(key,body.cachedAt>0?body.cachedAt:at);articleSessions.put(key,session);}
     }
-    public boolean hiddenVideo(Item item){
+    public boolean hiddenVideo(Item item){return hiddenVideo(context,item);}
+    static boolean hiddenVideo(Context context,Item item){
         if(item.source.webReading())return false;
         return item.video||VideoPolicy.url(item.source,item.url)||(!(item.source==Source.WEIBO&&VideoPolicy.weiboTopic(item.url))&&System.currentTimeMillis()-context.getSharedPreferences("video-filter",0).getLong(VideoPolicy.key(item),0)<7L*24*60*60*1000);
     }
@@ -131,6 +132,87 @@ public final class Repository {
             } catch(Exception e) { main.post(()->{if(!ticket.cancelled())cb.failure(explain(e),e instanceof HttpFailure?((HttpFailure)e).status:0,e instanceof HttpFailure?((HttpFailure)e).retryAt:0);}); }
         });
     }
+    private static final class Publisher {
+        final String home;
+        long expiry;
+        java.util.Map<String,String> headlines=java.util.Collections.emptyMap();
+        Publisher(String home){this.home=home;}
+        synchronized String find(Item item,RequestQueue.Ticket ticket)throws Exception{
+            ticket.checkNetwork();
+            long now=android.os.SystemClock.elapsedRealtime();
+            if(now>=expiry){
+                try{
+                    byte[] page=bytes(home,null,null,1024*1024,ticket,DESKTOP_UA,home::equals);
+                    headlines=BaiduNews.headlines(home,new String(page,StandardCharsets.UTF_8));
+                    expiry=now+5*60_000;
+                }catch(java.io.IOException|SecurityException failure){
+                    ticket.check();
+                    expiry=now+30_000;
+                    throw failure;
+                }
+            }
+            return BaiduNews.published(item,headlines);
+        }
+    }
+    private static final Publisher[] publishers={new Publisher(BaiduNews.CCTV),new Publisher(BaiduNews.ROLLING)};
+    private static Document publisherArticle(Item item,String url,RequestQueue.Ticket ticket,String agent)throws Exception{
+        int limit=UrlPolicy.host(url).equals("mp.weixin.qq.com")?6:3;
+        String html=new String(bytes(url,null,null,limit*1024*1024,ticket,agent,url::equals),StandardCharsets.UTF_8);
+        if(url.startsWith(BaiduNews.CHINA)&&html.contains("chan_multipageNumN")){
+            String complete=BaiduNews.completeUrl(url,org.jsoup.Jsoup.parse(html,url));
+            if(complete!=null){
+                if(complete.isEmpty())return null;
+                html=new String(bytes(complete,null,null,3*1024*1024,ticket,agent,complete::equals),StandardCharsets.UTF_8);
+                url=complete;
+            }
+        }
+        return BaiduNews.parse(item,url,html);
+    }
+    private static Document baiduReport(Item item,RequestQueue.Ticket ticket,String userAgent,String session,boolean explicit)throws Exception{
+        ticket.limitNetwork(4500);
+        for(Publisher publisher:publishers)try{
+            String url=publisher.find(item,ticket);
+            if(url.isEmpty())continue;
+            Document story=publisherArticle(item,url,ticket,DESKTOP_UA);
+            if(story!=null)return story;
+        }catch(java.io.IOException|SecurityException unavailable){ticket.check();}
+        if(!explicit&&ArticleAccess.restricted(Source.BAIDU.endpoint,System.currentTimeMillis(),()->session))
+            return BaiduNews.verification(item);
+        String search=BaiduNews.search(item.title);
+        String page;
+        try{
+            String scoped=CookieManager.getInstance().getCookie(search);
+            page=new String(bytes(search,scoped,null,3*1024*1024,ticket,userAgent,search::equals),StandardCharsets.UTF_8);
+        }catch(HttpFailure failure){
+            if(failure.status!=401&&failure.status!=403)throw failure;
+            ticket.check();
+            ArticleAccess.deny(Source.BAIDU.endpoint,session,System.currentTimeMillis());
+            return BaiduNews.verification(item);
+        }catch(SecurityException redirect){
+            ticket.check();
+            ArticleAccess.deny(Source.BAIDU.endpoint,session,System.currentTimeMillis());
+            return BaiduNews.verification(item);
+        }catch(java.net.SocketTimeoutException timeout){return BaiduNews.timeout(item);}
+        if(page.contains("百度安全验证")&&!page.contains("百度资讯搜索_")){
+            ArticleAccess.deny(Source.BAIDU.endpoint,session,System.currentTimeMillis());
+            return BaiduNews.verification(item);
+        }
+        ArticleAccess.recovered(Source.BAIDU.endpoint);
+        int tried=0;
+        for(String url:BaiduNews.candidates(item,page)){
+            if(++tried>2)break;
+            ticket.check();
+            try{
+                // Publisher requests never receive the search session or the query as referrer.
+                Document report=publisherArticle(item,url,ticket,url.startsWith(BaiduNews.CHINA)?DESKTOP_UA:userAgent);
+                if(report!=null)return report;
+            }catch(HttpFailure error){
+                if(error.status==429||error.retryAt>System.currentTimeMillis())throw error;
+            }catch(java.net.SocketTimeoutException timeout){return BaiduNews.timeout(item);}
+            catch(java.io.IOException|SecurityException unavailable){ticket.check();}
+        }
+        return BaiduNews.missing(item);
+    }
     public void article(Item item,Result<Document> cb) {
         article(item,cb,false);
     }
@@ -156,18 +238,12 @@ public final class Repository {
                         !searchPeer.isEmpty()?VideoPolicy::weiboTopic:DiscussionPages.supports(item.source,item.url)?target->DiscussionPages.samePage(item.source,item.url,target):null;
                 Document doc;
                 String answers=ZhihuAnswers.firstPage(item);
-                Document topicIntro=null;
-                if(item.source==Source.BAIDU&&item.url.contains("sa=fyb_news")){
-                    String board=Source.BAIDU.endpoint;
-                    try{
-                        String data=new String(bytes(board,manager.getCookie(board),board,2*1024*1024,ticket,DESKTOP_UA,board::equals),StandardCharsets.UTF_8);
-                        topicIntro=StructuredSources.baiduTopic(item,data);
-                    }catch(HttpFailure failure){
-                        if(failure.status==429||failure.retryAt>System.currentTimeMillis())throw failure;
-                    }catch(java.io.IOException unavailable){ticket.check();}
-                }
-                if(topicIntro!=null)doc=topicIntro;
-                else if(!answers.isEmpty()){
+                if(item.source==Source.BAIDU&&BaiduNews.topic(item.url)){
+                    doc=baiduReport(item,ticket,userAgent,cacheSession,explicitReading);
+                    ticket.check();
+                    if(doc.sourceUnavailable)ArticleAccess.deny(item.url,cacheSession,System.currentTimeMillis());
+                    else ArticleAccess.recovered(item.url);
+                }else if(!answers.isEmpty()){
                     // Same-question API used by AnswerStream. Scope cookies to the API path
                     // and never follow cross-question redirects or cache a shell as an answer.
                     String scoped=manager.getCookie(answers);
@@ -204,7 +280,7 @@ public final class Repository {
                     }catch(HttpFailure failure){
                         if(failure.status==429||failure.retryAt>System.currentTimeMillis())throw failure;
                         if(failure.status==403){
-                            ArticleFailure denied=ArticleFailure.from(failure).withTopicPosts(choices);
+                            ArticleFailure denied=ArticleFailure.from(failure).withTopicPosts(choices,StructuredSources.topicIntro(doc));
                             main.post(()->{
                                 if(ticket.cancelled())return;
                                 boolean current=cacheEpoch==articleCacheEpoch()&&cacheSession.equals(ArticleDiskCache.session(item.url));
@@ -298,7 +374,7 @@ public final class Repository {
                 if(responseUrl!=null)responseUrl.accept(current);
                 try(InputStream in=c.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
                     byte[] block=new byte[8192]; int size;
-                    while((size=in.read(block))!=-1) { if(ticket!=null)ticket.check();if(out.size()+size>limit) throw new java.io.IOException("Response too large"); out.write(block,0,size); }
+                    while((size=in.read(block))!=-1) { if(ticket!=null)ticket.checkNetwork();if(out.size()+size>limit) throw new java.io.IOException("Response too large"); out.write(block,0,size); }
                     return out.toByteArray();
                 }
             } finally { if(ticket!=null)ticket.unbind(c);c.disconnect(); }

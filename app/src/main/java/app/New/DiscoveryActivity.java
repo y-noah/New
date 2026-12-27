@@ -65,7 +65,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     private HotCandidate startupReadCandidate;
     private boolean startupReadWaiting;
     private boolean openingReader;
-    private boolean topicScrolling;
+    private boolean topicScrolling,previewPending;
     private long startupReadEpoch;
     private boolean nativeFeedReady,startupForeground,readerDrawQueued;
     private ViewTreeObserver.OnPreDrawListener readerDraw;
@@ -126,7 +126,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         list=new ListView(this);configureListFocus();list.setVerticalScrollBarEnabled(false);list.setDivider(null);list.setCacheColorHint(bg);list.setSelector(android.R.color.transparent);list.setClipToPadding(false);list.setPadding(0,dp(48),0,dp(12));list.setAdapter(adapter);
         navigation=new FeedNavigationLayout(this,list,top,()->controller!=null&&("feed".equals(page)||sourceHotPage()),()->{if(sourceHotPage())refreshSourceHot();else refreshFeed();});
         navigation.observeToolbarVisibility(this::updateRefreshAnimation);
-        list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScrollStateChanged(AbsListView view,int state){navigation.scrollState(state);topicScrolling=state!=0;if(topicPreparation!=null)topicPreparation.interacting(topicScrolling);if(!topicScrolling){if(sourceHotPage()&&hotSource==Source.TIEBA)planTopics();publishPreparedTopics();}if(controller!=null)controller.scrollState(state);}public void onScroll(AbsListView view,int first,int count,int total){View child=list.getChildAt(0);navigation.scrolled(first,child==null?0:child.getTop());if("feed".equals(page)&&!feed.isEmpty()){feedPosition=first;feedOffset=child==null?0:child.getTop();if(controller!=null)controller.scrollViewport(first,count,feedOffset);}else if(sourceHotPage()&&count>0){
+        list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScrollStateChanged(AbsListView view,int state){navigation.scrollState(state);topicScrolling=state!=0;if(topicPreparation!=null)topicPreparation.interacting(topicScrolling);if(!topicScrolling){if(sourceHotPage()&&hotSource==Source.TIEBA)planTopics();publishPreparedTopics();if(previewPending)updatePreviews();}if(controller!=null)controller.scrollState(state);}public void onScroll(AbsListView view,int first,int count,int total){View child=list.getChildAt(0);navigation.scrolled(first,child==null?0:child.getTop());if("feed".equals(page)&&!feed.isEmpty()){feedPosition=first;feedOffset=child==null?0:child.getTop();if(controller!=null)controller.scrollViewport(first,count,feedOffset);}else if(sourceHotPage()&&count>0){
             if(!topicScrolling&&hotSource==Source.TIEBA)planTopics();
             planBoard(first,count);
         }sampleExposure();}});
@@ -300,6 +300,9 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
             }
         });
     }
+    @Override public void videoRemoved(Source source){
+        if(sourceHotPage()&&source==hotSource&&!sourceHotRefreshing)loadSourceHot(false);
+    }
     private void refreshSourceHot(){
         if(sourceHotRefreshing)return;
         if(sourceHotState!=null&&!sourceHotState.optBoolean("enabled")){
@@ -418,6 +421,24 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         searchHandler.postDelayed(finish,1500);
         list.invalidate();
     }
+    @Override public void previewReady(){
+        if(topicScrolling)previewPending=true;
+        else updatePreviews();
+    }
+    private void updatePreviews(){
+        previewPending=false;
+        if(!"feed".equals(page)&&!sourceHotPage())return;
+        List<FeedStore.Row> rows=displayedRows();
+        for(int i=0;i<list.getChildCount();i++){
+            int index=list.getFirstVisiblePosition()+i;
+            if(index>=rows.size())break;
+            FeedStore.Row row=rows.get(index);
+            View child=list.getChildAt(i);
+            if(row.eventId.equals(child.getTag())&&child instanceof ViewGroup wrapper
+                    &&wrapper.getChildAt(0) instanceof Card card&&card.summary.getVisibility()==View.GONE)
+                card.showPreview(controller.bodyPreview(row.candidate));
+        }
+    }
     @Override public void nativeShellReady(){
         nativeFeedReady=true;readerAfterNativeDraw();
     }
@@ -511,13 +532,16 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         }
         void content(FeedStore.Row row,int index){
             HotCandidate candidate=row.candidate;boolean seen=readHistory.seen(candidate);title.setText(candidate.title);title.setTextSize(15);title.setTextColor(seen?muted:ink);
+            meta.setText((seen?"已读 · ":"")+candidate.source.label+(row.entries.size()>1?" · "+row.entries.size()+" 个来源入口":"")+" · "+(candidate.publishedAt==null?"获取于 "+time(candidate.observedAt):"来源时间 "+time(candidate.publishedAt)));
             String preview=HotCandidate.clean(candidate.snippet,1600);
             String normalized=preview.replaceAll("[\\p{P}\\p{Z}\\s]","").toLowerCase(Locale.ROOT);
             String heading=candidate.title.replaceAll("[\\p{P}\\p{Z}\\s]","").toLowerCase(Locale.ROOT);
-            if(normalized.isEmpty()||heading.contains(normalized))preview="";
-            else if(preview.codePointCount(0,preview.length())>36)preview=HotCandidate.clean(preview,36)+"…";
+            if(normalized.isEmpty()||heading.contains(normalized))preview=controller.bodyPreview(candidate);
+            showPreview(preview);
+        }
+        void showPreview(String preview){
+            if(preview.codePointCount(0,preview.length())>36)preview=HotCandidate.clean(preview,36)+"…";
             summary.setText(preview);summary.setVisibility(preview.isEmpty()?View.GONE:View.VISIBLE);
-            meta.setText((seen?"已读 · ":"")+candidate.source.label+(row.entries.size()>1?" · "+row.entries.size()+" 个来源入口":"")+" · "+(candidate.publishedAt==null?"获取于 "+time(candidate.observedAt):"来源时间 "+time(candidate.publishedAt)));
         }
     }
     private final class SourceCard extends LinearLayout {

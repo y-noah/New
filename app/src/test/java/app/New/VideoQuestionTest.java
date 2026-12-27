@@ -14,7 +14,10 @@ public final class VideoQuestionTest {
         org.jsoup.nodes.Document page=org.jsoup.Jsoup.parse(ReaderHtml.render(d,Source.ZHIHU,19));
         assertTrue(page.select("section.part").isEmpty());
         assertEquals(1,page.select("#reader-continuation[data-continuation=ready]").size());
-        assertTrue(page.select(".notice").text().contains("视频"));
+        assertTrue(page.select(".notice").isEmpty());
+        assertEquals(1,page.select(".media-fallback a").size());
+        assertTrue(page.select(".media-fallback a").text().contains("视频"));
+        assertEquals(ReaderHtml.ACTION+"login",page.selectFirst(".media-fallback a").attr("href"));
     }
     @Test public void copyingForContinuationKeepsKnownMediaLimit() {
         Document copy=AnswerStream.copy(videoQuestion());

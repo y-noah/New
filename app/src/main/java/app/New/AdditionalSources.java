@@ -23,7 +23,9 @@ final class AdditionalSources {
                 if(!rank.matches("[1-9]\\d*"))continue;
                 Element a=current?row:title.closest("a[href]");
                 Element heat=row.selectFirst(current?"[data-rank-count] [class*=count-num_]":"[class*=hot-index_]");
-                if(a!=null)add(out,source,title.text(),a.attr("href"),heat==null||heat.text().isEmpty()?"热搜 #"+rank:heat.text()+" 热搜指数",false);
+                Element intro=row.selectFirst("[data-rank-desc]");
+                if(a!=null)add(out,source,title.text(),a.attr("href"),heat==null||heat.text().isEmpty()?"热搜 #"+rank:heat.text()+" 热搜指数",false,
+                        intro==null?"":ArticleText.summary(title.text(),intro.text()));
             }
         }else if(source==Source.TIEBA){
             for(Element a:doc.select("a[href*=/hottopic/browse/hottopic?]")){
@@ -57,8 +59,11 @@ final class AdditionalSources {
     }
     private static String query(String url,String key){try{String q=new java.net.URI(url).getRawQuery();if(q!=null)for(String p:q.split("&")){String[] kv=p.split("=",2);if(kv.length==2&&kv[0].equals(key))return java.net.URLDecoder.decode(kv[1],"UTF-8");}}catch(Exception ignored){}return "";}
     private static void add(List<Item> out,Source source,String title,String raw,String detail,boolean video){
+        add(out,source,title,raw,detail,video,"");
+    }
+    private static void add(List<Item> out,Source source,String title,String raw,String detail,boolean video,String snippet){
         String url=UrlPolicy.normalize(source.boardPage(),raw);String clean=title.trim();
         if(out.size()>=150||clean.isEmpty()||!UrlPolicy.belongs(source,url)||out.stream().anyMatch(i->i.url.equals(url)))return;
-        out.add(new Item(source,clean,url,detail,video));
+        out.add(new Item(source,clean,url,detail,video,snippet,null));
     }
 }

@@ -154,7 +154,7 @@ final class ArticleDiskCache {
             doc.topicBodies.values().removeIf(body->body.cachedAt<=0||now-body.cachedAt<0||now-body.cachedAt>MAX_AGE||!namespace.equals(body.cachedNamespace)||!session.equals(body.cachedSession)||!ArticleSession.contentCurrent(body));
             if(!post.isEmpty()&&(doc.topic==null||!post.equals(doc.topic.postUrl)))return null;
             // Persisted bodies remain readable throughout MAX_AGE, including across feed batches.
-            if(doc.loginRequired||doc.sourceUnavailable||doc.filteredVideo||!url.equals(doc.url)||!ArticleSession.contentCurrent(doc)||!TiebaReplyRelations.canReuse(doc,offline)||!HupuDiscussion.canReuse(doc,offline)||(!doc.hasContent()&&!doc.unsupportedVideo)||!namespace.equals(namespace()))return null;
+            if(doc.loginRequired||doc.sourceUnavailable||ArticleText.incomplete(doc)||doc.filteredVideo||!url.equals(doc.url)||!ArticleSession.contentCurrent(doc)||!TiebaReplyRelations.canReuse(doc,offline)||!HupuDiscussion.canReuse(doc,offline)||(!doc.hasContent()&&!doc.unsupportedVideo)||!namespace.equals(namespace()))return null;
             // Migrate a previous version's last-post-only record before another
             // post replaces the topic slot. Preserve its acquisition timestamp.
             if(post.isEmpty()&&doc.topic!=null)writeRecord(TopicBundle.leaf(doc),namespace,session,at,retention,doc.topic.postUrl);
@@ -164,7 +164,7 @@ final class ArticleDiskCache {
         }catch(Exception ex){file.delete();return null;}
     }
     void enqueue(Document doc,String namespace,String session,long at){
-        if((!doc.hasContent()&&!doc.unsupportedVideo)||doc.filteredVideo||doc.loginRequired||doc.sourceUnavailable||DocumentSize.estimate(doc)>entryLimit(doc)||!DocumentSize.serializationFits(doc,entryLimit(doc)))return;
+        if((!doc.hasContent()&&!doc.unsupportedVideo)||ArticleText.incomplete(doc)||doc.filteredVideo||doc.loginRequired||doc.sourceUnavailable||DocumentSize.estimate(doc)>entryLimit(doc)||!DocumentSize.serializationFits(doc,entryLimit(doc)))return;
         Document copy=snapshot(doc);
         Retention owner=retention;
         try{writer.execute(new WriteJob(copy,namespace,session,at,owner));}catch(RejectedExecutionException full){/* Admission verifies persistence separately; no false receipt. */}

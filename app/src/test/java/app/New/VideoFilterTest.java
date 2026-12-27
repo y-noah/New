@@ -11,6 +11,23 @@ public class VideoFilterTest {
     private static final String Z="https://www.zhihu.com/question/123";
     private static final String H="https://bbs.hupu.com/123.html";
     private static String answer(String id,String body,String extra){return "<div class='AnswerItem "+extra+"' data-zop='{\"itemId\":\""+id+"\"}'><div class='RichContent-inner'><div class='RichText'>"+body+"</div></div></div>";}
+    @Test public void hupuBadgeOnlyAppliesToItsOwnHeadline()throws Exception{
+        String icon="<span class='iconfont iconshipin2 bbs-sl-web-post-shipin'></span>";
+        String html="<div class='post-title'><a class='p-title' href='/1.html'>一段现场画面</a> "+icon+"</div>"
+                +"<div class='post-title'><a class='p-title' href='/2.html'>短视频行业分析</a></div>"
+                +"<div class='post-title'><a class='p-title' href='/3.html'>文字讨论</a><span>其他</span>"+icon+"</div>";
+        List<Item> list=SourceParser.list(Source.HUPU,html);
+        assertEquals(2,list.size());assertTrue(list.get(0).url.endsWith("/2.html"));assertTrue(list.get(1).url.endsWith("/3.html"));
+    }
+    @Test public void untypedArticleNeedsAnActualPlayerAndNoSeparateBody(){
+        String base="https://api3.cls.cn/share/article/123";
+        String html="<h1>新闻现场</h1><section class=content-box><div class=content>%s</div></section>";
+        String player="<video src='https://example.org/clip.mp4'></video>";
+        assertTrue(SourceParser.article(Source.CLS,String.format(html,player+"<p>新闻现场</p>"),base).filteredVideo);
+        for(String body:new String[]{player+"<p>道路已于今晚八点恢复通车。</p>",player+"<img src='https://example.org/a.jpg'>",
+                player+"<p>登录后查看</p>","<p>视频加载中</p>","<aside>"+player+"</aside>",""})
+            assertFalse(SourceParser.article(Source.CLS,String.format(html,body),base).filteredVideo);
+    }
     @Test public void titlesAndThumbnailsAreNotMediaTypes()throws Exception{
         assertFalse(VideoPolicy.metadata(new JSONObject("{\"title\":\"视频行业的文字讨论\",\"thumbnail\":\"x\",\"attachment\":{\"type\":\"video\"}}")));
         assertTrue(VideoPolicy.metadata(new JSONObject("{\"content_type\":\"video\"}")));

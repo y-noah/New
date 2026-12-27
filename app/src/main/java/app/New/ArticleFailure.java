@@ -9,13 +9,14 @@ final class ArticleFailure {
     final int httpStatus;
     final long retryAt;
     final java.util.List<Models.Item> topicPosts;
-    ArticleFailure withTopicPosts(java.util.List<Models.Item> posts){
-        return new ArticleFailure(kind,message,httpStatus,retryAt,java.util.List.copyOf(posts));
+    final String topicIntro;
+    ArticleFailure withTopicPosts(java.util.List<Models.Item> posts,String intro){
+        return new ArticleFailure(kind,message,httpStatus,retryAt,java.util.List.copyOf(posts),intro);
     }
     ArticleFailure(Kind kind,String message){this(kind,message,0,0);}
-    private ArticleFailure(Kind kind,String message,int httpStatus,long retryAt){this(kind,message,httpStatus,retryAt,java.util.List.of());}
-    private ArticleFailure(Kind kind,String message,int httpStatus,long retryAt,java.util.List<Models.Item> posts){
-        topicPosts=posts;this.kind=kind;this.message=message;this.httpStatus=httpStatus;this.retryAt=retryAt;}
+    private ArticleFailure(Kind kind,String message,int httpStatus,long retryAt){this(kind,message,httpStatus,retryAt,java.util.List.of(),"");}
+    private ArticleFailure(Kind kind,String message,int httpStatus,long retryAt,java.util.List<Models.Item> posts,String intro){
+        topicIntro=intro;topicPosts=posts;this.kind=kind;this.message=message;this.httpStatus=httpStatus;this.retryAt=retryAt;}
     static ArticleFailure unknown(String message){return new ArticleFailure(Kind.UNKNOWN,message);}
     static ArticleFailure session(){return new ArticleFailure(Kind.SESSION_CHANGED,"登录或缓存状态已变化，请重新读取");}
     static ArticleFailure http(String message,int status,long retryAt){

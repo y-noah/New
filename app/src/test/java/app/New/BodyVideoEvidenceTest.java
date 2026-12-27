@@ -11,6 +11,27 @@ public class BodyVideoEvidenceTest {
         assertFalse(BodyVideoEvidence.classify(Source.ZHIHU,d));d.videoTopic=true;assertTrue(BodyVideoEvidence.classify(Source.ZHIHU,d));
         d.videoTopic=false;d.filteredVideo=true;assertTrue(BodyVideoEvidence.classify(Source.ZHIHU,d));
     }
+    @Test public void repliesAndPostersCannotRescueAPureVideoButARealArticleOrPhotoCan(){
+        Document d=new Document();d.url="https://bbs.hupu.com/123.html";d.videoTopic=true;
+        d.videoPoster="https://example.org/poster.jpg";
+        Section main=new Section("p","主帖",false);d.sections.add(main);
+        main.blocks.add(new Block("image",d.videoPoster));
+        Section reply=new Section("r","回复 · 小林",false);d.sections.add(reply);
+        reply.blocks.add(new Block("text","讨论区里的长回复。".repeat(20)));
+        assertTrue(BodyVideoEvidence.classify(Source.HUPU,d));
+        assertTrue(BodyVideoEvidence.classify(Source.HUPU,ReadingLanguageRecorder.snapshot(d)));
+        main.blocks.add(new Block("image","https://example.org/report.jpg"));
+        assertFalse(BodyVideoEvidence.classify(Source.HUPU,d));
+        main.blocks.clear();main.blocks.add(new Block("text","作者撰写了独立于视频的图文说明和事件分析。".repeat(6)));
+        assertFalse(BodyVideoEvidence.classify(Source.HUPU,d));
+    }
+    @Test public void shortParagraphsTogetherCanFormAnIndependentArticle(){
+        Document d=new Document();d.videoTopic=true;
+        Section main=new Section("post","主帖",false);d.sections.add(main);
+        main.blocks.add(new Block("text","第一段记录了当时的背景与原因，并且梳理了此前相关当事方的公开回应。"));
+        main.blocks.add(new Block("text","第二段详细讲述事发时的经过和后续进展，并附有记者核实采访后整理的现场记录。"));
+        assertFalse(BodyVideoEvidence.classify(Source.HUPU,d));
+    }
     @Test public void gatesAndWeiboTopicCollectionsNeverBecomeVideoEvidence(){
         Document d=new Document();d.videoTopic=true;d.url="https://bbs.hupu.com/123.html";d.loginRequired=true;assertFalse(BodyVideoEvidence.classify(Source.HUPU,d));
         d.loginRequired=false;d.sourceUnavailable=true;assertFalse(BodyVideoEvidence.classify(Source.HUPU,d));

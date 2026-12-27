@@ -20,7 +20,7 @@ final class ArticleVersion {
         long age=now-doc.cachedAt;
         if(doc.cachedAt<=0||age<0||age>ArticleDiskCache.MAX_AGE)return false;
         // Display the acquired snapshot; metadata evidence remains exact via matches().
-        return doc.hasContent();
+        return doc.hasContent()&&!ArticleText.incomplete(doc);
     }
     static void capture(Item item,Document doc){if(item.url.equals(doc.url))doc.metadataHash=hash(item);}
 }

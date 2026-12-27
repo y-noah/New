@@ -26,8 +26,12 @@ final class StructuredReaderFlowProbe {
             activity=(DiscoveryActivity)test.startActivitySync(new Intent(test.getTargetContext(),DiscoveryActivity.class).putExtra("test_skip_fetch",true).putExtra("test_database",database).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
             DiscoveryActivity home=activity;await(()->(boolean)field(field(home,"controller"),"ready"));test.runOnMainSync(()->((DiscoveryController)field(home,"controller")).interacting(true));
             for(HotCandidate candidate:candidates){
-                String html=candidate.source==Source.BAIDU?"<div id=content_left><div><h3><a href='https://www.cls.cn/detail/123'>合成新闻入口</a></h3><div class=c-abstract>合成摘要</div></div></div>":"<h1>合成帖子</h1><div id=j_p_postlist><div class=d_post_content>合成主帖正文</div><div class=d_post_content>合成回复</div></div>";
-                Document doc=SourceParser.article(candidate.source,html,candidate.originalUrl);doc.title=candidate.title;ArticleVersion.capture(candidate.readerItem(),doc);
+                String html=candidate.source==Source.BAIDU?
+                        "<h1>百度合成图文话题</h1><div id='artiCon'>"+"<p>这段合成新闻正文用于核对平台页的图文阅读与缓存。</p>".repeat(9)+"<p>本篇报道的最后一段</p></div>":"<h1>合成帖子</h1><div id=j_p_postlist><div class=d_post_content>合成主帖正文</div><div class=d_post_content>合成回复</div></div>";
+                Document doc=candidate.source==Source.BAIDU
+                        ?BaiduNews.parse(candidate.readerItem(),"https://news.china.com/social/123/20261227/456.html",html)
+                        :SourceParser.article(candidate.source,html,candidate.originalUrl);
+                doc.title=candidate.title;ArticleVersion.capture(candidate.readerItem(),doc);
                 CountDownLatch prefetched=new CountDownLatch(1);java.util.concurrent.atomic.AtomicInteger loads=new java.util.concurrent.atomic.AtomicInteger();
                 test.runOnMainSync(()->{
                     loader[0]=new ArticlePreloader(home,()->{},new ArticlePreloader.Loader(){public void load(Item item,Repository.Result<Document> cb){loads.incrementAndGet();cb.success(doc);}public void cancel(){}},20,()->{});
@@ -41,6 +45,7 @@ final class StructuredReaderFlowProbe {
                     reader=test.waitForMonitorWithTimeout(mainMonitor,5000);check(reader instanceof MainActivity,candidate.source+" discovery card opens own reading Activity");
                     if(reader==null)throw new IllegalStateException("Reader absent");Activity active=reader;
                     await(()->field(active,"readerWeb")!=null);
+                    if(candidate.source==Source.BAIDU)await(()->String.valueOf(field(active,"readerHtml")).contains("本篇报道的最后一段"));
                     test.runOnMainSync(()->{check(((Document)field(active,"reading")).url.equals(candidate.originalUrl),candidate.source+" keeps original content/cache identity");check(((String)field(active,"readerHtml")).contains("data-reader-layout='"+(candidate.source==Source.TIEBA?"discussion":"article")+"'"),candidate.source+" uses normalized content layout");check(field(active,"dynamic")==null&&loginMonitor.getHits()==0,candidate.source+" cache hit needs neither source reload nor raw page Activity");});
                 }finally{test.removeMonitor(mainMonitor);test.removeMonitor(loginMonitor);if(reader!=null){Activity end=reader;test.runOnMainSync(end::finish);test.waitForIdleSync();reader=null;}}
                 test.runOnMainSync(()->{repo[0].close();repo[0]=null;((DiscoveryController)field(home,"controller")).interacting(true);});

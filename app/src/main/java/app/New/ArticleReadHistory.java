@@ -30,7 +30,7 @@ public final class ArticleReadHistory {
         }
     }
     static boolean readable(Document doc){
-        return doc!=null&&doc.hasContent()&&!doc.loginRequired&&!doc.sourceUnavailable
+        return doc!=null&&doc.hasContent()&&!ArticleText.incomplete(doc)&&!doc.loginRequired&&!doc.sourceUnavailable
                 &&!doc.filteredVideo&&!(doc.videoTopic&&doc.unsupportedVideo);
     }
     /** Read facts follow the displayed article identity, including an offline copy. */

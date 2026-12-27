@@ -30,7 +30,7 @@ public final class DynamicReader {
     private int attempts=0;
     private Document best;
     private volatile java.util.List<Item> topicChoices=java.util.Collections.emptyList();
-    private volatile String topicPostUrl="",topicPostSession="";
+    private volatile String topicIntro="",topicPostUrl="",topicPostSession="";
     private long topicSelectedAt;
     private String lastSnapshot="";
     private final Runnable inspectTask=this::inspect;
@@ -239,7 +239,7 @@ public final class DynamicReader {
                 if(item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url)&&topicPostUrl.isEmpty()){
                     Item target=doc==null?null:TiebaTopic.target(item,doc.related);
                     if(target!=null){
-                        topicChoices=java.util.List.copyOf(doc.related);topicSelectedAt=System.currentTimeMillis();topicPostSession=ArticleDiskCache.session(target.url);topicPostUrl=target.url;
+                        topicIntro=StructuredSources.topicIntro(doc);topicChoices=java.util.List.copyOf(doc.related);topicSelectedAt=System.currentTimeMillis();topicPostSession=ArticleDiskCache.session(target.url);topicPostUrl=target.url;
                         attempts=0;navigating(target.url);web.loadUrl(target.url);return;
                     }
                     if(ReadNavigation.topicExhausted(attempts)){fail(doc!=null&&doc.loginRequired?"来源要求登录后才能读取该话题。":"话题当前没有可读取的图文帖子，可在来源页确认后重试。");return;}
@@ -343,7 +343,7 @@ public final class DynamicReader {
         stopInspecting();
         // A post-level refusal does not invalidate the public topic directory.
         pendingFailure=reason.httpStatus==403&&!topicPostUrl.isEmpty()&&!topicChoices.isEmpty()
-                ?reason.withTopicPosts(topicChoices):reason;
+                ?reason.withTopicPosts(topicChoices,topicIntro):reason;
         if(ownsWeb){ownsWeb=false;SourceSurface.release(web);}
         deliver();
     }
