@@ -48,20 +48,21 @@ final class DiscoveryLayoutProbe {
         test.runOnMainSync(()->{
             ListView view=list(activity.getWindow().getDecorView());android.widget.ListAdapter adapter=view.getAdapter();
             LinearLayout wrapper=(LinearLayout)adapter.getView(1,null,view);
-            measureCard(wrapper,view.getWidth(),"long preview card");
+            measureCard(wrapper,view.getWidth(),"long title with a source snippet");
             wrapper=(LinearLayout)adapter.getView(0,wrapper,view);
-            measureCard(wrapper,view.getWidth(),"short card recycled from long preview");
-            LinearLayout body=(LinearLayout)((LinearLayout)wrapper.getChildAt(0)).getChildAt(0);
-            check(body.getChildAt(1).getVisibility()==View.GONE,"recycled empty preview has no reserved view");
+            measureCard(wrapper,view.getWidth(),"short title after recycling");
             List<TextView> labels=new ArrayList<>();texts(activity.getWindow().getDecorView(),labels);check(labels.stream().noneMatch(v->"New".contentEquals(v.getText())||"New".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())),"home has no in-app brand or replacement label");
         });
     }
     private void measureCard(LinearLayout wrapper,int width,String name){
         wrapper.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));wrapper.layout(0,0,width,wrapper.getMeasuredHeight());
-        LinearLayout card=(LinearLayout)wrapper.getChildAt(0),body=(LinearLayout)card.getChildAt(0);View title=body.getChildAt(0);
-        check(body.getTop()+title.getTop()==card.getPaddingTop(),name+" title begins at card padding without a blank top area");
-        check(card.getChildCount()==1&&body.getWidth()==card.getWidth()-card.getPaddingLeft()-card.getPaddingRight(),name+" has no separate options column");
-        check(card.getHeight()<=body.getHeight()+card.getPaddingTop()+card.getPaddingBottom()+1,name+" height follows actual content");
+        LinearLayout card=(LinearLayout)wrapper.getChildAt(0);
+        check(card.getChildCount()==2,name+" has only title and metadata");
+        View title=card.getChildAt(0),meta=card.getChildAt(1);
+        check(title.getTop()==card.getPaddingTop(),name+" starts at top padding");
+        check(title.getWidth()==card.getWidth()-card.getPaddingLeft()-card.getPaddingRight(),name+" uses the full content width");
+        check(title.getBottom()==meta.getTop(),name+" has no space reserved for a preview");
+        check(card.getHeight()==meta.getBottom()+card.getPaddingBottom(),name+" ends after metadata");
     }
     private void accessibilityClick(String label)throws Exception{
         test.runOnMainSync(()->{
@@ -77,7 +78,7 @@ final class DiscoveryLayoutProbe {
         try{
             prefs.edit().putInt("mode",dark?2:1).commit();
             try(FeedStore store=new FeedStore(test.getTargetContext(),database)){
-                store.ensureCandidatePolicy();long now=System.currentTimeMillis();List<HotCandidate> rows=new ArrayList<>();for(int n=0;n<60;n++)rows.add(new HotCandidate(Models.Source.ZHIHU,"https://www.zhihu.com/question/9898"+n,"长标题排版检查：怎样在更大的系统字号下清楚阅读完整的中文热门话题？ 第"+n+"条","这是一段用于验证大字号换行与摘要省略的合成内容，不代表真实平台新闻。","",false,n+1,null,now));
+                store.ensureCandidatePolicy();long now=System.currentTimeMillis();List<HotCandidate> rows=new ArrayList<>();for(int n=0;n<60;n++)rows.add(new HotCandidate(Models.Source.ZHIHU,"https://www.zhihu.com/question/9898"+n,"长标题排版检查：怎样在更大的系统字号下清楚阅读完整的中文热门话题？ 第"+n+"条","这是一段用于验证大字号时隐藏摘要的合成内容，不代表真实平台新闻。","",false,n+1,null,now));
                 rows.set(0,new HotCandidate(Models.Source.ZHIHU,rows.get(0).originalUrl,"武契奇承认败选","","",false,1,null,now));
                 long revision=store.beginRefresh(Models.Source.ZHIHU);store.upsertSnapshot(Models.Source.ZHIHU,revision,rows,now);long snapshot=store.commitRanking(store.version("sources"),now,"cold","all",CandidateOrder.arrange(rows,false));store.activateSnapshot(snapshot);
             }

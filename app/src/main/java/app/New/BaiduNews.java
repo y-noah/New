@@ -44,7 +44,7 @@ final class BaiduNews {
         return doc.sections.size()==1&&REPORT.equals(doc.sections.get(0).id);
     }
     static Document verification(Item item){
-        Document doc=missing(item);doc.notice="百度资讯可能需要安全验证，尚未取得报道。请打开百度资讯查看。";return doc;
+        Document doc=missing(item);doc.notice="百度资讯需要安全验证。请完成验证后点“返回阅读”，应用会重新查找完整报道。";return doc;
     }
     static Document timeout(Item item){
         Document doc=missing(item);doc.notice="读取报道超时，可重试或打开百度资讯。";return doc;

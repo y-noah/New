@@ -236,6 +236,7 @@ public final class DynamicReader {
                 attempts++;
                 if(requestedExplicit!=explicitReading){lastSnapshot="";scheduleInspection(0);return;}
                 if(wrongSource||!expectedSource(web.getUrl())) { fail("来源跳转到登录、其他问题或不支持的页面，请重新读取");return; }
+                if(item.source==Source.CLS&&ArticleAccess.clsVerification(doc)){finish(doc);return;}
                 if(item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url)&&topicPostUrl.isEmpty()){
                     Item target=doc==null?null:TiebaTopic.target(item,doc.related);
                     if(target!=null){

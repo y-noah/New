@@ -65,7 +65,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     private HotCandidate startupReadCandidate;
     private boolean startupReadWaiting;
     private boolean openingReader;
-    private boolean topicScrolling,previewPending;
+    private boolean topicScrolling;
     private long startupReadEpoch;
     private boolean nativeFeedReady,startupForeground,readerDrawQueued;
     private ViewTreeObserver.OnPreDrawListener readerDraw;
@@ -126,7 +126,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         list=new ListView(this);configureListFocus();list.setVerticalScrollBarEnabled(false);list.setDivider(null);list.setCacheColorHint(bg);list.setSelector(android.R.color.transparent);list.setClipToPadding(false);list.setPadding(0,dp(48),0,dp(12));list.setAdapter(adapter);
         navigation=new FeedNavigationLayout(this,list,top,()->controller!=null&&("feed".equals(page)||sourceHotPage()),()->{if(sourceHotPage())refreshSourceHot();else refreshFeed();});
         navigation.observeToolbarVisibility(this::updateRefreshAnimation);
-        list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScrollStateChanged(AbsListView view,int state){navigation.scrollState(state);topicScrolling=state!=0;if(topicPreparation!=null)topicPreparation.interacting(topicScrolling);if(!topicScrolling){if(sourceHotPage()&&hotSource==Source.TIEBA)planTopics();publishPreparedTopics();if(previewPending)updatePreviews();}if(controller!=null)controller.scrollState(state);}public void onScroll(AbsListView view,int first,int count,int total){View child=list.getChildAt(0);navigation.scrolled(first,child==null?0:child.getTop());if("feed".equals(page)&&!feed.isEmpty()){feedPosition=first;feedOffset=child==null?0:child.getTop();if(controller!=null)controller.scrollViewport(first,count,feedOffset);}else if(sourceHotPage()&&count>0){
+        list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScrollStateChanged(AbsListView view,int state){navigation.scrollState(state);topicScrolling=state!=0;if(topicPreparation!=null)topicPreparation.interacting(topicScrolling);if(!topicScrolling){if(sourceHotPage()&&hotSource==Source.TIEBA)planTopics();publishPreparedTopics();}if(controller!=null)controller.scrollState(state);}public void onScroll(AbsListView view,int first,int count,int total){View child=list.getChildAt(0);navigation.scrolled(first,child==null?0:child.getTop());if("feed".equals(page)&&!feed.isEmpty()){feedPosition=first;feedOffset=child==null?0:child.getTop();if(controller!=null)controller.scrollViewport(first,count,feedOffset);}else if(sourceHotPage()&&count>0){
             if(!topicScrolling&&hotSource==Source.TIEBA)planTopics();
             planBoard(first,count);
         }sampleExposure();}});
@@ -421,24 +421,6 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
         searchHandler.postDelayed(finish,1500);
         list.invalidate();
     }
-    @Override public void previewReady(){
-        if(topicScrolling)previewPending=true;
-        else updatePreviews();
-    }
-    private void updatePreviews(){
-        previewPending=false;
-        if(!"feed".equals(page)&&!sourceHotPage())return;
-        List<FeedStore.Row> rows=displayedRows();
-        for(int i=0;i<list.getChildCount();i++){
-            int index=list.getFirstVisiblePosition()+i;
-            if(index>=rows.size())break;
-            FeedStore.Row row=rows.get(index);
-            View child=list.getChildAt(i);
-            if(row.eventId.equals(child.getTag())&&child instanceof ViewGroup wrapper
-                    &&wrapper.getChildAt(0) instanceof Card card&&card.summary.getVisibility()==View.GONE)
-                card.showPreview(controller.bodyPreview(row.candidate));
-        }
-    }
     @Override public void nativeShellReady(){
         nativeFeedReady=true;readerAfterNativeDraw();
     }
@@ -513,35 +495,23 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
     @Override protected void onDestroy(){if(topicPreparation!=null)topicPreparation.close();searchHandler.removeCallbacks(confirmEmpty);searchHandler.removeCallbacks(runSearch);clearRefreshDraw();pauseExposure();if(list!=null&&list.getViewTreeObserver().isAlive())list.getViewTreeObserver().removeOnGlobalLayoutListener(exposureLayout);if(controller!=null)controller.close();super.onDestroy();}
     @Override public int feedCapacity(List<FeedStore.Row> candidates){return Math.min(FeedBatch.SIZE,candidates.size());}
     private final class Card extends LinearLayout {
-        final TextView title,summary,meta;final LinearLayout body;
-        Card(){super(DiscoveryActivity.this);setOrientation(HORIZONTAL);setBaselineAligned(false);setGravity(Gravity.TOP);setPadding(dp(12),dp(10),dp(12),dp(6));
-            body=column();addView(body,new LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
-            title=text("",16,ink);title.setLineSpacing(dp(3),1);title.setTypeface(null,Typeface.BOLD);body.addView(title);
-            summary=text("",12,muted);summary.setMaxLines(1);summary.setEllipsize(android.text.TextUtils.TruncateAt.END);summary.setPadding(0,dp(6),0,0);body.addView(summary);
-            meta=text("",11,muted);meta.setPadding(0,dp(4),0,0);body.addView(meta);
-        }
-        void bind(FeedStore.Row row,int index){
-            content(row,index);
-            HotCandidate candidate=row.candidate;
+        final TextView title,meta;
+        Card(){
+            super(DiscoveryActivity.this);
+            setOrientation(VERTICAL);setPadding(dp(12),dp(10),dp(12),dp(6));
             setBackground(surface(paper));
+            title=text("",15,ink);title.setLineSpacing(dp(3),1);title.setTypeface(null,Typeface.BOLD);addView(title);
+            meta=text("",11,muted);meta.setPadding(0,dp(4),0,0);addView(meta);
+        }
+        void bind(FeedStore.Row row){
+            HotCandidate candidate=row.candidate;
+            boolean seen=readHistory.seen(candidate),grouped=row.entries.size()>1;
+            title.setText(candidate.title);title.setTextColor(seen?muted:ink);
+            meta.setText((seen?"已读 · ":"")+candidate.source.label+(grouped?" · "+row.entries.size()+" 个来源入口":"")+" · "+(candidate.publishedAt==null?"获取于 "+time(candidate.observedAt):"来源时间 "+time(candidate.publishedAt)));
             setFocusable(sourceHotPage()?View.FOCUSABLE:View.FOCUSABLE_AUTO);
             setOnClickListener(v->open(candidate));
-            boolean grouped=row.entries.size()>1;
             setOnLongClickListener(grouped?v->{chooseReadingSource(row);return true;}:null);
             setLongClickable(grouped);
-        }
-        void content(FeedStore.Row row,int index){
-            HotCandidate candidate=row.candidate;boolean seen=readHistory.seen(candidate);title.setText(candidate.title);title.setTextSize(15);title.setTextColor(seen?muted:ink);
-            meta.setText((seen?"已读 · ":"")+candidate.source.label+(row.entries.size()>1?" · "+row.entries.size()+" 个来源入口":"")+" · "+(candidate.publishedAt==null?"获取于 "+time(candidate.observedAt):"来源时间 "+time(candidate.publishedAt)));
-            String preview=HotCandidate.clean(candidate.snippet,1600);
-            String normalized=preview.replaceAll("[\\p{P}\\p{Z}\\s]","").toLowerCase(Locale.ROOT);
-            String heading=candidate.title.replaceAll("[\\p{P}\\p{Z}\\s]","").toLowerCase(Locale.ROOT);
-            if(normalized.isEmpty()||heading.contains(normalized))preview=controller.bodyPreview(candidate);
-            showPreview(preview);
-        }
-        void showPreview(String preview){
-            if(preview.codePointCount(0,preview.length())>36)preview=HotCandidate.clean(preview,36)+"…";
-            summary.setText(preview);summary.setVisibility(preview.isEmpty()?View.GONE:View.VISIBLE);
         }
     }
     private final class SourceCard extends LinearLayout {
@@ -586,7 +556,7 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
                 TextView value=text("search".equals(page)?searchMessage:sourceHotPage()?sourceHotMessage():recommendationsExhausted?"暂时没有可推荐的未读内容":loading?"正在获取热门话题…":(!"all".equals(controller.sourceFilter())?"这个来源暂无话题":"尚无话题"),14,muted);value.setPadding(dp(8),dp(12),dp(8),dp(12));value.setTextColor(muted);wrapper.addView(value);return wrapper;}
             if(type==1){SourceCard card=wrapper.getChildCount()>0&&wrapper.getChildAt(0) instanceof SourceCard?(SourceCard)wrapper.getChildAt(0):new SourceCard();wrapper.removeAllViews();wrapper.addView(card);card.bind(HotSourceCatalog.HOT.get(position));return wrapper;}
             Card card=wrapper.getChildCount()>0&&wrapper.getChildAt(0) instanceof Card?(Card)wrapper.getChildAt(0):new Card();wrapper.removeAllViews();wrapper.addView(card);
-            card.bind(displayedRows().get(position),position);wrapper.setTag(displayedRows().get(position).eventId);return wrapper;
+            FeedStore.Row row=displayedRows().get(position);card.bind(row);wrapper.setTag(row.eventId);return wrapper;
         }
     }
 }

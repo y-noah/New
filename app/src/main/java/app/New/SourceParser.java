@@ -120,7 +120,14 @@ public final class SourceParser {
         if(source==Source.HUPU){Document structured=HupuDiscussion.article(d,url);if(structured!=null)return structured;}
         if(source==Source.THEPAPER){d=ThepaperSource.articlePage(d,url);if(d==null){Document unavailable=new Document();unavailable.url=url;unavailable.sourceUnavailable=true;unavailable.notice="尚未取得澎湃文章正文，可在来源页检查访问状态";return unavailable;}}
         if(StructuredSources.supports(source))return StructuredSources.article(source,d,url);
-        if(source==Source.CLS)d.select(".related-article-box,.related-article-content-box").remove();
+        if(source==Source.CLS){
+            d.select(".related-article-box,.related-article-content-box").remove();
+            if(d.selectFirst("section.content-box > .content")==null
+                    &&("访问验证".equals(d.title().trim())||d.body().text().contains("请按住滑块，拖动到最右边"))){
+                Document blocked=new Document();blocked.url=url;blocked.sourceUnavailable=true;
+                blocked.notice=ArticleAccess.CLS_VERIFICATION;return blocked;
+            }
+        }
         if(source==Source.WEIBO){
             if(WeiboPost.accessGate(url,d))return WeiboPost.gateDocument(url);
             WeiboPost.preferFullText(d);

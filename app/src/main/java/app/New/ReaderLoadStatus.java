@@ -8,7 +8,7 @@ import android.view.Gravity;
 import android.widget.*;
 import app.New.Models.Item;
 
-/** Native preview only. Reading progress starts after the actual body is painted. */
+/** Reading progress starts after the actual body is painted. */
 final class ReaderLoadStatus {
     private ReaderLoadStatus(){}
 
@@ -41,12 +41,6 @@ final class ReaderLoadStatus {
             headline.setPadding(0,3*gap,0,2*gap);
             content.addView(headline);
             content.addView(label(context,item.source.label,12,muted,1));
-            String snippet=summary(item);
-            if(!snippet.isEmpty()){
-                TextView preview=label(context,snippet,15,ink,4);
-                preview.setPadding(0,4*gap,0,0);
-                content.addView(preview);
-            }
         }
         LinearLayout heading=new LinearLayout(context);
         heading.setGravity(Gravity.CENTER_VERTICAL);

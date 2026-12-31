@@ -12,6 +12,24 @@ final class ArticleAccess {
     private final long until;
     private ArticleAccess(String session,long now){this.session=session;until=now+15*60_000L;}
 
+    static final String CLS_VERIFICATION="财联社需要访问验证。请完成验证后点“返回阅读”，应用会重新读取本条新闻。";
+    static boolean clsVerification(Document doc){
+        return doc!=null&&doc.sourceUnavailable&&CLS_VERIFICATION.equals(doc.notice);
+    }
+    static void observeCls(Item item,Document doc){
+        if(item.source!=Source.CLS)return;
+        if(clsVerification(doc)){
+            long now=System.currentTimeMillis();
+            deny(item.url,ArticleDiskCache.session(item.url),now);
+            deny(Source.CLS.endpoint,ArticleDiskCache.session(Source.CLS.endpoint),now);
+        }else if(doc.hasContent()&&!doc.loginRequired&&!doc.sourceUnavailable){
+            recovered(Source.CLS.endpoint);recovered(item.url);
+        }
+    }
+    static boolean clsPaused(){
+        return restricted(Source.CLS.endpoint,System.currentTimeMillis(),()->ArticleDiskCache.session(Source.CLS.endpoint));
+    }
+
     static synchronized void deny(String url,String session,long now){
         denied.values().removeIf(d->d.until<=now);
         denied.put(url,new ArticleAccess(session,now));

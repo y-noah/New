@@ -58,17 +58,17 @@ public class ArticleTextTest {
         assertEquals("实际回答",ArticleText.preview("标题",doc));
     }
 
-    @Test public void verifiedExcerptIsScopedToAccountMetadataAndAge(){
+    @Test public void verifiedBodyIsScopedToAccountMetadataAndAge(){
         FeedReadiness feed=new FeedReadiness();
         HotCandidate a=new HotCandidate(Source.INFOQ,"https://www.infoq.cn/article/abc","标题","","",false,1,null,100);
         HotCandidate b=new HotCandidate(a.source,a.originalUrl,"新标题","","",false,1,null,100);
-        feed.persisted(FeedReadiness.key(a),"account",100,"第一段");
-        assertEquals("第一段",feed.preview(a,c->"account",101,10));
-        assertEquals("",feed.preview(a,c->"other",101,10));
-        assertEquals("",feed.preview(b,c->"account",101,10));
-        assertEquals("",feed.preview(a,c->"account",111,10));
+        feed.persisted(FeedReadiness.key(a),"account",100);
+        assertTrue(feed.ready(a,"account",101,10));
+        assertFalse(feed.ready(a,"other",101,10));
+        assertFalse(feed.ready(b,"account",101,10));
+        assertFalse(feed.ready(a,"account",111,10));
         feed.failed(FeedReadiness.key(a),"account",102);
-        assertEquals("",feed.preview(a,c->"account",103,10));
+        assertFalse(feed.ready(a,"account",103,10));
     }
 
     @Test public void baiduListUsesItsOwnDescription()throws Exception{

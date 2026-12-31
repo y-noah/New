@@ -278,11 +278,12 @@ public final class MainActivity extends Activity {
         content.addView(text(summary,14,INK));
         space(content,14);
     }
-    private boolean backToBoard(Item item,String reason){
-        if(item.source!=Source.BAIDU||!BaiduNews.topic(item.url)||!history.isEmpty()
-                ||!getIntent().getBooleanExtra("direct_reader",false))return false;
-        android.util.Log.i("NewReaderOpen","no_body source=BAIDU");
-        toast(reason);finish();return true;
+    private void sourceIssue(Item item,String reason){
+        status(item.title,reason);
+        boolean baidu=item.source==Source.BAIDU;
+        String label=baidu?(reason.contains("验证")?"去百度资讯验证":"打开百度资讯"):"打开财联社原文";
+        content.addView(button(label,()->{if(baidu)login(item,BaiduNews.search(item.title));else login(item);}));
+        content.addView(button("重试",()->{forceSourceRead=true;open(item,false);}));
     }
     private void showFailure(Item item,ArticleFailure error,boolean web){
         if(!error.topicPosts.isEmpty()&&TiebaTopic.isTopic(item.url)){
@@ -302,14 +303,14 @@ public final class MainActivity extends Activity {
         boolean offline=error.kind==ArticleFailure.Kind.OFFLINE;
         Document cached=offline||error.kind==ArticleFailure.Kind.TRANSIENT?repo.cachedArticle(item):null;
         boolean available=cached!=null&&cached.hasContent()&&usableBody(item,cached);
-        if(!available&&backToBoard(item,offline?"当前离线，这条热搜没有缓存正文":"暂未取得完整报道，可稍后重试"))return;
+        if(!available&&!offline&&(item.source==Source.BAIDU&&BaiduNews.topic(item.url)||item.source==Source.CLS)){
+            sourceIssue(item,ReaderLoadStatus.reason(error));return;
+        }
         if(offline)status("当前没有网络",available?"可先阅读上次保存的正文。":"此篇正文尚未缓存在本机。连接网络后可重试。");
         else status(web?"需要来源页面协助":"暂时没读到正文",ReaderLoadStatus.reason(error));
-        if(!available&&error.kind!=ArticleFailure.Kind.SESSION_CHANGED)showSummary(item,"");
         // Passing through open again rechecks the current account, namespace and freshness.
         if(available)content.addView(button("继续阅读缓存",()->open(item,false)));
         if(!offline||!available)content.addView(button("重试",()->{forceSourceRead=available;open(item,false);}));
-        if(!offline&&item.source==Source.BAIDU)content.addView(button("查看百度资讯",()->openContentLink(BaiduNews.search(item.title))));
         if(!offline)content.addView(button(web?"登录 / 加载后读取":"来源 / 登录",()->login(item)));
     }
     private void open(Item item,boolean push) {
@@ -442,8 +443,13 @@ public final class MainActivity extends Activity {
     private void renderCached(Document doc){render(doc,false);}
     private void render(Document doc,boolean updateCache) {
         if(doc.hasContent()&&!doc.sourceUnavailable&&!doc.loginRequired)ArticleAccess.recovered(doc.url);
-        if(current.source==Source.BAIDU&&doc.sourceUnavailable&&backToBoard(current,
-                doc.notice.contains("验证")?"这条热搜暂无完整报道，百度资讯需要验证":"暂未取得完整报道，可稍后重试"))return;
+        if(current.source==Source.CLS){
+            if("source".equals(openBodyOrigin)||ArticleAccess.clsVerification(doc))ArticleAccess.observeCls(current,doc);
+            if(ArticleAccess.clsVerification(doc)){sourceIssue(current,doc.notice);return;}
+        }
+        if(current.source==Source.BAIDU&&doc.sourceUnavailable&&BaiduNews.topic(current.url)){
+            sourceIssue(current,doc.notice);return;
+        }
         bodyReadyAt=android.os.SystemClock.elapsedRealtime();
         if(historicalViewport!=null){ReadingViewport restored=SavedReadingViewport.restore(doc,historicalViewport);historicalViewport=null;if(restored!=null&&openPosition>dp(2)){pendingViewport=restored;pendingViewportFallback=openPosition;openPosition=-1;}}
         if(BodyVideoEvidence.classify(current.source,doc)){
@@ -473,8 +479,7 @@ public final class MainActivity extends Activity {
         ReadingLanguageRecorder.record(this,getIntent().getStringExtra("test_database"),discoveryCandidate,doc);
         // A question's video description is not an answer. Keep the answer reader and
         // continuation entry even when its first snapshot contains no textual blocks.
-        boolean briefOnly=current.source==Source.BAIDU&&doc.sourceUnavailable;
-        if(!briefOnly&&(doc.hasContent()||doc.unsupportedVideo||(doc.filteredVideos>0&&AnswerStream.sameQuestion(current,doc.url)))) {
+        if(doc.hasContent()||doc.unsupportedVideo||(doc.filteredVideos>0&&AnswerStream.sameQuestion(current,doc.url))) {
             if(imageOwner==null||!imageOwner.matches(current,doc)){if(imageOwner!=null)imageOwner.close();imageOwner=new ReaderImageOwner(this,current,images,doc);}
             final ReaderImageOwner imageRequests=imageOwner;
             // Keep the existing loading surface until Chromium has drawn the body.
@@ -589,9 +594,6 @@ public final class MainActivity extends Activity {
         TextView title=text(doc.title,26,INK); title.setTypeface(null,Typeface.BOLD); title.setLineSpacing(dp(5),1); content.addView(title); space(content,14);
         if(!doc.byline.isEmpty()){content.addView(text(doc.byline,12,MUTED));space(content,12);}
         if(!doc.notice.trim().isEmpty()) { TextView warning=text(doc.notice,13,dark?0xffe2c995:0xff856234); warning.setPadding(dp(14),dp(12),dp(14),dp(12)); warning.setBackground(shape(dark?0xff342e22:0xfff5eddf,12)); content.addView(warning); space(content,16); }
-        if(briefOnly){
-            content.addView(button("查看百度资讯",()->openContentLink(BaiduNews.search(current.title))));
-        }else if(!doc.hasContent()&&!doc.filteredVideo)showSummary(current,"");
         if(!doc.hasContent()&&!doc.related.isEmpty()) {
             content.addView(text("选择一篇内容继续阅读",15,MUTED)); space(content,16);
             for(Item item:repo.visibleItems(doc.related)) relatedLink(item);
@@ -718,13 +720,15 @@ public final class MainActivity extends Activity {
     private void login(Item item) {login(item,false);}
     private void login(Item item,boolean topicPage) {
         if(item==null)return;
+        String target=topicPage?item.url:originalLink(item,reading);
+        login(item,target.isEmpty()?item.url:target);
+    }
+    private void login(Item item,String target) {
         // A pre-login read must not finish late and restore an anonymous snapshot.
         generation++;preloader.pause();cancelPendingArticle();repo.cancelPending();closeAnswers();
         if(imageOwner!=null)imageOwner.close();
         if(dynamic!=null){dynamic.close();dynamic=null;}
         LoginActivity.pendingDocument=null;
-        String target=topicPage?item.url:originalLink(item,reading);
-        if(target.isEmpty())target=item.url;
         Intent i=new Intent(this,LoginActivity.class); i.putExtra("source",item.source.name()); i.putExtra("url",target);i.putExtra("reader_item",item.json().toString());startActivityForResult(i,100);
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {

@@ -190,6 +190,9 @@ final class ArticlePreloader implements AutoCloseable {
         if(!valid(request))return;
         if(retainedForeground){deferredNetwork=true;return;}
         if(repo.offline()){failed(request,"当前离线且正文尚未缓存",false);return;}
+        if(item.source==Source.CLS&&foreground==null&&ArticleAccess.clsPaused()){
+            failed(request,new ArticleFailure(ArticleFailure.Kind.AUTH,ArticleAccess.CLS_VERIFICATION));return;
+        }
         trace("native-route");
         if(SourceSession.webOnly(activity,item)){loadDynamic(item,request);return;}
         repo.article(item,new Repository.Result<Document>(){
@@ -246,6 +249,7 @@ final class ArticlePreloader implements AutoCloseable {
     private void complete(Item item,Document doc,boolean acquired){
         if(!ArticleSession.contentCurrent(doc)){failed(revision,"登录或缓存状态已变化，请重新读取");return;}
         if(retainedForeground){bufferedResult=doc;bufferedAcquired=acquired;return;}
+        ArticleAccess.observeCls(item,doc);
         String outcome=doc.loginRequired?"login-required":doc.sourceUnavailable?"source-unavailable"
             :doc.filteredVideo?"video-only":doc.hasContent()?"body-ready":"empty-body";
         trace(outcome);

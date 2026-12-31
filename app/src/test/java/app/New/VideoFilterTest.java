@@ -19,6 +19,18 @@ public class VideoFilterTest {
         List<Item> list=SourceParser.list(Source.HUPU,html);
         assertEquals(2,list.size());assertTrue(list.get(0).url.endsWith("/2.html"));assertTrue(list.get(1).url.endsWith("/3.html"));
     }
+    @Test public void clsVerificationRequiresUserActionAndNeverCountsAsBody(){
+        String link="https://api3.cls.cn/share/article/123";
+        for(String raw:new String[]{"<title>访问验证</title>","<div>请按住滑块，拖动到最右边</div>"}){
+            Document gate=SourceParser.readingArticle(Source.CLS,raw,link);
+            assertTrue(ArticleAccess.clsVerification(gate));assertFalse(gate.hasContent());
+            assertTrue(SourceSession.nativeDocumentReady(Source.CLS,gate));
+            assertFalse(ArticleReadHistory.readable(gate));
+        }
+        Document normal=SourceParser.article(Source.CLS,"<section class=content-box><div class=content><p>测试中提示请按住滑块，拖动到最右边</p></div></section>",link);
+        assertTrue(normal.hasContent());assertFalse(ArticleAccess.clsVerification(normal));
+        assertFalse(ArticleAccess.clsVerification(SourceParser.article(Source.CLS,"<title>普通网页</title>",link)));
+    }
     @Test public void untypedArticleNeedsAnActualPlayerAndNoSeparateBody(){
         String base="https://api3.cls.cn/share/article/123";
         String html="<h1>新闻现场</h1><section class=content-box><div class=content>%s</div></section>";

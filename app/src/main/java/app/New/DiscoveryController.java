@@ -13,7 +13,6 @@ import static app.New.Models.*;
 final class DiscoveryController implements AutoCloseable {
     interface Listener {
         default void nativeShellReady(){}
-        default void previewReady(){}
         default void videoRemoved(Source source){}
         void feed(List<FeedStore.Row> rows,int position,int offset,boolean newest);
         void sources(Map<Source,JSONObject> states);
@@ -81,19 +80,7 @@ final class DiscoveryController implements AutoCloseable {
         readiness.failed(FeedReadiness.key(candidate),bodyScope(candidate),System.currentTimeMillis());
         main.post(()->ArticleSessionSnapshot.run(()->{if(!closed){if(admission==null){reserve.stage(availableBodies(allRows),sourceFilter);stageNextPage();}cacheAcceptedBatch(false);tryAdmission();}}));
     }
-    String bodyPreview(HotCandidate candidate){
-        return readiness.preview(candidate,this::bodyScope,System.currentTimeMillis(),cacheAge());
-    }
-    private static String preview(HotCandidate candidate,Document doc){
-        return ArticleVersion.matches(candidate.readerItem(),doc)&&ArticleReadHistory.readable(doc)
-                ?ArticleText.preview(candidate.title,doc):"";
-    }
-    private static final class CachedProof {
-        final HotCandidate candidate;final String scope,preview;final long at;
-        CachedProof(HotCandidate candidate,String scope,ArticleDiskCache.Hit hit){
-            this.candidate=candidate;this.scope=scope;at=hit.at;preview=preview(candidate,hit.document);
-        }
-    }
+    private record CachedProof(HotCandidate candidate,String scope,long at){}
     /** Local cache restore is allowed before speculative/network resource policy. */
     private void restoreAdmission(){
         if(admission==null||ReaderStartup.pending())return;
@@ -128,12 +115,12 @@ final class DiscoveryController implements AutoCloseable {
                 ArticleDiskCache.Hit hit=disk.read(candidate.originalUrl,namespace,session,offline,now);
                 if(hit!=null&&TopicBundle.initialReady(hit.document)&&ArticleText.hasOpeningPost(candidate.readerItem(),hit.document)
                         &&ArticleVersion.readableCached(candidate.readerItem(),hit.document,now,offline))
-                    found.add(new CachedProof(candidate,namespace+"\n"+session,hit));
+                    found.add(new CachedProof(candidate,namespace+"\n"+session,hit.at));
             }
             return found;
         },found->{
             if(request!=admissionEpoch||admission==null||expireRefreshAdmissionIfDue())return;
-            for(CachedProof proof:found)if(proof.scope.equals(bodyScope(proof.candidate)))readiness.persisted(FeedReadiness.key(proof.candidate),proof.scope,proof.at,proof.preview);
+            for(CachedProof proof:found)if(proof.scope.equals(bodyScope(proof.candidate)))readiness.persisted(FeedReadiness.key(proof.candidate),proof.scope,proof.at);
             tryAdmission();if(admission!=null&&!admissionCommitting)cacheAcceptedBatch(true);
         });
     }
@@ -178,7 +165,7 @@ final class DiscoveryController implements AutoCloseable {
         Source source=candidate.source;
         if(!UrlPolicy.belongs(source,candidate.originalUrl)
                 ||readiness.hasFailure(candidate,now)&&readiness.failed(candidate,bodyScope(candidate),now))return false;
-        if(source==Source.HUPU||source==Source.V2EX)return false;
+        if(source==Source.HUPU||source==Source.V2EX||source==Source.CLS&&ArticleAccess.clsPaused())return false;
         if(source==Source.ZHIHU)return SourceSession.authenticatedZhihu(candidate.originalUrl);
         if(source==Source.WEIBO)return SourceSession.authenticatedWeibo(candidate.originalUrl);
         return source!=Source.BAIDU&&source!=Source.TIEBA&&!SourceSession.usesWeb(activity,candidate.readerItem());
@@ -1118,11 +1105,7 @@ final class DiscoveryController implements AutoCloseable {
             if(!readiness.ready(prepared,scope,System.currentTimeMillis(),cacheAge())&&verifying.add(verifyKey)){
                 new ArticleDiskCache(activity).verify(document,cacheOffline(),hit->main.post(()->{
                     verifying.remove(verifyKey);if(closed||!scope.equals(bodyScope(prepared)))return;
-                    if(hit!=null){
-                        String excerpt=preview(prepared,hit.document);
-                        readiness.persisted(key,scope,hit.at,excerpt);
-                        if(!excerpt.isEmpty()&&foreground)listener.previewReady();
-                    }
+                    if(hit!=null)readiness.persisted(key,scope,hit.at);
                     // Failed persistence remains unready; never reclassify disk pressure as a source failure.
                     tryAdmission();
                 }));

@@ -73,6 +73,7 @@ final class SourceSession {
         // The explicit reader must try its shared browser once before requiring
         // a manual source visit. Dynamic results are delivered directly, so this
         // cannot create a native/browser retry loop.
+        if(source==Source.CLS&&ArticleAccess.clsVerification(document))return true;
         if(document.loginRequired||ArticleText.incomplete(document))return false;
         if(source==Source.BAIDU&&document.sourceUnavailable&&BaiduNews.topic(document.url))return true;
         // Hupu may hydrate the authenticated response after the server-rendered
