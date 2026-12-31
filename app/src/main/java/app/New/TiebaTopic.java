@@ -62,6 +62,9 @@ final class TiebaTopic {
             return id==null?0:Long.parseLong(id);
         }catch(IllegalArgumentException invalid){return 0;}
     }
+    static boolean punctuationOnly(String text){
+        return !text.isBlank()&&text.matches("[\\p{P}\\s　]+");
+    }
     static List<Item> posts(Element page,String url){
         if(!isTopic(url))return Collections.emptyList();
         Element topic=page.selectFirst(".topic-wrapper");
@@ -78,6 +81,9 @@ final class TiebaTopic {
             if(title.isEmpty()||target.isEmpty()||!seen.add(target))continue;
             Element summary=row.selectFirst(".center .content,.content");
             String text=summary==null?"":summary.text().trim();
+            // A lone full stop is a common title-only placeholder. A gallery
+            // may use the same caption, so keep rows that advertise photos.
+            if(punctuationOnly(text)&&row.selectFirst(".center img,.content img,.media,.pic,.thread-img,.thread-image,[data-original]")==null)continue;
             result.add(new Item(Source.TIEBA,title,target,order,VideoPolicy.row(row),text,null));
         }
         return Collections.unmodifiableList(result);

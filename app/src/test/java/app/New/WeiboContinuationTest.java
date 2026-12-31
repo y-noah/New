@@ -7,6 +7,13 @@ import static org.junit.Assert.*;
 import static app.New.Models.*;
 
 public class WeiboContinuationTest {
+    @Test public void mobileRoutePreservesTheEncodedBoardQuery(){
+        String base="https://s.weibo.com/weibo?q=";
+        assertEquals("https://m.weibo.cn/search?containerid=100103type%3D1%26q%3DA%20B%2BC",
+                WeiboPost.mobileSearch(base+"A+B%2BC"));
+        for(String other:List.of(base+"x&page=2","https://s.weibo.com.evil.test/weibo?q=x",POST,SEARCH))
+            assertEquals(other,WeiboPost.mobileSearch(other));
+    }
     private static final String SEARCH="https://m.weibo.cn/search?containerid=synthetic";
     private static final String POST="https://m.weibo.cn/status/Ab123";
     private static String card(String text,String link){return "<div class='card-wrap'><div class='weibo-text'>"+text+link+"</div></div>";}
@@ -15,6 +22,24 @@ public class WeiboContinuationTest {
     private static String authored(String author,String body){return "<div class='card-wrap'><header class='weibo-top'><h3 class='m-text-cut'>"+author+"<img class='vipicon'></h3><h4 class='m-text-cut'>2小时前 来自某客户端</h4></header><div class='weibo-og'><div class='weibo-text'>"+body+"</div></div></div>";}
     private static final String PREVIEW="<p class='txt' node-type='feed_list_content'>开场的几句话…<a action-type='fl_unfold'>展开<i>c</i></a></p>";
     private static final String FULL="<p class='txt' node-type='feed_list_content_full' style='display:none'>开场的几句话，随后还有实质内容。<a action-type='fl_fold'>收起<i>d</i></a></p>";
+    @Test public void topicPrefersRelevantCompletePostWithoutMutatingCache(){
+        Document doc=parse(card("上商城搜“跨年”预约看直播必得1元红包","")+card("其他演出相关的完整内容","")
+                +card("剧场跨年特辑，直播前的排练花絮和幕后故事在这里。",""));
+        assertEquals(2,doc.sections.size());
+        Item item=new Item(Source.WEIBO,"剧场跨年特辑",SEARCH,"");
+        assertTrue(WeiboPost.lead(item,doc).blocks.get(0).value.startsWith("剧场"));
+        assertTrue(doc.blocks.get(0).value.startsWith("其他"));
+    }
+    @Test public void searchLeadsWithFullTextAndKeepsEmojiInline(){
+        String icon="https://h5.sinaimg.cn/m/emoticon/icon/emoji/star.png";
+        Document doc=parse(card("打开京东APP摇一摇，赢现金红包","")
+                +card("截短的帖子…",link(POST))
+                +card("这是现场读者发布的完整图文消息，写了明天的比赛安排和比赛场馆，附上现场照片供大家参考。<img src='"+icon+"' alt='星星'>",""));
+        assertEquals(2,doc.sections.size());
+        assertEquals(POST,doc.sections.get(1).continuationUrl);
+        assertEquals(icon,doc.blocks.get(0).inlineImages.get(0).url);
+        assertFalse(doc.blocks.stream().anyMatch(b->b.value.contains("红包")));
+    }
     @Test public void desktopSearchShowsOneCompletePostWithoutCollapsedCopy(){
         Document d=parse("<div class='card-wrap'>"+PREVIEW+FULL+"</div>");
         assertEquals(1,d.sections.size());

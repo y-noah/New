@@ -36,6 +36,9 @@ public final class DynamicReader {
     private final Runnable inspectTask=this::inspect;
     private final Runnable snapshotTimeout=this::snapshotExpired;
     private boolean snapshotPending;
+    private final String searchUrl;
+    private final boolean weiboSearch;
+    private final RequestQueue reports;
     private long snapshotTicket;
     private final ReadNavigation navigation=new ReadNavigation();
     private final java.util.Set<String> upgradedUrls=new java.util.HashSet<>();
@@ -59,13 +62,16 @@ public final class DynamicReader {
         // session reacquisition can exceed 22s in observed public reads. Only an
         // explicit read receives this budget; speculation keeps its original limit.
         boolean slowForeground=explicitReading&&item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url);
+        searchUrl=item.source==Source.BAIDU&&BaiduNews.topic(item.url)?BaiduNews.search(item):"";
+        reports=searchUrl.isEmpty()?null:new RequestQueue();
+        weiboSearch=item.source==Source.WEIBO&&VideoPolicy.weiboTopic(item.url);
         attemptLimit=slowForeground?28:14;
         long now=android.os.SystemClock.elapsedRealtime();
         startedAt=inheritedStart>0?inheritedStart:now;
-        deadlineAt=inheritedDeadline>0?inheritedDeadline:now+(slowForeground?40000:22000);
+        deadlineAt=inheritedDeadline>0?inheritedDeadline:now+(reports!=null?3200:slowForeground?40000:22000);
         this.item=item; callback=cb; session=new ArticleSession(activity,item);web=new WebView(new android.content.MutableContextWrapper(activity));
         WebSettings s=web.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false);
-        SourceSession.configure(activity,item.source,web); s.setUserAgentString(SourceSession.readingUserAgent(activity,item.source)); s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setMediaPlaybackRequiresUserGesture(true);
+        SourceSession.configure(activity,item.source,web); s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setMediaPlaybackRequiresUserGesture(true);
         // This surface only extracts text and image URLs; the own reader loads actual pictures.
         // Do not apply this to the explicit login view, where image challenges must stay visible.
         s.setBlockNetworkImage(true);
@@ -117,7 +123,13 @@ public final class DynamicReader {
         handler.postDelayed(deadline,Math.max(0,deadlineAt-android.os.SystemClock.elapsedRealtime()));
         // Start after construction so the owner is assigned before navigation callbacks.
         // Closing in the same UI turn cancels this pending navigation too.
-        handler.post(()->{if(!ended){web.loadUrl(topicPostUrl.isEmpty()?item.url:topicPostUrl);scheduleInspection(topicPostUrl.isEmpty()?1200:480);}});
+        String start=weiboSearch&&!SourceSession.desktop(activity,item.source)?WeiboPost.mobileSearch(item.url)
+                :reports!=null?searchUrl:item.url;
+        handler.post(()->{
+            if(ended)return;
+            web.loadUrl(topicPostUrl.isEmpty()?start:topicPostUrl);
+            scheduleInspection(weiboSearch?300:reports!=null?520:topicPostUrl.isEmpty()?1200:480);
+        });
     }
     private boolean weiboVisitorPending;
     private Document confirmedWeiboGate;
@@ -186,6 +198,7 @@ public final class DynamicReader {
     private void inspect() {
         if(ended||snapshotPending)return;
         if(web.getUrl()==null||"about:blank".equals(web.getUrl())){scheduleInspection(1200);return;}
+        if(reports!=null&&!expectedSource(web.getUrl())){finish(BaiduNews.verification(item));return;}
         if(!expectedSource(web.getUrl())) { fail("来源跳转到登录、其他问题或不支持的页面，请重新读取"); return; }
         final long revision=navigation.revision();
         final boolean requestedExplicit=explicitReading;
@@ -205,7 +218,14 @@ public final class DynamicReader {
                     if(!wrongPage&&!payload.isNull("html")) {
                         String html=payload.getString("html");
                         if(html.length()<4*1024*1024){
-                            parsed=requestedExplicit?SourceParser.readingArticle(item.source,html,payload.getString("url")):SourceParser.article(item.source,html,payload.getString("url"));
+                            if(reports!=null){
+                                if(!documentReady)throw new IllegalStateException("Search still loading");
+                                RequestQueue.Ticket request=reports.register();
+                                try{
+                                    request.limitNetwork(Math.max(0,deadlineAt-android.os.SystemClock.elapsedRealtime()));
+                                    parsed=Repository.searchResults(item,html,request,Repository.DESKTOP_UA);
+                                }finally{reports.release(request);}
+                            }else parsed=requestedExplicit?SourceParser.readingArticle(item.source,html,payload.getString("url")):SourceParser.article(item.source,html,payload.getString("url"));
                             if(payload.optBoolean("login")&&!parsed.hasContent()){
                                 parsed.loginRequired=true;parsed.notice="来源要求登录后读取";
                             }
@@ -234,6 +254,7 @@ public final class DynamicReader {
                 if(navigation.pending())navigation.ready(sampledUrl,web.getUrl());
                 if(!navigation.current(revision)){lastSnapshot="";scheduleInspection(1200);return;}
                 attempts++;
+                if(reports!=null&&doc!=null){finish(doc);return;}
                 if(requestedExplicit!=explicitReading){lastSnapshot="";scheduleInspection(0);return;}
                 if(wrongSource||!expectedSource(web.getUrl())) { fail("来源跳转到登录、其他问题或不支持的页面，请重新读取");return; }
                 if(item.source==Source.CLS&&ArticleAccess.clsVerification(doc)){finish(doc);return;}
@@ -257,17 +278,21 @@ public final class DynamicReader {
                 // An empty/failed snapshot breaks consecutiveness too.
                 lastSnapshot=snapshot;
             if(attempts>=attemptLimit) { if(best!=null)finish(best); else fail("页面未提供可提取正文，可打开来源页确认后重试"); }
+            else if(weiboSearch&&attempts<9&&!weiboVisitorPending&&(doc==null||!doc.canPresent()))scheduleInspection(180);
             else scheduleInspection(ReadNavigation.recheckDelay(doc,attempts));
             });
             });
         });
     }
     private boolean expectedSource(String url) {
+        if(reports!=null)return searchUrl.equals(url);
         if(!UrlPolicy.belongs(item.source,url))return false;
         if(item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url))return topicPostUrl.isEmpty()?TiebaTopic.id(url)==TiebaTopic.id(item.url):DiscussionPages.samePage(Source.TIEBA,topicPostUrl,url);
         if(DiscussionPages.supports(item.source,item.url))return DiscussionPages.samePage(item.source,item.url,url);
         if(UrlPolicy.sameForumPost(item.source,item.url,item.url))
             return UrlPolicy.sameForumPost(item.source,item.url,url);
+        if(item.source==Source.WEIBO&&VideoPolicy.weiboTopic(item.url))
+            return VideoPolicy.weiboTopic(url)||WeiboPost.visitor(url)||WeiboPost.signIn(url);
         if(item.source==Source.WEIBO&&!WeiboPost.id(item.url).isEmpty())return WeiboPost.same(item.url,url);
         return !AnswerStream.sameQuestion(item,item.url)||AnswerStream.sameQuestion(item,url);
     }
@@ -298,7 +323,7 @@ public final class DynamicReader {
     }
     private void stopInspecting() {
         if(ended)return;
-        ended=true;handler.removeCallbacksAndMessages(null);parser.shutdownNow();
+        ended=true;handler.removeCallbacksAndMessages(null);parser.shutdownNow();if(reports!=null)reports.close();
     }
     private void expire(){
         if(ended)return;
@@ -309,6 +334,7 @@ public final class DynamicReader {
                 &&expectedSource(web.getUrl())&&session.current()&&topicCurrent()){
             finish(best);return;
         }
+        if(reports!=null){finish(BaiduNews.timeout(item));return;}
         if(confirmedWeiboGate!=null&&session.owns(confirmedWeiboGate)){weiboAccessRequired();return;}
         fail(new ArticleFailure(ArticleFailure.Kind.TRANSIENT,"未能及时取得正文，可打开来源页确认后重试"));
     }
@@ -318,12 +344,22 @@ public final class DynamicReader {
         // shell although the shared account cookie is already present. Give the
         // explicit read the same fresh navigation a manual source visit provided.
         // The replacement has no retry left and inherits this read's deadline.
-        if((doc.loginRequired||doc.sourceUnavailable)&&retrySession(true))return;
+        if(reports==null&&(doc.loginRequired||doc.sourceUnavailable)&&retrySession(true))return;
         if(!session.stamp(doc)){
             // A source can set its first cookies while loading. Never relabel that old
             // DOM with the new session: release it and perform one fresh acquisition.
             if(retryChangedSession())return;
             fail(ArticleFailure.session());return;
+        }
+        if(reports!=null){
+            String scope=session.cookieFingerprint(item.url);
+            if(doc.sourceUnavailable){
+                ArticleAccess.deny(item.url,scope,System.currentTimeMillis());
+                if(doc.notice.contains("安全验证"))ArticleAccess.deny(Source.BAIDU.endpoint,scope,System.currentTimeMillis());
+            }else{
+                ArticleAccess.recovered(item.url);
+                ArticleAccess.recovered(Source.BAIDU.endpoint);
+            }
         }
         stopInspecting();pendingResult=doc;deliver();
     }

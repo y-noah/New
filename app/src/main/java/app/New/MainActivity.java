@@ -282,7 +282,7 @@ public final class MainActivity extends Activity {
         status(item.title,reason);
         boolean baidu=item.source==Source.BAIDU;
         String label=baidu?(reason.contains("验证")?"去百度资讯验证":"打开百度资讯"):"打开财联社原文";
-        content.addView(button(label,()->{if(baidu)login(item,BaiduNews.search(item.title));else login(item);}));
+        content.addView(button(label,()->{if(baidu)login(item,BaiduNews.search(item));else login(item);}));
         content.addView(button("重试",()->{forceSourceRead=true;open(item,false);}));
     }
     private void showFailure(Item item,ArticleFailure error,boolean web){
@@ -332,7 +332,7 @@ public final class MainActivity extends Activity {
         boolean bypassCache=forceSourceRead;forceSourceRead=false;
         String preparedToken=getIntent().getStringExtra("prepared_topic");getIntent().removeExtra("prepared_topic");
         Document prepared=bypassCache?null:PreparedTopicHandoff.take(preparedToken,item,this);
-        if(prepared!=null){openBodyOrigin="prepared_topic";primaryPending=true;preloader.finishWindow();renderCached(prepared);return;}
+        if(prepared!=null){openBodyOrigin="prepared_topic";primaryPending=true;preloader.finishWindow();renderCached(openingBody(item,prepared));return;}
         ReadingMark mark=changedTopicPost?null:marks.get(item.url);if(mark!=null){expanded.addAll(mark.expanded);openPosition=mark.position;}
         ReadingHistory.Snapshot saved=readingHistory.load(item.url,!bypassCache);
         Document resumed=null;
@@ -345,19 +345,32 @@ public final class MainActivity extends Activity {
             }catch(Exception ignored){}
         }
         historicalViewport=mark==null?null:mark.viewport;
-        primaryPending=mark==null||item.source==Source.WEIBO&&mark.position==0&&expanded.size()==1;
+        primaryPending=mark==null||item.source==Source.WEIBO&&mark.position==0;
         Document cached=bypassCache?null:ArticleVersion.preferredCached(resumed,repo.cachedArticle(item),doc->usableBody(item,doc));
         if(cached!=null&&cached.topic!=null)preloader.finishWindow();
         else if(bypassCache||cached!=null||repo.hiddenVideo(item))preloader.pause();
         boolean promoted=!bypassCache&&cached==null&&!repo.hiddenVideo(item)&&preloader.promote(item,promotedResult(item,request));
-        if(cached!=null){openBodyOrigin=cached==resumed?"history":"memory";if(cached==resumed)render(cached);else renderCached(initialCachedBody(item,cached));return;}
+        if(cached!=null){
+            openBodyOrigin=cached==resumed?"history":"memory";
+            Document start=openingBody(item,cached);
+            if(cached==resumed)render(start);else renderCached(start);
+            return;
+        }
         showLoading();
         if(promoted)return;
         if(bypassCache)loadArticleAfterCache(item,request);
-        else repo.restoreArticle(item,storedDoc->{if(request!=generation)return;if(storedDoc!=null&&usableBody(item,storedDoc)){openBodyOrigin="disk";renderCached(initialCachedBody(item,storedDoc));}else loadArticleAfterCache(item,request);});
+        else repo.restoreArticle(item,storedDoc->{if(request!=generation)return;if(storedDoc!=null&&usableBody(item,storedDoc)){openBodyOrigin="disk";renderCached(openingBody(item,storedDoc));}else loadArticleAfterCache(item,request);});
+    }
+    private Document openingBody(Item item,Document cached){
+        // A child may have finished preloading last. At the top of the topic, that
+        // must not leave the first post folded. Preserve an actual reading position.
+        if(openPosition>dp(2))return cached;
+        Document start=initialCachedBody(item,cached);
+        if(start.topic!=null&&item.selectedTopicPost.isEmpty())expanded.remove(TopicReaderHtml.collapsedKey(start));
+        return start;
     }
     static Document initialCachedBody(Item item,Document cached){
-        return item.selectedTopicPost.isEmpty()&&TopicPreparation.supports(item)&&TopicBundle.initialReady(cached)
+        return item.selectedTopicPost.isEmpty()&&TopicPreparation.supports(item)&&cached.topic!=null
                 ?TopicBundle.firstPost(cached):cached;
     }
     private boolean usableBody(Item item,Document doc){return doc.canPresent()&&!doc.sourceUnavailable&&!ArticleText.incomplete(doc)&&ArticleVersion.selected(item,doc)&&ArticleSession.contentCurrent(doc)&&(discoveryCandidate==null||ArticleVersion.readableCached(item,doc,System.currentTimeMillis(),repo.offline()));}
@@ -441,7 +454,9 @@ public final class MainActivity extends Activity {
     }
     /** Repository has already checked this memory/disk hit and installed it in memory. */
     private void renderCached(Document doc){render(doc,false);}
-    private void render(Document doc,boolean updateCache) {
+    private void render(Document snapshot,boolean updateCache) {
+        Document doc=current.source==Source.WEIBO&&openPosition<=dp(2)
+                ?WeiboPost.lead(current,snapshot):snapshot;
         if(doc.hasContent()&&!doc.sourceUnavailable&&!doc.loginRequired)ArticleAccess.recovered(doc.url);
         if(current.source==Source.CLS){
             if("source".equals(openBodyOrigin)||ArticleAccess.clsVerification(doc))ArticleAccess.observeCls(current,doc);
@@ -721,7 +736,8 @@ public final class MainActivity extends Activity {
     private void login(Item item,boolean topicPage) {
         if(item==null)return;
         String target=topicPage?item.url:originalLink(item,reading);
-        login(item,target.isEmpty()?item.url:target);
+        if(target.isEmpty())target=item.url;
+        login(item,item.source==Source.CLS?SourceParser.clsDetail(target):target);
     }
     private void login(Item item,String target) {
         // A pre-login read must not finish late and restore an anonymous snapshot.
@@ -854,7 +870,14 @@ public final class MainActivity extends Activity {
     }
     private void topicPrepared(Document doc){
         if(reading==null||readerWeb==null||reading.topic==null||!reading.url.equals(doc.url)||!ArticleSession.contentCurrent(doc))return;
+        boolean untouched=current.selectedTopicPost.isEmpty()&&readerWeb.getScrollY()<=dp(2)
+                &&continuationGestureRevision!=readerRevision&&pendingTopicPost.isEmpty();
+        String previous=untouched?TopicBundle.firstAvailable(reading):"";
         if(!TopicBundle.merge(reading,doc))return;
+        if(untouched){
+            String first=TopicBundle.firstAvailable(reading);
+            if(!first.equals(previous)&&!first.equals(reading.sourceUrl()))expanded.add(TopicReaderHtml.openKey(first));
+        }
         repo.cacheArticle(reading);
         int readyAnchor=-1;for(int n=0;n<reading.topic.choices.size();n++)if(reading.topic.choices.get(n).url.equals(pendingTopicPost)&&TopicBundle.find(reading,pendingTopicPost)!=null){readyAnchor=n;pendingTopicPost="";break;}
         String next=renderedReaderHtml(reading);WebView web=readerWeb;int revision=readerRevision;long mutation=++topicDomRevision;
@@ -894,7 +917,7 @@ public final class MainActivity extends Activity {
             }else if(openPosition>=0){int position=openPosition;openPosition=-1;restorePosition(position);}
         });
     }
-    private String renderedReaderHtml(Document doc){return TopicReaderHtml.decorate(current,doc,ReaderHtml.render(doc,current.source,font,dark,expanded,loadingMore,font,Theme.style(this)),expanded).replace("<main>","<main style=\"padding-top:60px\">");}
+    private String renderedReaderHtml(Document doc){return TopicReaderHtml.decorate(current,doc,ReaderHtml.render(doc,current.source,font,dark,expanded,loadingMore,font,Theme.style(this),doc.topic!=null),expanded).replace("<main>","<main style=\"padding-top:60px\">");}
     private void settleReaderImages(WebView web,String failedUrl){
         if(web!=readerWeb||reading==null||wasStopped||isFinishing()||isDestroyed()||failedUrl!=null&&!reading.containsImage(failedUrl))return;
         String page=readerPageUrl;int revision=readerRevision;

@@ -554,8 +554,8 @@ public final class DiscoveryActivity extends Activity implements DiscoveryContro
                     }return wrapper;
                 }
                 TextView value=text("search".equals(page)?searchMessage:sourceHotPage()?sourceHotMessage():recommendationsExhausted?"暂时没有可推荐的未读内容":loading?"正在获取热门话题…":(!"all".equals(controller.sourceFilter())?"这个来源暂无话题":"尚无话题"),14,muted);value.setPadding(dp(8),dp(12),dp(8),dp(12));value.setTextColor(muted);wrapper.addView(value);return wrapper;}
-            if(type==1){SourceCard card=wrapper.getChildCount()>0&&wrapper.getChildAt(0) instanceof SourceCard?(SourceCard)wrapper.getChildAt(0):new SourceCard();wrapper.removeAllViews();wrapper.addView(card);card.bind(HotSourceCatalog.HOT.get(position));return wrapper;}
-            Card card=wrapper.getChildCount()>0&&wrapper.getChildAt(0) instanceof Card?(Card)wrapper.getChildAt(0):new Card();wrapper.removeAllViews();wrapper.addView(card);
+            if(type==1){SourceCard card=wrapper.getChildCount()>0&&wrapper.getChildAt(0) instanceof SourceCard?(SourceCard)wrapper.getChildAt(0):new SourceCard();if(card.getParent()==null){wrapper.removeAllViews();wrapper.addView(card);}card.bind(HotSourceCatalog.HOT.get(position));return wrapper;}
+            Card card=wrapper.getChildCount()>0&&wrapper.getChildAt(0) instanceof Card?(Card)wrapper.getChildAt(0):new Card();if(card.getParent()==null){wrapper.removeAllViews();wrapper.addView(card);}
             FeedStore.Row row=displayedRows().get(position);card.bind(row);wrapper.setTag(row.eventId);return wrapper;
         }
     }

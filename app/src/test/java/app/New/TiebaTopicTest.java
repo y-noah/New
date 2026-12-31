@@ -19,6 +19,14 @@ public final class TiebaTopicTest {
     private static final String TOPIC="https://tieba.baidu.com/hottopic/browse/hottopic?topic_id=28368032";
     private List<Item> posts(String rows){return TiebaTopic.posts(Jsoup.parse("<div class=topic-wrapper><span class=recom-sort-selected>最热</span><ul class=thread-list>"+rows+"</ul></div>",TOPIC),TOPIC);}
     private String row(String link,String title){return "<li><a class='title track-thread-title' href='"+link+"'>"+title+"</a><div class=content>真实列表摘要</div></li>";}
+    @Test public void skipBarePunctuationButKeepPhotosAndShortAnswers(){
+        List<Item> choices=posts(row("/p/1","只有标题").replace("真实列表摘要","。")
+                +row("/p/2","图片帖").replace("真实列表摘要","。<img src='/photo'>")
+                +row("/p/3","回答").replace("真实列表摘要","对！"));
+        assertEquals(2,choices.size());
+        assertEquals("图片帖",choices.get(0).title);
+        assertEquals("回答",choices.get(1).title);
+    }
     @Test public void onlyTheExactTopicRouteAndAnUnambiguousIdAreAccepted(){
         assertTrue(TiebaTopic.isTopic(TOPIC));
         for(String url:List.of(TOPIC+"&topic_id=2",TOPIC.replace("28368032","0"),TOPIC.replace("28368032","%31"),TOPIC.replace("tieba.baidu.com","evil-tieba.baidu.com"),"https://tieba.baidu.com/p/123","https://tieba.baidu.com/hottopic/browse/hottopic"))assertFalse(url,TiebaTopic.isTopic(url));

@@ -14,6 +14,13 @@ final class WeiboPost {
         if(!VideoPolicy.weiboTopic(url))return "";
         return "s.weibo.com".equals(UrlPolicy.host(url))?"https://m.weibo.cn/search":"https://s.weibo.com/weibo";
     }
+    static String mobileSearch(String url){
+        if(!VideoPolicy.weiboTopic(url)||!"s.weibo.com".equals(UrlPolicy.host(url)))return url;
+        String query=URI.create(url).getRawQuery();
+        if(query==null||!query.matches("q=[^&]+"))return url;
+        // The board encodes spaces as +, while the mobile search decodes a nested query.
+        return "https://m.weibo.cn/search?containerid=100103type%3D1%26q%3D"+query.substring(2).replace("+","%20");
+    }
     static boolean sameSearchCookiePath(String first,String second){
         return VideoPolicy.weiboTopic(first)&&VideoPolicy.weiboTopic(second)
                 &&UrlPolicy.host(first).equals(UrlPolicy.host(second))
@@ -70,6 +77,58 @@ final class WeiboPost {
             if(!start.isEmpty()&&body.length()>=start.length()&&body.startsWith(start.substring(0,Math.min(start.length(),24))))preview.remove();
         }
     }
+    static boolean emoji(String url){
+        return (url.contains("/emoticon/")||url.contains("/appstyle/expression/")||url.contains("/emoji/"))
+                &&(UrlPolicy.domain(UrlPolicy.host(url),"sinaimg.cn")||UrlPolicy.domain(UrlPolicy.host(url),"sinajs.cn"));
+    }
+    // Search cards can include inline promotions without a dedicated ad wrapper.
+    private static boolean promotion(Section part){
+        if(!post(part))return false;
+        StringBuilder words=new StringBuilder();
+        for(Block block:part.blocks)if("text".equals(block.type))words.append(block.value);
+        String text=words.toString();
+        return text.matches("(?s).*(?:打开|下载|上)\\S{1,10}(?:APP|App|摇一摇|搜[【「“])[^。]{0,60}(?:现金红包|大奖|优惠券|元红包|赢取).*")
+                ||text.contains("现金红包")&&(text.contains("摇一摇")||text.contains("点击领取"));
+    }
+    static Document lead(Item item,Document doc){
+        if(!VideoPolicy.weiboTopic(item.url)||doc.sections.size()<2)return doc;
+        String query=item.title.replaceAll("[^\\p{L}\\p{N}]","").toLowerCase(java.util.Locale.ROOT);
+        if(query.length()<3)return doc;
+        for(Section part:doc.sections){
+            if(!post(part)||!part.continuationUrl.isEmpty())continue;
+            StringBuilder text=new StringBuilder();
+            for(Block b:part.blocks)if("text".equals(b.type))text.append(b.value);
+            String words=text.toString().replaceAll("[^\\p{L}\\p{N}]","").toLowerCase(java.util.Locale.ROOT);
+            if(!words.contains(query)||words.length()<query.length()+10&&!substantial(part))continue;
+            if(part==doc.sections.get(0))return doc;
+            Document ordered=AnswerStream.copy(doc);
+            ordered.sections.remove(part);ordered.sections.add(0,part);
+            ordered.blocks.clear();
+            for(Section section:ordered.sections)ordered.blocks.addAll(section.blocks);
+            return ordered;
+        }
+        return doc;
+    }
+    static void cleanTopic(Document doc){
+        if(!VideoPolicy.weiboTopic(doc.url)||doc.sections.isEmpty())return;
+        doc.sections.removeIf(WeiboPost::promotion);
+        // Place a complete result above a search excerpt. Keep the excerpt's
+        // own link and never splice one author's words into another's post.
+        if(!doc.sections.isEmpty()&&!doc.sections.get(0).continuationUrl.isEmpty()){
+            for(int i=1;i<doc.sections.size();i++)if(substantial(doc.sections.get(i))){
+                doc.sections.add(0,doc.sections.remove(i));break;
+            }
+        }
+        doc.blocks.clear();
+        for(Section part:doc.sections){
+            for(int i=0;i<part.blocks.size();i++){
+                Block b=part.blocks.get(i);
+                if("image".equals(b.type)&&emoji(b.value))
+                    part.blocks.set(i,new Block("text","\uFFFC",java.util.List.of(new InlineImage(0,1,b.value,"表情"))));
+            }
+            doc.blocks.addAll(part.blocks);
+        }
+    }
     private static boolean post(Section part){
         return part.label.equals("微博")||part.label.startsWith("微博 · ");
     }
@@ -89,10 +148,14 @@ final class WeiboPost {
     // when the first card is just a caption or a link to a video.
     static void expandTopic(java.util.List<Section> posts,java.util.Set<String> expanded){
         if(posts.size()<2||!post(posts.get(0))||substantial(posts.get(0)))return;
+        Section shortPost=null;
         for(int i=1;i<posts.size();i++){
             Section next=posts.get(i);
             if(substantial(next)){expanded.add(next.id);return;}
+            if(shortPost==null&&post(next)&&next.continuationUrl.isEmpty()&&next.blocks.stream().anyMatch(b->
+                    "text".equals(b.type)&&b.value.replaceAll("#[^#]+#","").trim().length()>=8))shortPost=next;
         }
+        if(shortPost!=null)expanded.add(shortPost.id);
     }
     static boolean fulltextLabel(Element a){return a.text().trim().matches("(?:…|\\.\\.\\.)?(?:全文|展开全文)");}
     static String continuation(String page,Element root){

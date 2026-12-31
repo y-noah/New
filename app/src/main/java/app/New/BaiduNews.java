@@ -9,19 +9,26 @@ import static app.New.Models.*;
 
 /** Resolve a trend to one attributed report. Search snippets are never article blocks. */
 final class BaiduNews {
-    static final String REPORT="baidu-report";
+    static final String REPORT="baidu-report-v3";
     private BaiduNews(){}
     static final String CHINA="https://news.china.com/";
     static final String ROLLING=CHINA+"news100/";
     static final String CCTV="https://news.cctv.com/";
-    // One public publisher index for the entire board. No search terms or login data are sent.
+    static final String XINHUA="https://www.news.cn/";
+    static final String SINA="https://news.sina.com.cn/";
+    static final String FINANCE="https://finance.sina.com.cn/";
+    static final String ENTERTAINMENT="https://ent.china.com/";
+    static boolean chinaArticle(String url){
+        return url.startsWith(CHINA)||url.startsWith(ENTERTAINMENT)||url.startsWith("https://military.china.com/");
+    }
+    // Shared public indexes. No search terms or login data are sent.
     static Map<String,String> headlines(String home,String html){
         Map<String,String> stories=new LinkedHashMap<>();
         String origin=home.equals(ROLLING)?CHINA:home;
-        if(!origin.equals(CCTV)&&!origin.equals(CHINA))return stories;
+        if(!Set.of(CCTV,CHINA,XINHUA,SINA,FINANCE,ENTERTAINMENT).contains(origin))return stories;
         for(Element a:Jsoup.parse(html,home).select("a[href]")){
             String url=a.absUrl("href");
-            if(!url.startsWith(origin)||selector(url).isEmpty())continue;
+            if(!(url.startsWith(origin)||home.equals(ROLLING)&&chinaArticle(url))||selector(url).isEmpty())continue;
             String title=a.text().trim();
             if(!title.isEmpty()&&title.length()<=180)stories.putIfAbsent(title,url);
         }
@@ -30,9 +37,65 @@ final class BaiduNews {
     static String published(Item item,Map<String,String> stories){
         if(item.source!=Source.BAIDU||!topic(item.url)||key(item.title).length()<6)return "";
         for(Map.Entry<String,String> entry:stories.entrySet())if(matches(item.title,entry.getKey()))return entry.getValue();
+        for(Map.Entry<String,String> entry:stories.entrySet())if(quotedReport(item,entry.getKey())||namedEvent(item,entry.getKey(),null))return entry.getValue();
         return "";
     }
-    static String search(String title){
+    // A trend can quote part of a speech. Require the speaker and named report in
+    // the board description, then verify the actual quotation against the full text.
+    private static boolean quotedReport(Item item,String heading){
+        String title=key(heading),intro=key(item.snippet);
+        if(title.length()<12||intro.length()<36)return false;
+        int start=intro.indexOf(title.substring(0,6));
+        int end=intro.indexOf(title.substring(title.length()-8));
+        return start>=0&&end>start&&end-start<=48;
+    }
+    private static boolean containsQuotation(Item item,String article){
+        String topic=key(item.title),intro=key(item.snippet);
+        if(topic.length()<8)return false;
+        for(int i=0;i+22<=intro.length();i++){
+            String quote=intro.substring(i,i+22);
+            if(quote.contains(topic.substring(topic.length()-8))&&article.contains(quote))return true;
+        }
+        return false;
+    }
+    // Recurring policy headlines reuse a search URL for different announcements.
+    // Look for dates and monetary amounts in the reporting, not just in its title.
+    private static final java.util.regex.Pattern DATE=java.util.regex.Pattern.compile("(?<!\\d)\\d{1,2}月\\d{1,2}日");
+    private static final java.util.regex.Pattern AMOUNT=java.util.regex.Pattern.compile("(?<![\\d.])\\d+(?:\\.\\d+)?[万亿]?元");
+    private static Set<String> values(java.util.regex.Pattern pattern,String text){
+        Set<String> values=new LinkedHashSet<>();
+        java.util.regex.Matcher m=pattern.matcher(text);
+        while(m.find())values.add(m.group());
+        return values;
+    }
+    private record Bulletin(Set<String> dates,Set<String> amounts){
+        static Bulletin of(Item item){
+            if(item.snippet.isEmpty()||!item.snippet.contains("元")||
+                    !(item.snippet.contains("通知")||item.snippet.contains("施行")||item.snippet.contains("实施")))return null;
+            Set<String> dates=values(DATE,item.snippet),amounts=values(AMOUNT,item.snippet);
+            return dates.isEmpty()||amounts.isEmpty()?null:new Bulletin(dates,amounts);
+        }
+        boolean related(String topic,String title){
+            if(topic.length()<5||!title.contains(topic.substring(0,2)))return false;
+            for(int i=2;i+3<=topic.length();i++)if(title.contains(topic.substring(i,i+3)))return true;
+            return false;
+        }
+        boolean matches(String text){
+            String clean=text.replaceAll("[,，\\s]","");
+            return !Collections.disjoint(amounts,values(AMOUNT,clean))&&!Collections.disjoint(dates,values(DATE,clean));
+        }
+    }
+    static boolean bulletin(Item item){return Bulletin.of(item)!=null;}
+    static boolean currentReport(Item item,Document doc){
+        Bulletin bulletin=Bulletin.of(item);
+        if(bulletin==null)return true;
+        StringBuilder text=new StringBuilder();
+        for(Block block:doc.blocks)if(block.type.equals("text")&&block.inlineLinks.isEmpty())text.append(block.value).append('\n');
+        return bulletin.matches(text.toString());
+    }
+    static String search(Item item){
+        Bulletin bulletin=Bulletin.of(item);
+        String title=item.title+(bulletin==null?"":" "+bulletin.amounts.iterator().next());
         try{return "https://www.baidu.com/s?tn=news&word="+URLEncoder.encode(title,"UTF-8").replace("+","%20");}
         catch(java.io.UnsupportedEncodingException impossible){throw new AssertionError(impossible);}
     }
@@ -41,10 +104,14 @@ final class BaiduNews {
                 &&"/s".equals(URI.create(url).getPath());
     }
     static boolean report(Document doc){
-        return doc.sections.size()==1&&REPORT.equals(doc.sections.get(0).id);
+        return doc.sections.size()==1&&REPORT.equals(doc.sections.get(0).id)
+                &&doc.blocks.stream().noneMatch(b->b.type.equals("image")&&placeholder(b.value));
+    }
+    static boolean challenge(String page){
+        return page.contains("百度安全验证")&&!page.contains("百度资讯搜索_");
     }
     static Document verification(Item item){
-        Document doc=missing(item);doc.notice="百度资讯需要安全验证。请完成验证后点“返回阅读”，应用会重新查找完整报道。";return doc;
+        Document doc=missing(item);doc.notice="百度资讯需要安全验证。请完成验证后，在资讯结果页点“读取当前页”查找完整报道。";return doc;
     }
     static Document timeout(Item item){
         Document doc=missing(item);doc.notice="读取报道超时，可重试或打开百度资讯。";return doc;
@@ -61,21 +128,34 @@ final class BaiduNews {
         URI uri=URI.create(url);String path=uri.getRawPath();
         if(path==null||path.contains("..")||path.contains("%")||uri.getFragment()!=null)return "";
         switch(UrlPolicy.host(url)){
+            case "www.news.cn":return uri.getRawQuery()==null&&path.matches("/(?:[\\w-]+/)*\\d{8}/[a-f0-9]{32}/c\\.html")
+                    ?"#detail[data=datasource:"+newsId(url)+"] > #detailContent":"";
+            case "finance.sina.com.cn":case "news.sina.com.cn":return uri.getRawQuery()==null&&path.matches("/(?:[\\w-]+/)*\\d{4}-\\d\\d-\\d\\d/doc-[a-z0-9]+\\.shtml")?(url.startsWith(FINANCE)?"#artibody.article":"#article.article"):"";
             case "mp.weixin.qq.com":return (path.matches("/s/[A-Za-z0-9_-]{10,64}")||path.equals("/s")&&uri.getRawQuery()!=null&&uri.getRawQuery().startsWith("__biz="))?"#js_content":"";
-            case "society.huanqiu.com":case "china.huanqiu.com":case "world.huanqiu.com":return path.matches("/article/[a-zA-Z0-9]+")?"article textarea.article-content":"";
+            case "hqtime.huanqiu.com":return uri.getRawQuery()==null&&path.matches("/article/[a-zA-Z0-9]+")?".mod-content .content_con > article":"";
+            case "mil.huanqiu.com":case "society.huanqiu.com":case "china.huanqiu.com":case "world.huanqiu.com":return path.matches("/article/[a-zA-Z0-9]+")?"article textarea.article-content":"";
             case "www.yoojia.com":return path.matches("/article/\\d+\\.html")?"[class^=highlight_highlight__]":"";
-            case "news.china.com":case "ent.china.com":return path.matches("/[\\w/]+/\\d+(?:_all)?\\.html")?"#chan_newsDetail,#artiCon":"";
+            case "news.china.com":case "ent.china.com":case "military.china.com":return path.matches("/[\\w/]+/\\d+(?:_all)?\\.html")?"#chan_newsDetail,#artiCon":"";
             case "news.southcn.com":return path.matches("/node_\\w+/\\w+\\.shtml")?"article.m-article .content":"";
             case "news.cctv.cn":case "news.cctv.com":return path.matches("/\\d{4}/\\d{2}/\\d{2}/ARTI\\w+\\.shtml")?"#content_area,.content_area":"";
             case "news.bjd.com.cn":return path.matches("/\\d{4}/\\d{2}/\\d{2}/\\d+\\.shtml")?"article .article-content":"";
             case "caifuhao.eastmoney.com":return path.matches("/news/\\d+")?".article-body .xeditor_content":"";
+            case "news.qq.com":return uri.getRawQuery()==null&&path.matches("/rain/a/[A-Z0-9]{12,24}")?"#article-content .rich_media_content":"";
+            case "www.163.com":return uri.getRawQuery()==null&&path.matches("/dy/article/[A-Z0-9]{12,24}\\.html")?".post_body":"";
+            case "www.sohu.com":case "m.sohu.com":case "roll.sohu.com":
+                return uri.getRawQuery()==null&&path.matches("/a/\\d+_\\d+")?"article#mp-editor,article section#articleContent":"";
+            case "cj.sina.cn":return path.matches("/articles/view/\\d+/\\w+")?"#artibody,article.main-article-body":"";
             case "t.cj.sina.com.cn":return path.matches("/articles/view/\\d+/\\w+")?"article.main-article-body":"";
             case "k.sina.com.cn":case "k.sina.cn":return path.matches("/article_\\d+_\\w+\\.html")?"#artibody,#article,article.main-article-body":"";
-            case "baijiahao.baidu.com":return path.equals("/s")&&uri.getRawQuery()!=null&&uri.getRawQuery().matches("id=\\d{15,22}(&[\\w=-]+)*")?"#ssr-content,.article-content,.article .bjh-content":"";
+            case "baijiahao.baidu.com":return path.equals("/s")&&uri.getRawQuery()!=null&&uri.getRawQuery().matches("id=\\d{15,22}(&[\\w=-]+)*")?"#ssr-content [data-testid=article],.article-content,.article .bjh-content":"";
             default:return "";
         }
     }
 
+    private static String newsId(String url){
+        String[] parts=url.split("/");
+        return parts[parts.length-3]+parts[parts.length-2];
+    }
     private static String key(String s){
         return s.replaceAll("[^\\p{L}\\p{N}]","").toLowerCase(Locale.ROOT);
     }
@@ -84,6 +164,9 @@ final class BaiduNews {
         String a=key(topic),b=key(title);
         if(a.length()<5)return a.length()>=2&&a.equals(b);
         if(b.contains(a))return true;
+        if(a.endsWith("来了")&&a.length()>=7&&b.contains(a.substring(0,a.length()-2)))return true;
+        if(a.endsWith("来了")&&a.length()>=8&&b.startsWith(a.substring(a.length()-4))&&b.contains(a.substring(0,a.length()-4)))return true;
+        if(a.length()>=8&&b.length()>=a.length()&&expandedTitle(a,b))return true;
         if(a.endsWith("了")&&a.length()>=7)a=a.substring(0,a.length()-1);
         if(a.length()<6)return false;
         for(int cut=2;cut<=a.length()-3;cut++){
@@ -98,6 +181,113 @@ final class BaiduNews {
         }
         return false;
     }
+    // Headlines sometimes spell out an abbreviated event and add a location.
+    // Keep a long subject and the conclusion intact, including numbers and negation.
+    private static boolean expandedTitle(String topic,String heading){
+        int start=heading.indexOf(topic.substring(0,3));
+        if(start<0)return false;
+        for(int left=3;left<=topic.length()-3;left++){
+            if(!heading.startsWith(topic.substring(0,left),start))break;
+            for(int right=topic.length()-2;right>=left+1;right--){
+                int end=heading.indexOf(topic.substring(right),start+left);
+                if(end<0||end-start-right>12)continue;
+                String gap=heading.substring(start+left,end);
+                String middle=topic.substring(left,right);
+                int at=gap.indexOf(middle);
+                if(at>=0&&safeGap(gap.substring(0,at))&&safeGap(gap.substring(at+middle.length())))return true;
+                if(middle.endsWith("完全")&&middle.length()>=5&&gap.contains(middle.substring(0,middle.length()-2))&&safeGap(gap))return true;
+            }
+        }
+        return false;
+    }
+    // A headline may name a work performed at the event instead of repeating
+    // an opinion from the trend. Verify the person, event and work independently.
+    private static boolean namedEvent(Item item,String heading,String body){
+        String topic=key(item.title),title=key(heading);
+        if(topic.length()<8||!safeGap(topic)||!title.contains(topic.substring(0,3)))return false;
+        java.util.regex.Matcher name=java.util.regex.Pattern.compile("《([^《》]{2,28})》").matcher(item.snippet);
+        while(name.find()){
+            String work=key(name.group(1));
+            if(work.length()<2)continue;
+            if(body==null){
+                if(title.contains(work)||title.contains(topic.substring(3,7)))return true;
+                continue;
+            }
+            String person=topic.substring(0,3);
+            if(!body.contains(work)||!body.contains(person))continue;
+            if(work.length()>=3&&body.contains(topic.substring(3,7)))return true;
+            // For short titles require independent context, e.g. the named event,
+            // in both the board description and the report. Ignore names and dates.
+            if(!title.contains(work))continue;
+            // Short event names must occur in the result heading as well as in the story.
+            String context=key(item.snippet.replace(person," ").replace(work," "));
+            for(int i=0;i+4<=context.length();i++){
+                String event=context.substring(i,i+4);
+                if(event.matches("[一-龥]{4}")&&title.contains(event)&&body.contains(event))return true;
+            }
+            for(String phrase:item.snippet.replace(person," ").replace(work," ").split("[^一-龥]+")){
+                for(int i=0;i+5<=phrase.length();i++)if(body.contains(phrase.substring(i,i+5)))return true;
+            }
+        }
+        return false;
+    }
+    // A trend may use an audience reaction as its title. Only consider coverage
+    // with multiple independent details from the description, then verify the
+    // named work and those details in the report itself.
+    private static boolean eventCoverage(Item item,String heading,String body){
+        if(item.snippet.length()<40||heading.length()<10)return false;
+        java.util.regex.Matcher works=java.util.regex.Pattern.compile("《([^《》]{3,28})》").matcher(item.snippet);
+        if(!works.find()||body!=null&&!body.contains(key(works.group(1))))return false;
+        Set<String> details=new HashSet<>();boolean subject=false;
+        for(int i=0;i+2<=heading.length();i++){
+            String pair=heading.substring(i,i+2);
+            if(!pair.matches("[一-龥]{2}")||!item.snippet.contains(pair)||body!=null&&!body.contains(pair))continue;
+            if(item.title.contains(pair))subject=true;
+            details.add(pair);i++;
+        }
+        return subject&&details.size()>=4;
+    }
+    // Search sometimes quotes a trend in the story instead of the headline.
+    // The heading is only a lead. Check the quotation and separate details
+    // in extracted paragraphs, never in a search summary or recommendation.
+    private static boolean contextual(Item item,String heading,String body){
+        String topic=key(item.title),title=key(heading),intro=key(item.snippet);
+        if(topic.length()<8||intro.length()<16||title.length()<6)return false;
+        for(int i=0;i+4<=topic.length();i++){
+            String part=topic.substring(i,i+4);
+            if(!part.matches("[一-龥]{4}")||!title.contains(part))continue;
+            if(body==null)return true;
+            if(body.contains(topic)){
+                String rest=body.replace(topic," ");
+                for(String phrase:item.snippet.split("[^一-龥]+")){
+                    for(int j=0;j+4<=phrase.length();j++){
+                        String detail=phrase.substring(j,j+4);
+                        if(!topic.contains(detail)&&rest.contains(detail))return true;
+                    }
+                }
+            }
+            break;
+        }
+        if(!safeGap(title.replaceAll("\\d",""))||!safeGap(topic.replaceAll("\\d","")))return false;
+        java.util.regex.Matcher measures=java.util.regex.Pattern.compile("(?<![\\d.])\\d{2,}(?:岁|公里|万元|亿元|公斤|千米|吨|小时|米|天|人)").matcher(item.title);
+        while(measures.find()){
+            String fact=measures.group();
+            java.util.regex.Pattern exact=java.util.regex.Pattern.compile("(?<![\\d.])"+fact);
+            if(!exact.matcher(heading).find()||!exact.matcher(item.snippet).find()||body!=null&&!exact.matcher(body).find())continue;
+            Set<String> details=new HashSet<>();boolean subject=false,extra=false;
+            for(String phrase:item.snippet.split("[^一-龥]+")){
+                for(int i=0;i+2<=phrase.length();i++){
+                    String pair=phrase.substring(i,i+2);
+                    if(body!=null&&!body.contains(pair)||pair.matches("一位|现场|目前|近日|已经|多位|记者|当天|当地"))continue;
+                    if(title.contains(pair)&&topic.contains(pair))subject=true;
+                    if(!topic.contains(pair))extra=true;
+                    if(details.add(pair))i++;
+                }
+            }
+            if(subject&&(body==null||extra&&details.size()>=4))return true;
+        }
+        return false;
+    }
     private static boolean safeGap(String extra){
         return extra.codePoints().noneMatch(c->Character.isDigit(c)||"不未无没非否假".indexOf(c)>=0);
     }
@@ -105,13 +295,24 @@ final class BaiduNews {
         if(item.source!=Source.BAIDU||!topic(item.url))return List.of();
         org.jsoup.nodes.Document d=Jsoup.parse(page);
         if(!d.title().contains("百度资讯搜索")||!key(d.title()).contains(key(item.title)))return List.of();
-        Set<String> urls=new LinkedHashSet<>();
+        Bulletin bulletin=Bulletin.of(item);
+        Set<String> urls=new LinkedHashSet<>(),related=new LinkedHashSet<>(),possible=new LinkedHashSet<>();
         for(Element row:d.select("#content_left .news-normal[mu],#content_left [tpl=news-normal][mu]")){
             if(row.closest("aside,nav,[data-tuiguang],.ec-tuiguang,.advertisement")!=null)continue;
-            Element link=row.selectFirst("h3 a[href]");if(link==null||!matches(item.title,link.text()))continue;
+            Element link=row.selectFirst("h3 a[href]");if(link==null)continue;
             String url=UrlPolicy.normalize("https://www.baidu.com/",link.attr("href"));
             if(!url.equals(UrlPolicy.normalize("https://www.baidu.com/",row.attr("mu")))||selector(url).isEmpty())continue;
-            urls.add(url);
+            if(bulletin!=null){
+                if(matches(item.title,link.text())||bulletin.related(key(item.title),key(link.text()))){
+                    if(bulletin.matches(row.text()))urls.add(url);
+                    else related.add(url);
+                }
+            }else if(matches(item.title,link.text()))urls.add(url);
+            else if(namedEvent(item,link.text(),null)||eventCoverage(item,link.text(),null))related.add(url);
+            else if(contextual(item,link.text(),null)){
+                if(key(row.text()).contains(key(item.title)))related.add(url);
+                else possible.add(url);
+            }
         }
         List<String> result=new ArrayList<>(urls);
         result.sort(Comparator.comparingInt(u->{
@@ -121,23 +322,54 @@ final class BaiduNews {
                 default:return 0;
             }
         }));
+        possible.removeAll(related);possible.removeAll(urls);related.removeAll(urls);
+        result.addAll(related);result.addAll(possible);
         return result;
     }
     static String completeUrl(String url,org.jsoup.nodes.Document page){
-        if(!url.startsWith(CHINA)||selector(url).isEmpty()||url.endsWith("_all.html"))return null;
+        if(!chinaArticle(url)||selector(url).isEmpty()||url.endsWith("_all.html"))return null;
         Element pager=page.selectFirst("#chan_multipageNumN");
         if(pager==null)return null;
         String expected=url.substring(0,url.length()-5)+"_all.html";
         for(Element a:pager.select("a[href]"))if("全文".equals(a.text().trim())&&expected.equals(a.absUrl("href").split("#",2)[0]))return expected;
         return ""; // Never accept page one of a split report as a full article.
     }
+    private static boolean publisherPhotos(org.jsoup.nodes.Document page,Element root,String url){
+        boolean originalOnly=false;
+        for(Element img:root.select("img")){
+            // Some publishers use opaque lazy-load IDs. Resolving one relative
+            // to /a/ produces a bogus article URL, never an image.
+            String address=SourceParser.imageSource(img,url);
+            if(!address.isEmpty()&&!placeholder(address))continue;
+            img.remove();originalOnly=true;
+        }
+        if(!originalOnly||root.selectFirst("img")!=null)return originalOnly;
+        Element meta=page.selectFirst("head meta[property=og:image][content]");
+        if(meta!=null){
+            String cover=UrlPolicy.normalize(url,meta.attr("content"));
+            if(cover.matches("https://q\\d+\\.itc\\.cn/(?:[\\w,]+/+)?images\\d+/\\d{8}/[a-fA-F0-9]{32}\\.(?:jpeg|jpg|png|webp)"))
+                root.prependElement("p").appendElement("img").attr("src",cover).attr("alt","报道封面");
+        }
+        return true;
+    }
+    private static boolean placeholder(String url){
+        return UrlPolicy.domain(UrlPolicy.host(url),"sohu.com")&&URI.create(url).getPath().startsWith("/a/");
+    }
     static Document parse(Item item,String url,String html){
         String css=selector(url);if(css.isEmpty()||item.source!=Source.BAIDU||!topic(item.url))return null;
         org.jsoup.nodes.Document page=Jsoup.parse(html,url);
-        Element root=page.selectFirst(css),heading=page.selectFirst(url.startsWith(CHINA)?"h1#chan_newsTitle":"h1");
+        boolean xinhua=url.startsWith(XINHUA);
+        String headingCss=xinhua?"h1 .title":UrlPolicy.domain(UrlPolicy.host(url),"sina.com.cn")?"h1.main-title":
+                chinaArticle(url)?"h1#chan_newsTitle":"h1";
+        Element root=page.selectFirst(css),heading=page.selectFirst(headingCss);
         if(completeUrl(url,page)!=null)return null;
-        String title=heading==null?page.title().split("[_|]",2)[0]:heading.text();
-        if(root==null||!matches(item.title,title)||root.closest("aside,nav,.recommend")!=null)return null;
+        String host=UrlPolicy.host(url);
+        // A Baijiahao title can start with a column label followed by a pipe.
+        String title=heading!=null?heading.text():host.equals("baijiahao.baidu.com")?page.title():page.title().split("[_|]",2)[0];
+        Bulletin bulletin=Bulletin.of(item);
+        boolean direct=matches(item.title,title)||bulletin!=null&&bulletin.related(key(item.title),key(title));
+        boolean named=!direct&&(namedEvent(item,title,null)||eventCoverage(item,title,null)||contextual(item,title,null));
+        if(root==null||!direct&&!named&&!quotedReport(item,title)||root.closest("aside,nav,.recommend")!=null)return null;
         boolean cctv=url.startsWith(CCTV)||url.startsWith("https://news.cctv.cn/");
         if(cctv&&root.selectFirst("p")==null){
             Element data=root.previousElementSibling();
@@ -151,22 +383,66 @@ final class BaiduNews {
             if(!url.endsWith("/"+page.select("textarea.article-aid").text()))return null;
             root=Jsoup.parseBodyFragment(root.wholeText(),url).body();
         }
-        root.select("script,style,aside,nav,form,footer,header,h1,.advertisement,.recommend,.related,.share,.editor,.copyright,.comment,.ad").remove();
+        root.select("script,style,aside,nav,form,footer,header,h1,.advertisement,.recommend,.related,.share,.editor,.copyright,.comment,.ad,.show_author,[data-testid=report-btn]").remove();
+        if(url.startsWith(FINANCE))root.select(".appendQr_wrap,.article-bottom,.blk-comment,.vip-class,.article-editor,.article-bottom-tg").remove();
+        if(host.equals("www.163.com"))root.select(".creative_statement,.post_statement").remove();
+        if(UrlPolicy.domain(host,"sohu.com"))root.select("#articleFoldBtn,#backsohucom,.article-hide").remove();
+        if(host.equals("news.qq.com")){
+            for(Element part:root.select("section"))if(part.selectFirst("section section,p")==null&&!part.text().isBlank())part.tagName("p");
+        }
+        if("mp.weixin.qq.com".equals(host))root.select("img").remove();
+        if("baijiahao.baidu.com".equals(UrlPolicy.host(url))){
+            for(Element span:root.select("div > span:only-child")){
+                if(span.parent().parent()==root&&!span.hasAttr("data-testid"))span.tagName("p");
+            }
+        }
         for(Element image:root.select("img[data-src]"))if(UrlPolicy.https(image.attr("data-src")))image.attr("src",image.attr("data-src"));
+        boolean originalPhotos=UrlPolicy.domain(host,"sohu.com")&&publisherPhotos(page,root,url);
         String body=root.text().trim();
+        // Only a matched original with an actual player and no independent
+        // story can mark a trend as video. Never infer it from a search failure.
+        if(direct&&host.equals("baijiahao.baidu.com")&&root.selectFirst("video")!=null&&root.selectFirst("img")==null){
+            Element copy=root.clone();
+            for(Element label:copy.select("p,span,div")){
+                String text=label.text().trim();
+                if(text.length()<=36&&text.matches("(?:来源[：:]|值班编辑|责任编辑|编辑[：:]).+"))label.remove();
+            }
+            String summary=key(item.snippet),caption=key(copy.text());
+            int common=0;
+            while(common<Math.min(summary.length(),caption.length())&&summary.charAt(common)==caption.charAt(common))common++;
+            if(common>=24&&caption.length()-common<60){
+                Document video=new Document();video.title=item.title;video.url=item.url;
+                video.videoTopic=true;video.filteredVideo=true;video.filteredVideos=1;
+                return video;
+            }
+        }
         boolean illustrated=cctv&&root.select("p img[src]").stream().map(image->SourceParser.imageSource(image,url))
                 .filter(src->src.matches("https://p[0-9]+\\.img\\.cctvpic\\.com/photoworkspace/contentimg/[0-9/]+\\.(?:jpg|png|jpeg)")).distinct().limit(3).count()==3;
-        if(body.length()<(illustrated?60:160)||root.select("p").size()<2||body.endsWith("…")||body.endsWith("...")
+        boolean photoStory=chinaArticle(url)&&direct&&root.select("p.pcenter img[src][alt]").stream()
+                .filter(img->key(img.attr("alt")).equals(key(title))||key(img.attr("alt")).equals(key(item.title)))
+                .map(img->img.attr("src"))
+                .filter(src->src.matches("https://img\\d+\\.utuku\\.imgcdc\\.com/\\d+x\\d+/news/\\d{8}/[a-f0-9-]{36}\\.jpg"))
+                .map(src->src.substring(src.lastIndexOf('/')+1)).distinct().limit(2).count()==2;
+        boolean gallery=xinhua&&direct&&body.isEmpty()&&root.select("p img[src]").stream()
+                .map(image->image.attr("src")).filter(src->src.matches(newsId(url)+"_\\d{8}[a-f0-9]{32}\\.(?:jpg|png|jpeg)"))
+                .distinct().limit(3).count()==3;
+        if(!gallery&&body.length()<(illustrated?60:photoStory?90:160)||root.select("p").size()<2||body.endsWith("…")||body.endsWith("...")
                 ||body.matches("(?s).*(登录后查看全文|打开.{0,6}查看全文|展开阅读全文|付费后阅读|订阅后可读).*"))return null;
         Document doc=new Document();doc.url=item.url;doc.title=item.title;
         if(!SourceParser.appendRegion(doc,root,REPORT,"正文",false,url)||!doc.hasContent())return null;
         StringBuilder text=new StringBuilder();
         for(Block block:doc.blocks)if(block.type.equals("text"))text.append(block.value);
+        if(bulletin!=null&&!bulletin.matches(text.toString()))return null;
         String article=key(text.toString()),intro=key(item.snippet);
-        if(illustrated){
+        if(!direct&&!(named&&(namedEvent(item,title,article)||eventCoverage(item,title,article)||contextual(item,title,article)))&&!containsQuotation(item,article))return null;
+        if(gallery){
+            if(doc.blocks.stream().filter(b->b.type.equals("image")).count()<3)return null;
+        }else if(illustrated){
             if(article.length()<40||doc.blocks.stream().filter(b->b.type.equals("image")).count()<3)return null;
+        }else if(photoStory){
+            if(article.length()<80||intro.contains(article)||doc.blocks.stream().filter(b->b.type.equals("image")).count()<2)return null;
         }else if(article.length()<120||intro.contains(article)||(!intro.isEmpty()&&article.startsWith(intro)&&article.length()-intro.length()<40))return null;
-        String credit="相关报道 · "+UrlPolicy.host(url)+" · "+title;
+        String credit=(originalPhotos?"原文及配图":"相关报道")+" · "+host+" · "+title;
         Block attribution=new Block("text",credit,List.of(),List.of(new InlineLink(0,credit.length(),url)));
         doc.blocks.add(0,attribution);doc.sections.get(0).blocks.add(0,attribution);
         return doc;

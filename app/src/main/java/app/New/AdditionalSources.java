@@ -14,11 +14,12 @@ final class AdditionalSources {
         if(source==Source.TIEBA&&trimmed.startsWith("{"))return TiebaHotBoard.parse(trimmed);
         org.jsoup.nodes.Document doc=Jsoup.parse(raw,source.boardPage());
         if(source==Source.BAIDU){
+            Set<String> special=interactiveOnly(raw);
             for(Element row:doc.select("a[data-rank-body][href],div[class*=category-wrap_]")){
                 boolean current=row.hasAttr("data-rank-body");
                 Element badge=row.selectFirst(current?"[data-rank-badge][data-rank]":"[class*=index_]");
                 Element title=row.selectFirst(current?"[data-rank-title-text]":"[class*=c-single-text-ellipsis]");
-                if(badge==null||title==null)continue;
+                if(badge==null||title==null||special.contains(title.text().trim()))continue;
                 String rank=current?badge.attr("data-rank"):badge.text();
                 if(!rank.matches("[1-9]\\d*"))continue;
                 Element a=current?row:title.closest("a[href]");
@@ -56,6 +57,29 @@ final class AdditionalSources {
         }
         out=VideoPolicy.filter(out);if(out.isEmpty())throw new IllegalStateException("平台暂未返回可用列表，可进入来源页登录后重试");
         return out;
+    }
+    // Only skip empty live/celebration cards explicitly labelled by the board.
+    private static Set<String> interactiveOnly(String raw){
+        Set<String> special=new HashSet<>();
+        int start=raw.indexOf("<!--s-data:");
+        if(start<0)return special;
+        int end=raw.indexOf("-->",start);
+        if(end<0)return special;
+        try{
+            org.json.JSONArray cards=new org.json.JSONObject(raw.substring(start+11,end)).getJSONObject("data").getJSONArray("cards");
+            for(int i=0;i<cards.length();i++){
+                org.json.JSONObject card=cards.getJSONObject(i);
+                if(!"rankList".equals(card.optString("component")))continue;
+                org.json.JSONArray rows=card.getJSONArray("content");
+                for(int n=0;n<rows.length();n++){
+                    org.json.JSONObject row=rows.getJSONObject(n);
+                    String label=row.optString("labelTagName");
+                    if(("直播中".equals(label)||"庆祝".equals(label))&&row.has("desc")&&row.optString("desc").isBlank())
+                        special.add(row.optString("word").trim());
+                }
+            }
+        }catch(org.json.JSONException ignored){ /* The DOM is still a usable list. */ }
+        return special;
     }
     private static String query(String url,String key){try{String q=new java.net.URI(url).getRawQuery();if(q!=null)for(String p:q.split("&")){String[] kv=p.split("=",2);if(kv.length==2&&kv[0].equals(key))return java.net.URLDecoder.decode(kv[1],"UTF-8");}}catch(Exception ignored){}return "";}
     private static void add(List<Item> out,Source source,String title,String raw,String detail,boolean video){

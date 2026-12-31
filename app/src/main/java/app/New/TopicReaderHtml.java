@@ -46,7 +46,9 @@ final class TopicReaderHtml {
             card.appendElement("h2").addClass("topic-answer-title").text(actualTitle);
             if(open){
                 Set<String> all=new HashSet<>(expanded);for(Section section:ReaderHtml.sections(part))all.add(section.id);
-                Element rendered=Jsoup.parse(ReaderHtml.render(part,Source.TIEBA,19,false,all,false)).selectFirst("main");
+                // Only build reply markup for an expanded comment thread.
+                boolean showComments=expanded.contains(commentsKey(part));
+                Element rendered=Jsoup.parse(ReaderHtml.render(part,Source.TIEBA,19,false,all,false,19,ReaderStyle.defaults(),!showComments)).selectFirst("main");
                 Element body=new Element("div").addClass("topic-post-body");for(Element node:new ArrayList<>(rendered.children()))if(!node.normalName().equals("h1")&&!node.normalName().equals("style"))body.appendChild(node);
                 Element comments=new Element("div").addClass("topic-comments").attr("data-post-url",post.url);int count=0;
                 Element content=body.selectFirst(".reader-content");if(content!=null)for(Element node:new ArrayList<>(content.children())){
@@ -56,7 +58,7 @@ final class TopicReaderHtml {
                 boolean primary=part.sourceUrl().equals(doc.sourceUrl());if(!primary){for(Element node:body.select("[id]"))node.attr("id","reading-topic-"+n+"-"+node.id());for(Element node:comments.select("[id]"))node.attr("id","reading-topic-"+n+"-"+node.id());}
                 for(Element link:comments.select("a[href]"))if(link.attr("href").equals(ReaderHtml.ACTION+"more"))link.attr("href",ReaderHtml.ACTION+"topic-more?index="+n);
                 card.appendChild(body);
-                boolean showComments=expanded.contains(commentsKey(part));
+                if(!showComments)count=(int)ReaderHtml.sections(part).stream().filter(ReaderHtml::discussion).count();
                 card.appendElement("a").addClass("action topic-comments-toggle").attr("href",ReaderHtml.ACTION+"topic-comments?index="+n).attr("aria-expanded",Boolean.toString(showComments)).text((showComments?"收起":"展开")+"评论"+(count>0?" · 已加载 "+count+" 条":""));
                 if(showComments){
                     if(count==0)comments.appendElement("p").addClass("meta").text("当前尚未取得评论，可尝试继续加载。");

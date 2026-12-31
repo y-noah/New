@@ -15,6 +15,24 @@ public class TiebaMobilePostTest {
         <li fn='2' data-tid='12346'><div class='list_main'><div class='content' lz='0'>第一条回复</div>
         <ul><li class='list_item_floor' pid='12347'><span class='floor_content'>回复楼层</span></li></ul></div></li>
         </ul>""";
+    @Test public void galleryUsesAllImagesOfTheSamePostAndExcludesItsBadge(){
+        String grid="<div class=pb_imgs><div id=pb_imgs_div><div data-url='https://tiebapic.baidu.com/forum/a.jpg'>"
+                +"<img class=pic_icon src='https://tb2.bdstatic.com/icon.png'>2图</div></div><div class=img_desc>下载贴吧APP</div></div>";
+        String photo="<span class=pbimgwapper><div data-class=BDE_Image data-url=\"https://tiebapic.baidu.com/forum/a.jpg\"></div></span>";
+        String script="<script>F.use('spb/widget/pb_imgs',function(){var v={tid:7654321,contentTotal:'"+photo+photo.replace("a.jpg","b.jpg")+"'};});</script>";
+        String page=HTML.replace("<div class=\"pb_img_item\" data-url=\"http://tiebapic.baidu.com/forum/a.jpg\"></div>",grid)+script;
+        Document d=TiebaMobilePost.parse(page,post);
+        assertTrue(d.containsImage("https://tiebapic.baidu.com/forum/a.jpg"));
+        assertTrue(d.containsImage("https://tiebapic.baidu.com/forum/b.jpg"));
+        assertFalse(d.containsImage("https://tb2.bdstatic.com/icon.png"));
+        assertFalse(d.blocks.stream().anyMatch(b->b.value.contains("下载贴吧APP")));
+        assertFalse(TiebaMobilePost.parse(page.replace("tid:7654321","tid:9999999"),post).containsImage("https://tiebapic.baidu.com/forum/b.jpg"));
+    }
+    @Test public void unmarkedMobileSmileyIsInline(){
+        String emoji="<img src='https://tb2.bdstatic.com/tb/editor/images/client/image_emoticon22.png'>";
+        Document doc=TiebaMobilePost.parse(HTML.replace("完整主帖内容","正文"+emoji+emoji),post);
+        assertEquals(2,doc.sections.get(0).blocks.get(0).inlineImages.size());
+    }
     @Test public void admitsOnlyTheRequestedThread(){
         assertEquals("https://tieba.baidu.com/mo/q/m?kz=7654321",TiebaMobilePost.url(post.url));
         assertNull(TiebaMobilePost.parse(HTML.replace("7654321","8888888"),post));

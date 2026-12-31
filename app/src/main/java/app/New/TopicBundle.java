@@ -38,14 +38,24 @@ final class TopicBundle {
         if(previous!=null&&(previous.cachedAt>body.cachedAt||previous.cachedAt==body.cachedAt&&DocumentSize.estimate(previous)>=DocumentSize.estimate(body)))return false;
         into.topicBodies.put(body.sourceUrl(),leaf(body));return true;
     }
-    static Document focus(Document bundle,String post){Document body=find(bundle,post);if(body==null)return null;if(body==bundle)return bundle;Document focused=leaf(body);merge(focused,bundle);return focused;}
+    static Document focus(Document bundle,String post){
+        Document body=find(bundle,post);
+        if(body==null||body==bundle)return body;
+        Document focused=leaf(body);
+        // A child acquired later may carry a different sort order. Switching the
+        // displayed body must not reorder the topic or change the action indices.
+        focused.topic=new TiebaTopic.Resolved(bundle.url,post,body.topic.postSession,bundle.topic.at,bundle.topic.choices);
+        merge(focused,bundle);
+        return focused;
+    }
+    static String firstAvailable(Document bundle){
+        if(bundle.topic!=null)for(Item choice:bundle.topic.choices)
+            if(!choice.video&&ArticleReadHistory.readable(find(bundle,choice.url)))return choice.url;
+        return bundle.sourceUrl();
+    }
     static Document firstPost(Document bundle){
-        if(bundle.topic==null)return bundle;
-        for(Item choice:bundle.topic.choices)if(!choice.video){
-            Document first=focus(bundle,choice.url);
-            return first==null?bundle:first;
-        }
-        return bundle;
+        String first=firstAvailable(bundle);
+        return bundle.sourceUrl().equals(first)?bundle:focus(bundle,first);
     }
     static String imageReferer(Document bundle,String url){for(Document body:bundle.topicBodies.values())if(body.containsImage(url)&&ArticleSession.contentCurrent(body))return body.sourceUrl();return bundle.sourceUrl();}
 }

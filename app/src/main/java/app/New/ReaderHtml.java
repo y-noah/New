@@ -16,6 +16,9 @@ public final class ReaderHtml {
         return render(d,source,font,dark,expanded,loading,inlineFont,ReaderStyle.defaults());
     }
     static String render(Document d,Source source,int font,boolean dark,Set<String> expanded,boolean loading,int inlineFont,ReaderStyle style){
+        return render(d,source,font,dark,expanded,loading,inlineFont,style,false);
+    }
+    static String render(Document d,Source source,int font,boolean dark,Set<String> expanded,boolean loading,int inlineFont,ReaderStyle style,boolean skipReplies){
         StringBuilder h=new StringBuilder("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta name='referrer' content='no-referrer'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; script-src 'none'; img-src https:; media-src https://new.invalid; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><style>");
         h.insert(h.indexOf("<style>"),"<meta name='New-source' content='"+escape(d.url)+"'>");
         // Reserve room in CSS; WebView's INSIDE_INSET shrinks the visual viewport
@@ -25,6 +28,7 @@ public final class ReaderHtml {
         h.append("<style>h1{font-size:22px;font-weight:600;line-height:1.5;margin-bottom:12px}main{padding:12px 0 28px}p{line-height:1.8;margin-bottom:18px}.meta{margin-bottom:18px}.action{padding:10px 0;background:transparent;border:0;border-radius:0;min-height:48px;margin:8px 0}.notice{border-radius:4px;padding:10px;font-size:12px}.notice summary{min-height:48px;padding:12px 0;cursor:pointer}.part{padding-bottom:8px;margin-bottom:14px}img{border-radius:4px}.preview{line-height:1.7}.end{margin-top:22px}</style>");
         h.append("<style>h1{font-size:19px;line-height:1.4;margin-bottom:6px}.meta{font-size:11px;margin-bottom:8px}.notice{padding:7px 9px;margin-bottom:10px;font-size:11px;line-height:1.5}.section-nav{display:flex;gap:18px;font-size:13px;margin:0 0 8px}.section-nav a{display:inline-flex;align-items:center;min-height:48px;min-width:48px;max-width:100%;padding:8px 0}.content-link{overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:3px}").append(style.css(dark)).append("</style>");
         List<Section> sections=sections(d);
+        if(skipReplies){sections=new ArrayList<>(sections);sections.removeIf(ReaderHtml::discussion);}
         Set<String> positioned=new HashSet<>();for(Section part:sections)for(Block block:part.blocks)if(block.type.equals("video"))positioned.add(block.value);
         h.append("<style>.inline-media{margin:12px 0}.inline-media .media-stage{position:relative;aspect-ratio:16/9;max-height:60vh;background:var(--card);border-radius:4px;overflow:hidden}.inline-media video{display:none;width:100%;height:100%;aspect-ratio:16/9;background:#080909;border-radius:4px}.inline-media .media-cover{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;margin:0;min-height:0}.inline-media .media-actions{display:flex;gap:16px;flex-wrap:wrap;font-size:13px}.inline-media a{display:inline-flex;align-items:center;min-height:48px;min-width:48px}.inline-media .media-stage .media-play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:12px;color:#fff;background:#0003;border-radius:4px;font-size:16px}.inline-media .media-status{font-size:12px;color:var(--muted)}</style>");
         h.append("<h1>").append(escape(d.title)).append("</h1>");

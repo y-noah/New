@@ -48,7 +48,10 @@ final class SourceSession {
         // Visiting the login page must not disable the topic reader. It uses the same
         // scoped cookies and retains the browser fallback for incomplete pages.
         if(item.source==Source.TIEBA&&TiebaTopic.isTopic(item.url))return false;
-        return !(item.source==Source.WEIBO&&VideoPolicy.weiboTopic(item.url))&&usesWeb(context,item.source);
+        // The mobile search needs the same script-driven navigation as the
+        // source page. A native desktop request cannot complete that handoff.
+        if(item.source==Source.WEIBO&&VideoPolicy.weiboTopic(item.url)&&!desktop(context,item.source))return true;
+        return usesWeb(context,item.source);
     }
     static boolean usesWeb(Context context,Source source){
         // V2EX and Hupu render their thread/replies in the HTML. Send the shared account
@@ -86,8 +89,6 @@ final class SourceSession {
         if(document.sourceUnavailable&&!document.filteredVideo&&!document.unsupportedVideo&&!document.videoTopic&&document.filteredVideos==0)return false;
         return document.canPresent();
     }
-    // Acquisition uses the mobile search response; the user's source/login viewport stays independent.
-    static String readingUserAgent(Context context,Source source){return source==Source.BAIDU?WebSettings.getDefaultUserAgent(context):userAgent(context,source);}
     static String userAgent(Context context,Source source){return desktop(context,source)?Repository.DESKTOP_UA:WebSettings.getDefaultUserAgent(context);}
     static void configure(Context context,Source source,WebView web){
         WebSettings settings=web.getSettings();

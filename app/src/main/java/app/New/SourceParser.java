@@ -90,6 +90,11 @@ public final class SourceParser {
         final String dest=url;
         if(out.stream().noneMatch(i->i.url.equals(dest))) out.add(new Item(source,title.trim(),url,detail,video,snippet,publishedAt));
     }
+    // Preserve the board URL as the read/cache identity, including existing saved rows.
+    static String clsDetail(String url){
+        if(!url.matches("https://api3\\.cls\\.cn/share/article/[1-9]\\d*(?:\\?os=android&sv=835)?"))return url;
+        return "https://www.cls.cn/detail/"+url.substring(url.lastIndexOf('/')+1).split("\\?",2)[0];
+    }
     public static Document article(Source source,String html,String url) {
         return article(source,html,url,false);
     }
@@ -122,6 +127,17 @@ public final class SourceParser {
         if(StructuredSources.supports(source))return StructuredSources.article(source,d,url);
         if(source==Source.CLS){
             d.select(".related-article-box,.related-article-content-box").remove();
+            if(url.matches("https://www\\.cls\\.cn/detail/[1-9]\\d*/?")&&d.selectFirst("[class*=detail-css-]")!=null){
+                String scope=".detail-css-"+url.split("/")[4];
+                Element title=d.selectFirst(scope+" .article-title");
+                Element body=d.selectFirst(scope+" .detail-content > .m-b-10");
+                // The brief lives in a sibling <pre>. Ignore it and the recommendation rail.
+                d.select("section.content-box,.title-box,.information-box").remove();
+                if(title!=null&&body!=null&&body.selectFirst("p")!=null&&body.closest("aside,nav")==null){
+                    d.body().appendElement("div").addClass("title-box").text(title.text());
+                    d.body().appendElement("section").addClass("content-box").appendChild(body.addClass("content"));
+                }
+            }
             if(d.selectFirst("section.content-box > .content")==null
                     &&("访问验证".equals(d.title().trim())||d.body().text().contains("请按住滑块，拖动到最右边"))){
                 Document blocked=new Document();blocked.url=url;blocked.sourceUnavailable=true;
@@ -265,6 +281,7 @@ public final class SourceParser {
         if(body.contains("登录后查看")||body.contains("登录后继续")||body.contains("展开阅读全文")||body.contains("打开App查看全文"))
             result.notice="当前页面可能只返回部分内容。请登录后重新读取；未加载部分不会被当作全文。";
         if(source==Source.ZHIHU && !result.blocks.isEmpty()) result.notice=(result.notice.isEmpty()?"":result.notice+" ")+"首条回答默认展开，后续可按需展开。下滑继续加载；当前内容不代表完整回答列表。";
+        if(topic)WeiboPost.cleanTopic(result);
         if(source==Source.WEIBO && !result.blocks.isEmpty()) {
             result.notice=VideoPolicy.weiboTopic(url)?"仅展示当前页面已加载的微博；不是话题下全部内容。":"仅展示来源页已加载的微博正文。";
             if(result.sections.stream().anyMatch(s->!s.continuationUrl.isEmpty()))result.notice+=" 部分内容是摘要，展开后可继续读取原帖。";
@@ -378,7 +395,7 @@ public final class SourceParser {
         }
         if(e.tagName().equals("img")) {
             String src=imageSource(e,base);
-            if(e.hasClass("emoji-img")||e.hasClass("BDE_Smiley")||e.closest(".pb-emot")!=null){
+            if(e.hasClass("emoji-img")||e.hasClass("BDE_Smiley")||e.closest(".pb-emot")!=null||TiebaMobilePost.emoji(src)||WeiboPost.emoji(src)||e.closest(".weibo-text .url-icon,.weibo-text .emoji")!=null){
                 String alt=e.attr("alt").trim();if(alt.isEmpty())alt=e.attr("title").trim();
                 // There is no image to attach to this span. Keep a specific
                 // source label when available; never leak an object glyph.

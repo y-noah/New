@@ -154,11 +154,12 @@ public final class Repository {
             return BaiduNews.published(item,headlines);
         }
     }
-    private static final Publisher[] publishers={new Publisher(BaiduNews.CCTV),new Publisher(BaiduNews.ROLLING)};
+    private static final Publisher[] publishers={new Publisher(BaiduNews.FINANCE),new Publisher(BaiduNews.XINHUA),new Publisher(BaiduNews.ROLLING),
+            new Publisher(BaiduNews.CCTV),new Publisher(BaiduNews.SINA),new Publisher(BaiduNews.ENTERTAINMENT)};
     private static Document publisherArticle(Item item,String url,RequestQueue.Ticket ticket,String agent)throws Exception{
         int limit=UrlPolicy.host(url).equals("mp.weixin.qq.com")?6:3;
         String html=new String(bytes(url,null,null,limit*1024*1024,ticket,agent,url::equals),StandardCharsets.UTF_8);
-        if(url.startsWith(BaiduNews.CHINA)&&html.contains("chan_multipageNumN")){
+        if(BaiduNews.chinaArticle(url)&&html.contains("chan_multipageNumN")){
             String complete=BaiduNews.completeUrl(url,org.jsoup.Jsoup.parse(html,url));
             if(complete!=null){
                 if(complete.isEmpty())return null;
@@ -168,9 +169,10 @@ public final class Repository {
         }
         return BaiduNews.parse(item,url,html);
     }
-    private static Document baiduReport(Item item,RequestQueue.Ticket ticket,String userAgent,String session,boolean explicit)throws Exception{
-        ticket.limitNetwork(4500);
+    private static Document baiduReport(Item item,RequestQueue.Ticket ticket,String session,boolean explicit)throws Exception{
+        ticket.limitNetwork(1200);
         for(Publisher publisher:publishers)try{
+            if(publisher.home.equals(BaiduNews.FINANCE)&&!BaiduNews.bulletin(item))continue;
             String url=publisher.find(item,ticket);
             if(url.isEmpty())continue;
             Document story=publisherArticle(item,url,ticket,DESKTOP_UA);
@@ -178,40 +180,27 @@ public final class Repository {
         }catch(java.io.IOException|SecurityException unavailable){ticket.check();}
         if(!explicit&&ArticleAccess.restricted(Source.BAIDU.endpoint,System.currentTimeMillis(),()->session))
             return BaiduNews.verification(item);
-        String search=BaiduNews.search(item.title);
-        String page;
-        try{
-            String scoped=CookieManager.getInstance().getCookie(search);
-            page=new String(bytes(search,scoped,null,3*1024*1024,ticket,userAgent,search::equals),StandardCharsets.UTF_8);
-        }catch(HttpFailure failure){
-            if(failure.status!=401&&failure.status!=403)throw failure;
-            ticket.check();
-            ArticleAccess.deny(Source.BAIDU.endpoint,session,System.currentTimeMillis());
-            return BaiduNews.verification(item);
-        }catch(SecurityException redirect){
-            ticket.check();
-            ArticleAccess.deny(Source.BAIDU.endpoint,session,System.currentTimeMillis());
-            return BaiduNews.verification(item);
-        }catch(java.net.SocketTimeoutException timeout){return BaiduNews.timeout(item);}
-        if(page.contains("百度安全验证")&&!page.contains("百度资讯搜索_")){
-            ArticleAccess.deny(Source.BAIDU.endpoint,session,System.currentTimeMillis());
-            return BaiduNews.verification(item);
-        }
-        ArticleAccess.recovered(Source.BAIDU.endpoint);
-        int tried=0;
+        // The board points to a search, not an article. Let the shared source
+        // WebView resolve it in the user's current session and viewport.
+        Document pending=new Document();pending.url=item.url;pending.title=item.title;return pending;
+    }
+    static Document searchResults(Item item,String page,RequestQueue.Ticket ticket,String userAgent)throws Exception{
+        if(BaiduNews.challenge(page))return BaiduNews.verification(item);
+        int tried=0;Document video=null;
         for(String url:BaiduNews.candidates(item,page)){
-            if(++tried>2)break;
+            if(++tried>3)break;
             ticket.check();
             try{
                 // Publisher requests never receive the search session or the query as referrer.
-                Document report=publisherArticle(item,url,ticket,url.startsWith(BaiduNews.CHINA)?DESKTOP_UA:userAgent);
-                if(report!=null)return report;
+                Document report=publisherArticle(item,url,ticket,BaiduNews.chinaArticle(url)?DESKTOP_UA:userAgent);
+                if(report!=null&&report.filteredVideo)video=report;
+                else if(report!=null)return report;
             }catch(HttpFailure error){
                 if(error.status==429||error.retryAt>System.currentTimeMillis())throw error;
             }catch(java.net.SocketTimeoutException timeout){return BaiduNews.timeout(item);}
             catch(java.io.IOException|SecurityException unavailable){ticket.check();}
         }
-        return BaiduNews.missing(item);
+        return video!=null?video:BaiduNews.missing(item);
     }
     public void article(Item item,Result<Document> cb) {
         article(item,cb,false);
@@ -228,7 +217,7 @@ public final class Repository {
         };
         // The desktop topic search returns posts in HTML. The mobile page is a script shell.
         String userAgent=item.source==Source.WEIBO&&"s.weibo.com".equals(UrlPolicy.host(item.url))&&VideoPolicy.weiboTopic(item.url)
-                ?DESKTOP_UA:SourceSession.readingUserAgent(context,item.source);
+                ?DESKTOP_UA:SourceSession.userAgent(context,item.source);
         long cacheEpoch=articleCacheEpoch();
         String cacheSession=ArticleCookies.fingerprint(item.url,cookie,peerCookie);
         requests.submit(ticket->{
@@ -239,10 +228,15 @@ public final class Repository {
                 Document doc;
                 String answers=ZhihuAnswers.firstPage(item);
                 if(item.source==Source.BAIDU&&BaiduNews.topic(item.url)){
-                    doc=baiduReport(item,ticket,userAgent,cacheSession,explicitReading);
+                    doc=baiduReport(item,ticket,cacheSession,explicitReading);
                     ticket.check();
-                    if(doc.sourceUnavailable)ArticleAccess.deny(item.url,cacheSession,System.currentTimeMillis());
-                    else ArticleAccess.recovered(item.url);
+                    if(doc.hasContent())ArticleAccess.recovered(item.url);
+                }else if(item.source==Source.CLS&&!SourceParser.clsDetail(item.url).equals(item.url)){
+                    String url=SourceParser.clsDetail(item.url);
+                    // Public detail page on a different host. Do not forward the share session.
+                    String html=new String(bytes(url,null,null,4*1024*1024,ticket,DESKTOP_UA,url::equals),StandardCharsets.UTF_8);
+                    doc=explicitReading?SourceParser.readingArticle(item.source,html,url):SourceParser.article(item.source,html,url);
+                    doc.url=item.url;
                 }else if(!answers.isEmpty()){
                     // Same-question API used by AnswerStream. Scope cookies to the API path
                     // and never follow cross-question redirects or cache a shell as an answer.
@@ -262,7 +256,7 @@ public final class Repository {
                 }else try{
                     String[] responseUrl={item.url};
                     String html=new String(bytes(item.url,cookie,item.url,4*1024*1024,ticket,userAgent,pageGuard,redirectCookies,
-                            searchPeer.isEmpty()?null:target->responseUrl[0]=target),StandardCharsets.UTF_8);
+                            searchPeer.isEmpty()?null:target->responseUrl[0]=target,false),StandardCharsets.UTF_8);
                     doc=explicitReading?SourceParser.readingArticle(item.source,html,responseUrl[0]):SourceParser.article(item.source,html,responseUrl[0]);
                     doc.url=item.url;
                 }catch(WeiboPost.VisitorRequired gate){doc=WeiboPost.gateDocument(item.url);}
@@ -330,7 +324,16 @@ public final class Repository {
         return imageBytes(url,referer,cookies,null,8*1024*1024);
     }
     static byte[] imageBytes(String url,String referer,java.util.function.Function<String,String> cookies,RequestQueue.Ticket ticket,int limit)throws Exception{
-        return bytes(url,null,referer,limit,ticket,DESKTOP_UA,null,cookies);
+        // Keep search terms and V2EX thread URLs local when loading third-party images.
+        if(referer!=null&&(BaiduNews.topic(referer)||UrlPolicy.belongs(Source.V2EX,referer)&&!UrlPolicy.belongs(Source.V2EX,url)))referer=null;
+        try{
+            return bytes(url,null,referer,limit,ticket,DESKTOP_UA,null,cookies,null,true);
+        }catch(java.net.SocketException|java.io.EOFException transientFailure){
+            // A reused connection can close between the list and the reader.
+            // Keep the same request owner and budget. Never retry a denial.
+            if(ticket!=null)ticket.checkNetwork();
+            return bytes(url,null,referer,limit,ticket,DESKTOP_UA,null,cookies,null,true);
+        }
     }
     private static byte[] bytes(String url,String cookie,String referer,int limit,RequestQueue.Ticket ticket) throws Exception {
         return bytes(url,cookie,referer,limit,ticket,DESKTOP_UA);
@@ -342,9 +345,9 @@ public final class Repository {
         return bytes(url,cookie,referer,limit,ticket,userAgent,pageGuard,null);
     }
     private static byte[] bytes(String url,String cookie,String referer,int limit,RequestQueue.Ticket ticket,String userAgent,java.util.function.Predicate<String> pageGuard,java.util.function.Function<String,String> redirectCookies) throws Exception {
-        return bytes(url,cookie,referer,limit,ticket,userAgent,pageGuard,redirectCookies,null);
+        return bytes(url,cookie,referer,limit,ticket,userAgent,pageGuard,redirectCookies,null,false);
     }
-    private static byte[] bytes(String url,String cookie,String referer,int limit,RequestQueue.Ticket ticket,String userAgent,java.util.function.Predicate<String> pageGuard,java.util.function.Function<String,String> redirectCookies,java.util.function.Consumer<String> responseUrl) throws Exception {
+    private static byte[] bytes(String url,String cookie,String referer,int limit,RequestQueue.Ticket ticket,String userAgent,java.util.function.Predicate<String> pageGuard,java.util.function.Function<String,String> redirectCookies,java.util.function.Consumer<String> responseUrl,boolean image) throws Exception {
         String current=url;
         for(int redirect=0;redirect<5;redirect++) {
             if(ticket!=null)ticket.check();
@@ -355,7 +358,8 @@ public final class Repository {
             if(WeiboBoard.endpoint(current)){c.setUseCaches(false);c.setRequestProperty("Cache-Control","no-cache");}
             c.setInstanceFollowRedirects(false); c.setConnectTimeout(5000); c.setReadTimeout(7000);
             c.setRequestProperty("User-Agent",userAgent);
-            c.setRequestProperty("Accept","text/html,application/json,image/*;q=0.8,*/*;q=0.5");
+            // Some hosts redirect HTML requests for the same URL to a gallery page.
+            c.setRequestProperty("Accept",image?"image/webp,image/*,*/*;q=0.5":"text/html,application/json,image/*;q=0.8,*/*;q=0.5");
             if(referer!=null) c.setRequestProperty("Referer",referer);
             // Never forward a session cookie to a different host on a redirect.
             if(redirectCookies!=null){String scoped=redirectCookies.apply(current);if(scoped!=null&&!scoped.isEmpty())c.setRequestProperty("Cookie",scoped);}

@@ -12,7 +12,10 @@ final class ArticleVersion {
         return history==null?memory:memory!=null&&memory.cachedAt>history.cachedAt?memory:history;
     }
     static String hash(Item item){return item.metadataVersion();}
-    static boolean selected(Item item,Document doc){return item.selectedTopicPost.isEmpty()||doc.topic!=null&&item.selectedTopicPost.equals(doc.topic.postUrl);}
+    static boolean selected(Item item,Document doc){
+        if(item.source==Source.BAIDU&&BaiduNews.topic(item.url)&&!BaiduNews.currentReport(item,doc))return false;
+        return item.selectedTopicPost.isEmpty()||doc.topic!=null&&item.selectedTopicPost.equals(doc.topic.postUrl);
+    }
     static boolean sameRequest(Item a,Item b){return a!=null&&b!=null&&a.source==b.source&&a.url.equals(b.url)&&a.selectedTopicPost.equals(b.selectedTopicPost)&&hash(a).equals(hash(b));}
     static boolean matches(Item item,Document doc){return selected(item,doc)&&(!TiebaTopic.isTopic(item.url)||doc.topic!=null)&&item.url.equals(doc.url)&&!doc.metadataHash.isEmpty()&&hash(item).equals(doc.metadataHash);}
     static boolean readableCached(Item item,Document doc,long now,boolean offline){

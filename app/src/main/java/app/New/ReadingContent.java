@@ -53,6 +53,18 @@ final class ReadingContent {
     private static boolean sspaiPromotion(String text){return text.trim().matches(">\\s*下载少数派客户端.*|>\\s*实用、好用的正版软件.*少数派.*");}
     /** Remove known source footer text from snapshots made by older app versions. */
     static void cleanStored(Models.Document doc){
+        if(VideoPolicy.weiboTopic(doc.url)){WeiboPost.cleanTopic(doc);return;}
+        if(UrlPolicy.belongs(Models.Source.TIEBA,doc.url)){
+            if(doc.topic!=null&&!doc.sections.isEmpty()){
+                java.util.List<Models.Block> first=doc.sections.get(0).blocks;
+                if(first.size()==1&&"text".equals(first.get(0).type)&&TiebaTopic.punctuationOnly(first.get(0).value))doc.sourceUnavailable=true;
+            }
+            // Reacquire old snapshots that mistook a gallery badge or smiley for a photo.
+            for(Models.Block b:doc.blocks)if("image".equals(b.type)&&(b.value.contains("/pb_imgs/img/pic_icon_")||TiebaMobilePost.emoji(b.value))){
+                doc.sourceUnavailable=true;break;
+            }
+            return;
+        }
         if(UrlPolicy.belongs(Models.Source.ZHIHU,doc.url)){ZhihuImages.cleanStored(doc);return;}
         if(!UrlPolicy.belongs(Models.Source.SSPAI,doc.url))return;
         for(Models.Section section:doc.sections){

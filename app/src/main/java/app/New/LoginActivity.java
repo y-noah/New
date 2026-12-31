@@ -97,8 +97,12 @@ public final class LoginActivity extends Activity {
         web.setDownloadListener((u,a,c,m,n)->status.setText("下载已拦截；New 不要求安装来源 App"));
         String url=getIntent().getStringExtra("url");
         initialUrl=UrlPolicy.loginAllowed(source,url)?url:source.login;
-        try{Item item=Item.from(new org.json.JSONObject(getIntent().getStringExtra("reader_item")));if(item.source==source&&initialUrl.equals(item.url))requestedItem=item;}catch(Exception ignored){}
+        try{Item item=Item.from(new org.json.JSONObject(getIntent().getStringExtra("reader_item")));if(item.source==source&&(initialUrl.equals(item.url)||readerPage(item,initialUrl)))requestedItem=item;}catch(Exception ignored){}
         if(state==null||web.restoreState(state)==null)web.loadUrl(initialUrl);
+    }
+    private static boolean readerPage(Item item,String url){
+        if(item.source==Source.CLS)return SourceParser.clsDetail(item.url).equals(url);
+        return item.source==Source.BAIDU&&BaiduNews.topic(item.url)&&BaiduNews.search(item).equals(url);
     }
     private void issue(String message){pageIssue=message;status.setText(message);}
     private void starting(String url){extraction++;pageIssue="";status.setText("正在加载来源页 · "+UrlPolicy.host(url));}
@@ -121,7 +125,7 @@ public final class LoginActivity extends Activity {
         // Capture before JS runs. A navigation, login change or invalidation must
         // never stamp an earlier DOM as if it came from the replacement session.
         int revision=navigation;
-        ArticleSession session=requestedItem!=null&&url.equals(requestedItem.url)?new ArticleSession(this,requestedItem):new ArticleSession(this,url);
+        ArticleSession session=requestedItem!=null&&(url.equals(requestedItem.url)||readerPage(requestedItem,url))?new ArticleSession(this,requestedItem):new ArticleSession(this,url);
         web.evaluateJavascript(SourceSnapshot.script(source),encoded->{
             if(!currentExtraction(url,request,revision))return;
             // Large snapshots must not decode/parse on the UI thread. Keep at most
@@ -145,7 +149,18 @@ public final class LoginActivity extends Activity {
                 }else if(!url.equals(actual)||snapshot.isNull("html")||snapshot.optString("html").length()>4*1024*1024){
                     message="页面已跳转、过大或尚未加载";
                 }else{
-                    parsed=SourceParser.readingArticle(source,snapshot.getString("html"),actual);
+                    String html=snapshot.getString("html");
+                    if(source==Source.BAIDU&&requestedItem!=null&&BaiduNews.topic(requestedItem.url)){
+                        if(!readerPage(requestedItem,actual))message="请回到当前热搜的百度资讯结果页";
+                        else try(RequestQueue queue=new RequestQueue()){
+                            RequestQueue.Ticket ticket=queue.register();
+                            ticket.limitNetwork(3000);
+                            parsed=Repository.searchResults(requestedItem,html,ticket,Repository.DESKTOP_UA);
+                        }
+                    }else{
+                        parsed=SourceParser.readingArticle(source,html,actual);
+                        if(requestedItem!=null&&readerPage(requestedItem,actual))parsed.url=requestedItem.url;
+                    }
                 }
         }catch(Exception invalid){message="读取失败，请等待页面加载后重试";}
         if(extractionClosed||request!=extraction||revision!=navigation)return;
