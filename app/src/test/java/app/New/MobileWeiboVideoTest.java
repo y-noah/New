@@ -26,6 +26,15 @@ public class MobileWeiboVideoTest {
         assertEquals("photo",d.sections.get(0).id);assertEquals("正常图文讨论",d.blocks.get(0).value);
         assertFalse(d.blocks.stream().anyMatch(b->b.value.contains("不可显示")));
     }
+    @Test public void attachedPlayerDoesNotHideAnIndependentReport(){
+        String report="这座新建的跨江大桥今天正式投入使用，通车后两地之间的车程将缩短半个小时。"
+                +"当地交通部门公布了公交线路调整方案，原有的轮渡仍会保留，方便周边居民上下班。";
+        Document doc=SourceParser.article(Source.WEIBO,mobileCard("story","#大桥通车#"+report,POSTER)
+                +mobileCard("clip","#很长的话题#".repeat(12)+"点击观看",POSTER),SEARCH);
+        assertEquals(1,doc.filteredVideos);assertEquals(1,doc.sections.size());
+        assertTrue(doc.blocks.get(0).value.contains(report));
+        assertFalse(doc.blocks.stream().anyMatch(b->b.value.contains("poster.jpg")));
+    }
     @Test public void observedMobileSinglePosterPostIsExcluded(){
         Document d=SourceParser.article(Source.WEIBO,mobileCard("video","视频配文",POSTER),"https://m.weibo.cn/status/Abc123");
         assertTrue(d.filteredVideo);assertFalse(d.hasContent());

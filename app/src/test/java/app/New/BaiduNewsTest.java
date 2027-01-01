@@ -98,6 +98,80 @@ public class BaiduNewsTest {
         assertNotNull(BaiduNews.parse(item,url,changedTitle));
         assertNull(BaiduNews.parse(item,url,changedTitle.replace("滨城","江城")));
     }
+    @Test public void shortHeadlineNeedsIndependentEvidenceAndCanRetainAnIllustratedFullArticle(){
+        String title="客户端上新功能";
+        String url=BaiduNews.CHINA+"socialgd/10000169/20270101/100001.html";
+        String intro="客户端最新公告称，文章评论已支持语音留言，读者可以点击收听并转换为文字，也可以通过麦克风图标录制语音，原有的表情功能保持不变。";
+        Item item=new Item(Source.BAIDU,title,ITEM.url,"",false,intro,null);
+        String image="<p class=pcenter><img alt='"+title+"' src='https://img0.utuku.imgcdc.com/480x0/news/20270101/58e62f63-d075-44b1-a5a9-a547c02ba506.jpg'></p>";
+        String text="<h1 id=chan_newsTitle>"+title+"</h1><div id=chan_newsDetail><p>语音留言现已开放使用。"
+                +"长按麦克风图标说话，松开后可选择发送或撤回。".repeat(3)+"</p>"+image
+                +"<p>"+"读者打开文章后可在评论区体验声音互动和文字转换功能。".repeat(2)+"</p></div>";
+        Document story=BaiduNews.parse(item,url,text);
+        assertNotNull(story);
+        assertEquals(url,BaiduNews.publisherUrl(item,story));
+        assertEquals("",BaiduNews.publisherUrl(new Item(Source.BAIDU,title,ITEM.url+"2",""),story));
+        assertTrue(BaiduNews.currentReport(item,story));
+        assertNull(BaiduNews.parse(item,url,text.replace(image,"")));
+        String unrelated=text.replace("语音留言","应用首页").replace("麦克风图标","通知栏图标");
+        assertNull(BaiduNews.parse(item,url,unrelated));
+        Document old=BaiduNews.parse(new Item(Source.BAIDU,title,ITEM.url,""),url,unrelated);
+        assertNotNull(old);assertFalse(BaiduNews.currentReport(item,old));
+    }
+    @Test public void anExplicitVideoNeedsTheExactEventAndYearAndCannotHideAReport(){
+        String title="新年第一天 广场放飞10000羽和平鸽";
+        String link="https://video.sina.cn/news/2027-01-01/detail-example.d.html";
+        Item item=new Item(Source.BAIDU,title,ITEM.url,"",false,"2027年1月1日，广场举行活动，放飞10000羽和平鸽。",null);
+        String page=search("广场放飞10000羽和平鸽",link).replace(TOPIC,title).replace("仅为检索摘要","新浪视频 2027年第1天，现场实拍。");
+        assertTrue(BaiduNews.results(item,page).video());
+        assertFalse(BaiduNews.results(item,page.replace("2027年","2025年")).video());
+        assertFalse(BaiduNews.results(item,page.replace("video.sina.cn","video.sina.cn.example.com")).video());
+        assertFalse(BaiduNews.results(item,page.replace("广场放飞10000羽和平鸽</a>","广场放飞20000羽和平鸽</a>")).video());
+        String report=page.replace(link,STORY);
+        assertEquals(List.of(STORY),BaiduNews.candidates(item,report));
+        assertFalse(BaiduNews.results(item,report).video());
+        String html=page("<p>2027年广场的升旗仪式上，10000羽和平鸽伴随乐声从人群头顶飞过，迎来新年的第一天。</p>".repeat(6))
+                .replace(TITLE,"广场放飞10000羽和平鸽");
+        assertNotNull(BaiduNews.parse(item,STORY,html));
+        assertNull(BaiduNews.parse(item,STORY,html.replace("2027年","2025年")));
+    }
+    @Test public void photoCoverageMustMatchDateAndHaveMultipleOriginalCaptions(){
+        String date="20250101",id="a".repeat(32);
+        String url=BaiduNews.XINHUA+"photo/"+date+"/"+id+"/c.html";
+        Item item=new Item(Source.BAIDU,"2025年第一天的中国",ITEM.url,"",false,"在全国各地迎接第一缕晨光。",null);
+        String title="2025新年日出";
+        assertEquals(url,BaiduNews.published(item,BaiduNews.headlines(BaiduNews.PHOTOS,"<a href='"+url+"'>"+title+"</a>")));
+        String html="<h1><span class=title>"+title+"</span></h1><div id=detail data='datasource:"+date+id+"'><div id=detailContent>";
+        for(String place:List.of("沿海","平原","高原")){
+            String suffix=String.valueOf(html.length()).repeat(32).substring(0,32);
+            html+="<p><img src='"+date+id+"_"+date+suffix+".jpg'></p><p>2025年1月1日，人们在"+place+"看日出，伴随着晨光迎接新的一年到来。新华社记者摄影报道。</p>"
+                    +"<p>摄影记者记录了人们看到第一缕阳光时的笑脸。<b style='display:none'>pagebreak</b></p>";
+        }
+        html+="</div></div>";
+        Document story=BaiduNews.parse(item,url,html);
+        assertNotNull(story);
+        assertFalse(story.blocks.stream().anyMatch(b->b.value.contains("pagebreak")));
+        assertNull(BaiduNews.parse(item,url,html.replace("2025年1月1日","2024年1月1日")));
+        assertNull(BaiduNews.parse(item,url,html.replace("高原","平原")));
+        Item flight=new Item(Source.BAIDU,"新年第一天 城市广场放飞500羽和平鸽",ITEM.url,"",false,"2025年1月1日，城市广场举行了活动。",null);
+        String other=html.replace(title,"城市广场举行活动");
+        assertNull(BaiduNews.parse(flight,url,other));
+        assertNotNull(BaiduNews.parse(flight,url,other.replace("高原看日出","城市广场放飞和平鸽")));
+    }
+    @Test public void cnrMetaOnlyControlsTheEncodingForCnr(){
+        String url="https://www.cnr.cn/newscenter/native/gd/20251228/t20251228_123456789.shtml";
+        String html="<meta charset=gb2312><h1>"+TITLE+"</h1><div class=article-main><div class=article-content>"
+                +"<p>记者采访相关部门，了解保险政策改变和续保手续的具体细节。</p>".repeat(8)+"</div></div>";
+        byte[] data=html.getBytes(java.nio.charset.Charset.forName("GB18030"));
+        assertEquals(html,BaiduNews.decode(url,data));
+        String listing="<meta charset=gb2312><a href='"+url+"'><span><strong>"+TITLE+"</strong><em>新闻摘要</em></span></a>";
+        String decoded=BaiduNews.decode(BaiduNews.CNR,listing.getBytes(java.nio.charset.Charset.forName("GB18030")));
+        assertEquals(Map.of(TITLE,url),BaiduNews.headlines(BaiduNews.CNR,decoded));
+        assertNotEquals(html,BaiduNews.decode(STORY,data));
+        assertNotNull(BaiduNews.parse(ITEM,url,BaiduNews.decode(url,data)));
+        assertFalse(BaiduNews.allowedPublisher(url.replace("t20251228","t20251227")));
+        assertFalse(BaiduNews.allowedPublisher(url.replace("www.cnr.cn","www.cnr.cn.example.org")));
+    }
     @Test public void matchingVideoWithOnlyTheBoardCaptionIsNotAReport(){
         String url="https://baijiahao.baidu.com/s?id=123456789012345678";
         String intro="记者梳理了网络上广为流传的说法，提醒大家通过官方渠道核实信息。";

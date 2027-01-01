@@ -13,6 +13,8 @@ public class ContinuationBoundaryTest {
         return ZhihuAnswers.parse(item,new JSONObject("{\"data\":"+data+"}"));
     }
     @Test public void questionFirstPagePreservesContextAndRejectsAnswerDeepLinks()throws Exception {
+        assertTrue(ZhihuAnswers.firstPage(item).contains("question.detail&limit=4&offset=0"));
+        assertTrue(ZhihuAnswers.first(item).contains("limit=10&offset=0"));
         assertTrue(ZhihuAnswers.firstPage(item).startsWith("https://www.zhihu.com/api/v4/questions/123/answers?"));
         assertEquals("",ZhihuAnswers.firstPage(new Item(Source.ZHIHU,"单条回答",item.url+"/answer/456","")));
         JSONObject question=new JSONObject().put("id",123).put("detail","<p>问题背景</p>");

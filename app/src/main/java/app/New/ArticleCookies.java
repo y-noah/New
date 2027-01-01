@@ -12,6 +12,16 @@ final class ArticleCookies {
         if(peer.isEmpty())return initial;
         return app.New.discovery.HotCandidate.hash("weibo-search-v1:"+initial+":"+fingerprint(peer,peerCookie));
     }
+    // A linked post belongs to its originating search. Read cookies from the
+    // post path, using that origin's account boundary on the matching host.
+    // Standalone posts still carry their complete, independent cache identity.
+    static String linkedFingerprint(String origin,String target,String raw){
+        String peer=WeiboPost.searchPeer(origin);
+        if(!peer.isEmpty()&&!WeiboPost.id(target).isEmpty()){
+            return fingerprint(UrlPolicy.host(target).equals(UrlPolicy.host(origin))?origin:peer,raw);
+        }
+        return fingerprint(target,raw);
+    }
     static String identity(String url,String raw){
         if(raw==null)raw="";
         if("bbs.hupu.com".equals(UrlPolicy.host(url))&&!HupuDiscussion.threadId(url).isEmpty()){

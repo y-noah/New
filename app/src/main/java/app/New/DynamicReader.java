@@ -38,6 +38,7 @@ public final class DynamicReader {
     private boolean snapshotPending;
     private final String searchUrl;
     private final boolean weiboSearch;
+    private volatile Document weiboTopic;
     private final RequestQueue reports;
     private long snapshotTicket;
     private final ReadNavigation navigation=new ReadNavigation();
@@ -75,6 +76,9 @@ public final class DynamicReader {
         // This surface only extracts text and image URLs; the own reader loads actual pictures.
         // Do not apply this to the explicit login view, where image challenges must stay visible.
         s.setBlockNetworkImage(true);
+        // A foreground fetch (including “重新读取”) needs a new source response.
+        // Keep the shared cookie store and the login WebView untouched.
+        if(explicitReading)s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         web.setWebViewClient(new WebViewClient(){
             @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
                 String path=r.getUrl().getPath();
@@ -163,12 +167,17 @@ public final class DynamicReader {
         if(!ended&&(WeiboPost.visitor(web.getUrl())||WeiboPost.signIn(web.getUrl())))weiboAccessRequired();
     }
     private void weiboAccessRequired(){if(!retryChangedSession())fail(new ArticleFailure(ArticleFailure.Kind.AUTH,WeiboPost.VISITOR_NOTICE));}
+    // Probe the current document locally while search is starting. A missing
+    // frame must not cost a full 1.2 s, and no probe issues a new navigation.
+    private int pendingPageDelay(){
+        return weiboSearch&&!weiboVisitorPending&&android.os.SystemClock.elapsedRealtime()-startedAt<2500?220:1200;
+    }
     private void navigating(String url){
         navigation.begin(url);best=null;lastSnapshot="";attempts=0;
         // A renderer navigation can abandon evaluateJavascript without delivering
         // its callback. The replacement document must own a fresh inspection.
         snapshotTicket++;snapshotPending=false;handler.removeCallbacks(snapshotTimeout);handler.removeCallbacks(inspectTask);
-        scheduleInspection(1200);
+        scheduleInspection(pendingPageDelay());
     }
     /** A user opening speculative work owns the foreground policy, without reloading it. */
     void promote(){
@@ -197,7 +206,7 @@ public final class DynamicReader {
     }
     private void inspect() {
         if(ended||snapshotPending)return;
-        if(web.getUrl()==null||"about:blank".equals(web.getUrl())){scheduleInspection(1200);return;}
+        if(web.getUrl()==null||"about:blank".equals(web.getUrl())){scheduleInspection(pendingPageDelay());return;}
         if(reports!=null&&!expectedSource(web.getUrl())){finish(BaiduNews.verification(item));return;}
         if(!expectedSource(web.getUrl())) { fail("来源跳转到登录、其他问题或不支持的页面，请重新读取"); return; }
         final long revision=navigation.revision();
@@ -232,12 +241,16 @@ public final class DynamicReader {
                             if(item.source==Source.TIEBA)TiebaReplyTimes.attach(parsed,payload.optJSONObject("replyTimes"),System.currentTimeMillis());
                             // Resolve relative links against the loaded document while retaining
                             // the requested reading/cache identity already validated above.
-                            if(!topicPostUrl.isEmpty()){
+                            if(weiboTopic!=null){
+                                if(!parsed.loginRequired&&!parsed.sourceUnavailable){
+                                    parsed=WeiboPost.withOriginal(weiboTopic,topicPostUrl,parsed);
+                                }
+                            }else if(!topicPostUrl.isEmpty()){
                                 parsed.url=topicPostUrl;
                                 if(parsed.title.trim().isEmpty())for(Item choice:topicChoices)if(choice.url.equals(topicPostUrl)){parsed.title=choice.title;break;}
                                 parsed=TiebaTopic.attach(item.url,topicChoices,parsed,topicPostSession,topicSelectedAt);
                             }else parsed.url=item.url;
-                            if(parsed.title.trim().isEmpty()&&topicPostUrl.isEmpty())parsed.title=item.title;
+                            if(parsed!=null&&parsed.title.trim().isEmpty()&&topicPostUrl.isEmpty())parsed.title=item.title;
                         }
                     }
                 }
@@ -250,9 +263,9 @@ public final class DynamicReader {
                 // Some WebViews omit completion events while a subresource is stuck.
                 // Only the current, ready document may satisfy a pending navigation;
                 // a snapshot from the prior page cannot clear the navigation fence.
-                if(!readyDocument||!sampledUrl.equals(web.getUrl())){scheduleInspection(sampledUrl.isEmpty()?1200:350);return;}
+                if(!readyDocument||!sampledUrl.equals(web.getUrl())){scheduleInspection(sampledUrl.isEmpty()?pendingPageDelay():350);return;}
                 if(navigation.pending())navigation.ready(sampledUrl,web.getUrl());
-                if(!navigation.current(revision)){lastSnapshot="";scheduleInspection(1200);return;}
+                if(!navigation.current(revision)){lastSnapshot="";scheduleInspection(pendingPageDelay());return;}
                 attempts++;
                 if(reports!=null&&doc!=null){finish(doc);return;}
                 if(requestedExplicit!=explicitReading){lastSnapshot="";scheduleInspection(0);return;}
@@ -266,6 +279,11 @@ public final class DynamicReader {
                     }
                     if(ReadNavigation.topicExhausted(attempts)){fail(doc!=null&&doc.loginRequired?"来源要求登录后才能读取该话题。":"话题当前没有可读取的图文帖子，可在来源页确认后重试。");return;}
                 }
+                if(weiboTopic!=null&&doc!=null&&(doc.loginRequired||doc.sourceUnavailable)){
+                    if(doc.loginRequired)weiboAccessRequired();else fail("原帖暂不可用，可在来源页查看");
+                    return;
+                }
+                if(weiboTopic!=null&&doc==null&&attempts>=6){fail("微博原帖与摘要不符或尚未加载，可重新读取");return;}
                 if(doc!=null){
                     if(attempts>=5&&snapshot.equals(lastSnapshot)&&!doc.canPresent()&&retrySession(true))return;
                     if(doc.canPresent()&&(!TiebaTopic.isTopic(item.url)||doc.topic!=null)) {
@@ -292,13 +310,16 @@ public final class DynamicReader {
         if(UrlPolicy.sameForumPost(item.source,item.url,item.url))
             return UrlPolicy.sameForumPost(item.source,item.url,url);
         if(item.source==Source.WEIBO&&VideoPolicy.weiboTopic(item.url))
-            return VideoPolicy.weiboTopic(url)||WeiboPost.visitor(url)||WeiboPost.signIn(url);
+            return (weiboTopic==null?VideoPolicy.weiboTopic(url):WeiboPost.same(topicPostUrl,url))||WeiboPost.visitor(url)||WeiboPost.signIn(url);
         if(item.source==Source.WEIBO&&!WeiboPost.id(item.url).isEmpty())return WeiboPost.same(item.url,url);
         return !AnswerStream.sameQuestion(item,item.url)||AnswerStream.sameQuestion(item,url);
     }
     /** Validate the retained acquisition before attaching a replacement Activity. */
     boolean matches(Item current){return !closed&&current!=null&&ArticleVersion.sameRequest(current,item)&&(replacement!=null?replacement.matches(current):session.current()&&topicCurrent());}
-    private boolean topicCurrent(){return topicPostUrl.isEmpty()||topicPostSession.equals(ArticleDiskCache.session(topicPostUrl));}
+    private String linkedSession(){
+        return ArticleCookies.linkedFingerprint(item.url,topicPostUrl,CookieManager.getInstance().getCookie(topicPostUrl));
+    }
+    private boolean topicCurrent(){return topicPostUrl.isEmpty()||topicPostSession.equals(linkedSession());}
     /** Remove every old Activity reference while keeping one configuration-change acquisition. */
     void detach(){
         callback=null;owner=null;
@@ -345,6 +366,16 @@ public final class DynamicReader {
         // explicit read the same fresh navigation a manual source visit provided.
         // The replacement has no retry left and inherits this read's deadline.
         if(reports==null&&(doc.loginRequired||doc.sourceUnavailable)&&retrySession(true))return;
+        if(weiboSearch&&weiboTopic==null&&doc.hasContent()&&!doc.loginRequired&&!doc.sourceUnavailable&&!doc.sections.isEmpty()){
+            doc=WeiboPost.lead(item,doc);
+            Section first=doc.sections.get(0);
+            if(WeiboPost.canContinue(item.source,item.url,first)){
+                if(!session.current()){if(!retryChangedSession())fail(ArticleFailure.session());return;}
+                if(android.os.SystemClock.elapsedRealtime()>=deadlineAt){fail("未能及时取得微博原帖");return;}
+                weiboTopic=doc;topicPostUrl=first.continuationUrl;topicPostSession=linkedSession();
+                navigating(topicPostUrl);web.loadUrl(topicPostUrl);return;
+            }
+        }
         if(!session.stamp(doc)){
             // A source can set its first cookies while loading. Never relabel that old
             // DOM with the new session: release it and perform one fresh acquisition.

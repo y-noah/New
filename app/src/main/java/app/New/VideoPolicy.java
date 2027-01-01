@@ -53,8 +53,17 @@ final class VideoPolicy {
         return element.is(".VideoAnswer,.ZVideo,.video-post,.video-card");
     }
     static boolean row(Element row){return row!=null&&(typed(row)||player(row));}
+    private static final String SECONDARY=".reply-list-wrapper,.comment-content,.comment-list,.reply-list,.weibo-rp";
+    private static boolean mediaOnly(Element body){
+        Element prose=owned(body);
+        prose.select(PLAYERS+","+SECONDARY+",script,style,button,figcaption,header,h1,.url-icon,.author-name").remove();
+        // Separate paragraphs around an embedded clip are an article even
+        // when short. A single caption needs independent body text.
+        if(prose.select("p").stream().filter(p->BodyVideoEvidence.proseLength(p.text())>0).limit(2).count()==2)return false;
+        return !BodyVideoEvidence.independent(BodyVideoEvidence.proseLength(prose.text()));
+    }
     private static boolean mainMedia(Element main){
-        Element clean=owned(main);clean.select(".reply-list-wrapper,.comment-content,.comment-list,.reply-list").remove();return row(clean);
+        Element clean=owned(main);clean.select(SECONDARY).remove();return row(clean)&&mediaOnly(clean);
     }
     static Element owner(Source source,Element root){
         String selector=source==Source.WEIBO?".card-wrap,.card,.WB_feed_type,[class*=detail_wbtext]":
@@ -65,16 +74,12 @@ final class VideoPolicy {
     static boolean videoSection(Source source,Element root){
         Element owner=owner(source,root);
         if(source==Source.HUPU&&owner.is("[class*='post-content_main-post-info']"))return mainMedia(owner);
-        if(typed(owner))return true;
-        if(source==Source.ZHIHU&&root.closest(".AnswerItem")!=null&&!owned(owner).select(".VideoAnswer,.ZVideo").isEmpty())return true;
-        if(!player(owner))return false;
-        if(source==Source.WEIBO||source==Source.HUPU)return true;
-        if(source==Source.ZHIHU&&root.closest(".AnswerItem")!=null){
-            // Keep prose answers with an embedded clip; remove dedicated/empty video answers.
-            Element prose=owned(root);prose.select(PLAYERS+",script,style").remove();
-            return prose.text().replaceAll("视频加载中[.…。]*","").trim().isEmpty();
-        }
-        return false;
+        boolean dedicated=typed(owner)||owner.is(".AnswerItem")&&owned(owner).selectFirst(".VideoAnswer,.ZVideo")!=null;
+        if(!dedicated&&!player(owner))return false;
+        // An ordinary article may have a player in a different region.
+        // Only explicit media cards and owned posts need caption filtering.
+        if(!dedicated&&owner==root&&!root.is("body,.AnswerItem,.weibo-text,[class*=detail_wbtext],.RichText,.thread-content-detail,.thread-content"))return false;
+        return mediaOnly(root);
     }
     static boolean mainPost(Source source,Element page,String url){
         if(VideoPolicy.url(source,url))return true;

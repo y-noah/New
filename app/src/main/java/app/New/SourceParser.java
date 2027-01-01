@@ -31,7 +31,15 @@ public final class SourceParser {
             JSONObject data=response.getJSONObject("data");
             JSONArray a=data.optJSONArray("band_list");
             if(a==null)a=data.getJSONArray("realtime");
-            for(int i=0;i<a.length();i++) { JSONObject t=a.getJSONObject(i); if(t.optInt("is_ad",0)!=0)continue;String title=t.optString("word").trim();if(title.isEmpty())title=t.optString("note",t.optString("word_scheme")).trim();add(out,source,title,"https://s.weibo.com/weibo?q="+java.net.URLEncoder.encode(title,"UTF-8"),t.optString("num"),VideoPolicy.metadata(t)); }
+            for(int i=0;i<a.length();i++) {
+                JSONObject t=a.getJSONObject(i);
+                if(t.optInt("is_ad",0)!=0)continue;
+                String title=t.optString("word").trim(),scheme=t.optString("word_scheme").trim();
+                if(title.isEmpty())title=t.optString("note",scheme).trim();
+                // A tagged trend and a free-text search can lead to different posts.
+                String query=scheme.equals("#"+title+"#")?scheme:title;
+                add(out,source,title,"https://s.weibo.com/weibo?q="+java.net.URLEncoder.encode(query,"UTF-8"),t.optString("num"),VideoPolicy.metadata(t));
+            }
         } else if(source==Source.ZHIHU) {
             JSONArray a=new JSONObject(raw).getJSONArray("data");
             for(int i=0;i<a.length();i++) {
@@ -210,6 +218,7 @@ public final class SourceParser {
             ReaderMedia.capture(result,root);
             String continuation=source==Source.WEIBO?WeiboPost.continuation(url,root):"";
             Element clean=root.clone();
+            if(primaryVideo)clean.select(VideoPolicy.EXCLUDED).remove();
             if(!continuation.isEmpty())for(Element a:clean.select("a[href]"))
                 if(WeiboPost.fulltextLabel(a)&&WeiboPost.same(continuation,UrlPolicy.normalize(url,a.attr("href"))))a.remove();
             clean.select("aside,nav,.recommend,.recommend-list,.related-recommend,.advertisement,.ad,.feed-ad-container").remove();

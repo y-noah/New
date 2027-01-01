@@ -4,6 +4,14 @@ import static app.New.Models.*;
 
 /** Only the whole topic's observed type, never an embedded clip or a video reply. */
 final class BodyVideoEvidence {
+    private static final int REPORT_LENGTH=60;
+    // Apply the same test to a source card before extraction and to its saved
+    // article. Count only the author's prose, excluding tags and player chrome.
+    static int proseLength(String text){
+        String prose=text.replaceAll("#[^#\\n]+#|https?://\\S+|展开全文|全文$|视频加载中","").trim();
+        return prose.codePointCount(0,prose.length());
+    }
+    static boolean independent(int characters){return characters>=REPORT_LENGTH;}
     static boolean classify(Source source,Document doc){
         if(doc.loginRequired||doc.sourceUnavailable)return false;
         if(source==Source.WEIBO&&VideoPolicy.weiboTopic(doc.url))return false;
@@ -16,8 +24,8 @@ final class BodyVideoEvidence {
             for(Block b:part.blocks){
                 if("image".equals(b.type)&&UrlPolicy.https(b.value)&&!b.value.equals(doc.videoPoster))return false;
                 if("text".equals(b.type)&&ArticleText.distinct(doc.title,b.value)){
-                    characters+=b.value.trim().length();
-                    if(characters>=60)return false;
+                    characters+=proseLength(b.value);
+                    if(independent(characters))return false;
                 }
             }
         }

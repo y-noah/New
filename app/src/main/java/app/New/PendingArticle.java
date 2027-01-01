@@ -16,9 +16,10 @@ final class PendingArticle implements AutoCloseable {
     boolean matches(Item current){return !closed&&current!=null&&ArticleVersion.sameRequest(current,item)&&session.current()&&(result==null||ArticleSession.contentCurrent(result));}
     void attach(Repository.Result<Document> callback){if(closed)return;listener=callback;deliver();}
     void detach(){listener=null;}
-    void start(){
+    void start(){start("");}
+    void start(String publisher){
         if(started||closed)return;started=true;
-        repository.articleForReading(item,new Repository.Result<Document>(){
+        repository.articleForReading(item,publisher,new Repository.Result<Document>(){
             @Override public void success(Document document){if(closed)return;completed=true;result=document;repository.close();deliver();}
             @Override public void failure(String reason){failure(ArticleFailure.unknown(reason));}
             @Override public void failure(ArticleFailure reason){if(closed)return;completed=true;error=reason;repository.close();deliver();}

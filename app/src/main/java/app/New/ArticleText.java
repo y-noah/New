@@ -58,6 +58,39 @@ final class ArticleText {
         }
         return false;
     }
+    static String key(String value){
+        return value.replaceAll("[^\\p{L}\\p{N}]","").toLowerCase(java.util.Locale.ROOT);
+    }
+    static String text(Section section){
+        StringBuilder text=new StringBuilder();
+        for(Block block:section.blocks)if("text".equals(block.type))text.append(block.value).append('\n');
+        return text.toString().trim();
+    }
+    // A search hit can mention the query only in its footer. Look for
+    // independent, non-overlapping phrases in the actual copy first.
+    static int commonPhrases(String context,String body,String exclude){
+        java.util.Set<String> seen=new java.util.HashSet<>();
+        for(String part:context.toLowerCase(java.util.Locale.ROOT).split("[^a-z一-龥]+")){
+            for(int i=0;i+4<=part.length();i++){
+                String phrase=part.substring(i,i+4);
+                if(!exclude.contains(phrase)&&body.contains(phrase)&&seen.add(phrase)){
+                    if(seen.size()==2)return 2;
+                    i+=3;
+                }
+            }
+        }
+        return seen.size();
+    }
+    static int relevance(String query,String text){
+        String prose=key(text.replaceAll("#[^#\\n]+#|https?://\\S+"," "));
+        if(prose.contains(query))return 5;
+        int matches=commonPhrases(query,prose,"");
+        if(matches>0)return 2+matches;
+        String all=key(text);
+        if(all.startsWith(query))return 2;
+        return all.contains(query)?1:0;
+    }
+
     static String summary(String title,String text){
         String value=HotCandidate.clean(text,1600);
         return distinct(title,value)&&!title.contains(value)?value:"";

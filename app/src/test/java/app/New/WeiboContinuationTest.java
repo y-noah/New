@@ -30,6 +30,32 @@ public class WeiboContinuationTest {
         assertTrue(WeiboPost.lead(item,doc).blocks.get(0).value.startsWith("剧场"));
         assertTrue(doc.blocks.get(0).value.startsWith("其他"));
     }
+    @Test public void unrelatedFooterTagDoesNotOutrankTheActualEvent(){
+        String title="乐团跨年音乐会";
+        Document result=parse(card("周末车管所也可以办理相关业务，详情请查看官方发布的通知。#"+title+"#","")
+                +card("昨晚交响乐团跨年音乐会的现场迎来了新一年的第一位观众，舞台演出精彩纷呈。",""));
+        Item item=new Item(Source.WEIBO,title,SEARCH,"");
+        assertTrue(WeiboPost.lead(item,result).blocks.get(0).value.startsWith("昨晚"));
+        String key=ArticleText.key(title);
+        assertTrue(ArticleText.relevance(key,"本届音乐节还有乐团跨年演出。")>ArticleText.relevance(key,"停车通知 #"+title+"#"));
+        assertEquals(0,ArticleText.relevance(key,"从未提到这个主题。"));
+    }
+    @Test public void originalMustContinueTheSameTopicPost(){
+        String prefix="今晚开幕式现场有三万名观众，开场节目";
+        String copy=prefix+"采用了新的声光技术并邀请各地的演出团体合作完成，观众纷纷起立为他们鼓掌。";
+        Document results=parse(card("昨天完全不相干的其他活动…",link(POST+"2"))+card(prefix+"…",link(POST)));
+        Item item=new Item(Source.WEIBO,"今晚开幕式最新消息",SEARCH,"");
+        Document topic=WeiboPost.lead(item,results);
+        Document full=SourceParser.article(Source.WEIBO,card(copy,""),POST);
+        assertEquals(POST,topic.sections.get(0).continuationUrl);
+        assertNull(WeiboPost.withOriginal(topic,POST+"2",full));
+        assertNull(WeiboPost.withOriginal(topic,POST,SourceParser.article(Source.WEIBO,card("其他消息"+copy,""),POST)));
+        Document merged=WeiboPost.withOriginal(topic,POST,full);
+        assertNotNull(merged);assertEquals(copy,merged.blocks.get(0).value);
+        assertEquals("",merged.sections.get(0).continuationUrl);
+        assertEquals(POST,topic.sections.get(0).continuationUrl);
+        assertEquals(POST+"2",merged.sections.get(1).continuationUrl);
+    }
     @Test public void searchLeadsWithFullTextAndKeepsEmojiInline(){
         String icon="https://h5.sinaimg.cn/m/emoticon/icon/emoji/star.png";
         Document doc=parse(card("打开京东APP摇一摇，赢现金红包","")

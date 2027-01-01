@@ -17,7 +17,9 @@ final class ZhihuAnswers {
     static String firstPage(Item item){
         if(item.source!=Source.ZHIHU||!"www.zhihu.com".equals(UrlPolicy.host(item.url))
                 ||questionId(item.url).isEmpty()||item.url.contains("/answer/"))return "";
-        return first(item).replace(".content&",".content,question.detail&");
+        // The remaining answers are merged by ID when scrolling. Keep the
+        // initial work bounded even on questions with very long image essays.
+        return first(item).replace(".content&limit=10&",".content,question.detail&limit=4&");
     }
     static String next(Item item,String candidate){
         try{URI uri=URI.create(candidate),first=URI.create(first(item));

@@ -92,22 +92,42 @@ final class WeiboPost {
     }
     static Document lead(Item item,Document doc){
         if(!VideoPolicy.weiboTopic(item.url)||doc.sections.size()<2)return doc;
-        String query=item.title.replaceAll("[^\\p{L}\\p{N}]","").toLowerCase(java.util.Locale.ROOT);
+        String query=ArticleText.key(item.title);
         if(query.length()<3)return doc;
+        Section best=doc.sections.get(0);
+        int rank=0;
         for(Section part:doc.sections){
-            if(!post(part)||!part.continuationUrl.isEmpty())continue;
-            StringBuilder text=new StringBuilder();
-            for(Block b:part.blocks)if("text".equals(b.type))text.append(b.value);
-            String words=text.toString().replaceAll("[^\\p{L}\\p{N}]","").toLowerCase(java.util.Locale.ROOT);
-            if(!words.contains(query)||words.length()<query.length()+10&&!substantial(part))continue;
-            if(part==doc.sections.get(0))return doc;
-            Document ordered=AnswerStream.copy(doc);
-            ordered.sections.remove(part);ordered.sections.add(0,part);
-            ordered.blocks.clear();
-            for(Section section:ordered.sections)ordered.blocks.addAll(section.blocks);
-            return ordered;
+            if(!post(part))continue;
+            String text=ArticleText.text(part);
+            boolean complete=part.continuationUrl.isEmpty();
+            if(complete&&ArticleText.key(text).length()<query.length()+10&&!substantial(part))continue;
+            int relevance=ArticleText.relevance(query,text);
+            if(relevance==0)continue;
+            int score=2*relevance+(complete?1:0);
+            if(score>rank){best=part;rank=score;}
         }
-        return doc;
+        if(best==doc.sections.get(0))return doc;
+        Document ordered=AnswerStream.copy(doc);
+        ordered.sections.remove(best);ordered.sections.add(0,best);
+        ordered.blocks.clear();
+        for(Section section:ordered.sections)ordered.blocks.addAll(section.blocks);
+        return ordered;
+    }
+    // A topic full of excerpts needs a real opening post. Replace just that
+    // section after checking the linked post ID, author and actual text prefix.
+    static Document withOriginal(Document topic,String url,Document original){
+        if(topic.sections.isEmpty()||original.sections.isEmpty()||original.loginRequired||original.sourceUnavailable)return null;
+        Section excerpt=topic.sections.get(0),full=original.sections.get(0);
+        if(!same(excerpt.continuationUrl,url)||!same(url,original.url)||!post(full)||!full.continuationUrl.isEmpty())return null;
+        if(!"微博".equals(full.label)&&!"微博".equals(excerpt.label)&&!full.label.equals(excerpt.label))return null;
+        String start=ArticleText.key(ArticleText.text(excerpt)),text=ArticleText.key(ArticleText.text(full));
+        if(start.length()<8||!text.startsWith(start)||text.length()<=start.length()||!substantial(full))return null;
+        Section merged=new Section(excerpt.id,excerpt.label,false);
+        merged.blocks.addAll(full.blocks);
+        Document result=AnswerStream.copy(topic);
+        result.sections.set(0,merged);result.blocks.clear();
+        for(Section part:result.sections)result.blocks.addAll(part.blocks);
+        return result;
     }
     static void cleanTopic(Document doc){
         if(!VideoPolicy.weiboTopic(doc.url)||doc.sections.isEmpty())return;

@@ -39,6 +39,17 @@ public class ArticleCookiesTest {
         assertNotEquals(ArticleCookies.fingerprint(mobile,first),ArticleCookies.fingerprint(mobile,next.replace("=account","=other")));
         assertNotEquals(ArticleCookies.fingerprint("https://m.weibo.cn/status/123",first),ArticleCookies.fingerprint("https://m.weibo.cn/status/123",next));
     }
+    @Test public void linkedPostUsesTheSearchIdentityButChecksThePostPathCookies(){
+        String search="https://s.weibo.com/weibo?q=demo",post="https://m.weibo.cn/status/123";
+        String before="SUB=account; M_WEIBOCN_PARAMS=search; mweibo_short_token=login";
+        String after=before.replace("=search","=post");
+        String id=ArticleCookies.linkedFingerprint(search,post,before);
+        assertEquals(id,ArticleCookies.linkedFingerprint(search,post,after));
+        assertNotEquals(id,ArticleCookies.linkedFingerprint(search,post,after.replace("=account","=other")));
+        assertNotEquals(id,ArticleCookies.linkedFingerprint(search,post,after.replace("=login","=changed")));
+        assertNotEquals(id,ArticleCookies.linkedFingerprint(search,post,after+"; unknown=changed"));
+        assertEquals(ArticleCookies.fingerprint(post,after),ArticleCookies.linkedFingerprint(post,post,after));
+    }
     @Test public void searchNavigationAnalyticsCannotInvalidatePreviouslyPreparedTopics(){
         String url="https://www.baidu.com/s?wd=test";
         assertEquals(ArticleCookies.fingerprint(url,"BDUSS=account; COOKIE_SESSION=first"),ArticleCookies.fingerprint(url,"BDUSS=account; COOKIE_SESSION=second"));

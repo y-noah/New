@@ -13,6 +13,14 @@ public class WeiboBoardTest {
         assertEquals(2,rows.size());assertEquals("第二个字母B",rows.get(0).title);assertEquals("12345",rows.get(0).detail);
         assertTrue(rows.get(0).url.startsWith("https://s.weibo.com/weibo?q="));
     }
+    @Test public void officialHashtagMustReferToTheSameTrend()throws Exception{
+        List<Item> rows=SourceParser.list(Source.WEIBO,feed("band_list",
+                "{\"word\":\"A B\",\"word_scheme\":\"#A B#\"},{\"word\":\"Test\",\"word_scheme\":\"#Other#\"}"));
+        assertEquals("A B",rows.get(0).title);
+        assertTrue(rows.get(0).url.endsWith("q=%23A+B%23"));
+        assertTrue(WeiboPost.mobileSearch(rows.get(0).url).endsWith("q%3D%23A%20B%23"));
+        assertTrue(rows.get(1).url.endsWith("q=Test"));
+    }
     @Test public void oldSchemaStillWorks()throws Exception{assertEquals("旧接口",SourceParser.list(Source.WEIBO,feed("realtime",row("旧接口"))).get(0).title);}
     @Test public void skipsAdsAndDuplicates()throws Exception{
         assertEquals(1,SourceParser.list(Source.WEIBO,feed("band_list",row("正常")+","+row("正常")+",{\"word\":\"广告\",\"is_ad\":1}")).size());

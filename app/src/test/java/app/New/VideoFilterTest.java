@@ -91,6 +91,22 @@ public class VideoFilterTest {
         Document accumulated=AnswerStream.copy(old);AnswerStream.merge(accumulated,video);assertEquals(1,AnswerStream.answers(accumulated));assertEquals("text",accumulated.sections.get(0).id);
         AnswerStream.merge(accumulated,old);assertEquals(1,AnswerStream.answers(accumulated));assertEquals(1,accumulated.filteredVideos);
     }
+    @Test public void mixedMediaUsesTheSameProseRuleForPostsAndAnswers(){
+        String report="记者先后走访了施工单位和附近居民，确认了工程进度以及后续的交通安排。"
+                +"沿线还将增设新的公交站，方便居民出行，公交公司公布了首班车和末班车的时间。";
+        for(String text:List.of(report,"现场视频","#话题#".repeat(20)+"<blockquote>"+report+"</blockquote>")){
+            String player="<video></video>";
+            boolean readable=text.equals(report);
+            Document thread=SourceParser.article(Source.HUPU,"<div class=post-content_main-post-info__demo>"
+                    +"<div class=thread-content-detail>"+text+"</div>"+player+"</div>",H);
+            Document answers=SourceParser.article(Source.ZHIHU,answer("1",text+player,"VideoAnswer"),Z);
+            Document posts=SourceParser.article(Source.WEIBO,"<div class=card-wrap><p class=txt>"+text+"</p>"+player+"</div>",
+                    "https://s.weibo.com/weibo?q=test");
+            assertEquals(readable,!thread.filteredVideo);
+            assertEquals(readable,AnswerStream.answers(answers)==1);
+            assertEquals(readable,posts.hasContent());
+        }
+    }
     @Test public void differentTopicsDoNotSharePersistedVideoIdentity(){
         assertNotEquals(VideoPolicy.key(new Item(Source.WEIBO,"a","https://s.weibo.com/weibo?q=a","")),VideoPolicy.key(new Item(Source.WEIBO,"b","https://s.weibo.com/weibo?q=b","")));
         assertEquals(VideoPolicy.key(new Item(Source.HUPU,"a",H,"")),VideoPolicy.key(new Item(Source.HUPU,"a","https://bbs.hupu.com/123-2.html","")));
